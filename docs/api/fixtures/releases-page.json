@@ -1,0 +1,15 @@
+{
+  "_note": "GET /api/v1/releases?limit=25&cursor=...",
+  "items": [
+    {
+      "id": "<release-public-id>",
+      "title": "Northern Lights",
+      "kind": "real",
+      "classification": "studio",
+      "originalYear": 2021,
+      "revision": 3,
+      "mainArtist": { "id": "<artist-public-id>", "name": "Aurora" }
+    }
+  ],
+  "nextCursor": "<opaque-or-public-id-cursor>"
+}

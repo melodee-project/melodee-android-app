@@ -12,21 +12,21 @@ The Android launcher name is exactly **Melodee** and the supplied logo is author
 
 Albums should prefetch remaining tracks while conditions permit. Large playlists use a bounded rolling window: previous tracks retained only if cached, current track prioritized, at least three upcoming tracks plus a duration target subject to capacity/network limits. Full-album targets are not permission to exceed hard byte ceilings. Cached bytes can protect an active authorized session during outages.
 
-Ordinary access-token expiry must not interrupt listening or require the phone UI. One coordinator manages proactive/ reactive refresh, secure atomic storage and single-flight exchange. Access-token and signed-stream authorization lifecycles differ. A lost refresh response is an explicit ambiguous state; do not blindly retry a potentially consumed refresh token or weaken server replay checks.
+Ordinary credential rotation must not interrupt listening or require the phone UI. One coordinator manages every caller, secure atomic storage and single-flight exchange. The current server issues two different native credentials: a renewable rotating **session** and a non-renewable 30-day **device** credential. Model the kind explicitly; never send a device credential to the refresh endpoint or invent renewal. A lost rotation response is an explicit ambiguous state: do not blindly retry a potentially consumed credential or weaken server replay checks. Media transport authorization is resolved per connection against the authenticated stream endpoint, not captured once and not signed into a URL.
 
 ## Start by inspecting and validating
 
 1. Confirm clean baseline, dependency versions, source boundaries and actual starter behavior.
 2. Build and test the root project. Run a phone emulator and inspect actual UI/audio behavior.
-3. Audit the exact authorized Melodee API deployment/revision; create a contract matrix and sanitized fixtures.
-4. Identify concrete API blockers, especially rotating refresh recovery and signed URLs bound to client address.
+3. Audit the exact authorized Melodee API deployment/revision; refresh `docs/api/openapi-v1.json` from a commit (never hand-edit it), update provenance and the migration matrix, and keep fixtures faithful.
+4. Identify concrete API and deployment blockers. The known ones today are: the `melodee-android` device client id is not registered by default, Android has no renewable session issuance route, and the server publishes no rotation-recovery/idempotency contract.
 5. Continue through the phases in IMPLEMENTATION. Do not turn ordinary reversible implementation choices into repeated approval requests.
 
 ## Starter source map
 
-Inspect `PlaybackService.kt` and `PlayerViewModel.kt` under `app/src/main/java/org/melodee/android/playback/` before touching playback. `data/PlaybackDatabase.kt` persists account-scoped queue snapshots; `data/UserPreferences.kt` stores preferences/account metadata. `data/DemoCatalog.kt` and bundled audio are automated-test fixtures only; the app requires authentication and must never show demo/mock catalog data. Compose screens live under `ui/`.
+Inspect `PlaybackService.kt` and `PlayerViewModel.kt` under `app/src/main/java/org/melodee/android/playback/` before touching playback. `data/PlaybackDatabase.kt` persists account-scoped queue snapshots and the play outbox; `data/UserPreferences.kt` stores local preferences; non-secret account metadata lives in `live/auth/LiveAccountStore.kt`. Bundled audio is an automated-test fixture only; the app requires authentication and must never show demo/mock catalog data. Compose screens live under `ui/`.
 
-The core foundations are `core/src/main/kotlin/org/melodee/core/cache/PrefetchPlanner.kt`, `TrackKey.kt` and `auth/SessionCoordinator.kt` with their tests. Preserve useful contracts and extend them; do not assume their existence means the network/cache executor or encrypted credential store is integrated.
+The whole request graph is `live/api/MelodeeApi.kt`. The catalog and Android Auto page bridge are `catalog/LiveMusicCatalog.kt`. Streaming is `live/cache/MelodeeStreamDataSource.kt` + `StreamIdentity.kt`. The core foundations are `core/src/main/kotlin/org/melodee/core/{auth,paging,stream,report,cache}/` with their tests. Preserve useful contracts and extend them; do not assume their existence means a live deployment is qualified.
 
 ## Architecture constraints
 

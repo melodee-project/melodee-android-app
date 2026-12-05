@@ -13,9 +13,13 @@ import org.melodee.android.model.QueueEntry
 import org.melodee.android.model.Track
 import org.melodee.core.auth.AccountScope
 
+/** No token, e-mail or transport URL enters this key. */
+fun accountKey(account: AccountScope): String = "${account.serverId}|${account.accountId}"
+
 /**
- * Account-scoped durable queue. Signed transport URLs are never stored; they are
- * resolved again by the stream layer when bytes are needed.
+ * Account-scoped durable queue. Transport URLs and credentials are never stored;
+ * playback re-resolves the current preferred asset by stable Track id when bytes are
+ * needed, and the ETag validator guards any resumed range.
  */
 class LiveQueueStore(
     private val dao: QueueSnapshotDao,
@@ -23,18 +27,18 @@ class LiveQueueStore(
 ) {
     suspend fun save(account: AccountScope, snapshot: PlaybackSnapshot) {
         val payload = MelodeeJson.encodeToString(snapshot.toDto(now()))
-        dao.save(QueueSnapshotEntity(LiveCatalogCache.accountKey(account), payload, now()))
+        dao.save(QueueSnapshotEntity(accountKey(account), payload, now()))
     }
 
     suspend fun load(account: AccountScope): PlaybackSnapshot? {
-        val entity = dao.load(LiveCatalogCache.accountKey(account)) ?: return null
+        val entity = dao.load(accountKey(account)) ?: return null
         return runCatching {
             val dto = MelodeeJson.decodeFromString(QueueSnapshotDto.serializer(), entity.payload)
             dto.toDomain()
         }.getOrNull()
     }
 
-    suspend fun clear(account: AccountScope) = dao.delete(LiveCatalogCache.accountKey(account))
+    suspend fun clear(account: AccountScope) = dao.delete(accountKey(account))
 
     suspend fun clearAll() = dao.clear()
 }
@@ -81,28 +85,36 @@ private data class SnapshotTrackDto(
     val id: String,
     val title: String,
     val artist: String,
+    val artistId: String = "",
     val albumId: String,
     val albumTitle: String,
     val durationMs: Long,
     val trackNumber: Int,
-    val bitrateKbps: Int,
+    val discNumber: Int = 0,
     val artworkUrl: String?,
-    val revision: String,
-    val updatedAt: String,
+    val assetId: String = "",
+    val assetDigest: String = "",
+    val assetFormat: String = "",
+    val editorialRevision: Long = 0,
+    val favorite: Boolean = false,
     val rating: Int = 0,
 ) {
     fun toDomain() = Track(
         id = id,
         title = title,
         artist = artist,
+        artistId = artistId,
         albumId = albumId,
         albumTitle = albumTitle,
         durationMs = durationMs,
         trackNumber = trackNumber,
-        bitrateKbps = bitrateKbps,
+        discNumber = discNumber,
         artwork = artworkUrl?.let(Artwork::Remote) ?: Artwork.Local(R.drawable.art_placeholder),
-        revision = revision,
-        updatedAt = updatedAt,
+        assetId = assetId,
+        assetDigest = assetDigest,
+        assetFormat = assetFormat,
+        editorialRevision = editorialRevision,
+        favorite = favorite,
         rating = rating.coerceIn(0, 5),
     )
 }
@@ -128,13 +140,17 @@ private fun Track.toSnapshot() = SnapshotTrackDto(
     id = id,
     title = title,
     artist = artist,
+    artistId = artistId,
     albumId = albumId,
     albumTitle = albumTitle,
     durationMs = durationMs,
     trackNumber = trackNumber,
-    bitrateKbps = bitrateKbps,
+    discNumber = discNumber,
     artworkUrl = (artwork as? Artwork.Remote)?.url,
-    revision = revision,
-    updatedAt = updatedAt,
+    assetId = assetId,
+    assetDigest = assetDigest,
+    assetFormat = assetFormat,
+    editorialRevision = editorialRevision,
+    favorite = favorite,
     rating = rating,
 )

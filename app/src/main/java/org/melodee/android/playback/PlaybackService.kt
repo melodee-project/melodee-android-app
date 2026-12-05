@@ -18,7 +18,6 @@ import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
 import com.google.common.collect.ImmutableList
-import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
@@ -29,7 +28,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -38,14 +36,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.melodee.android.MainActivity
 import org.melodee.android.MelodeeApplication
+import org.melodee.android.BuildConfig
 import org.melodee.android.catalog.LiveMediaItems
+import org.melodee.android.catalog.LiveMusicCatalog
 import org.melodee.android.catalog.MusicCatalog
+import org.melodee.android.live.api.OriginPolicy
+import org.melodee.android.live.cache.StreamIdentity
+import org.melodee.android.live.catalog.streamIdentity
 import org.melodee.android.model.PlaybackSnapshot
 import org.melodee.android.model.QueueContext
 import org.melodee.android.model.QueueEntry
 import org.melodee.android.model.Track
-import org.melodee.core.cache.PlaybackContext
 import org.melodee.core.auth.AccountScope
+import org.melodee.core.cache.PlaybackContext
+import org.melodee.core.report.PlayEventFactory
+import org.melodee.core.report.PlaySessionTracker
 
 /** The sole player owner. The Activity, car host and notification are session clients. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -63,24 +68,34 @@ class PlaybackService : MediaLibraryService() {
     private var queueContext = QueueContext.MANUAL
     private var queueContextId: String? = null
 
+    private var playTracker = PlaySessionTracker()
+    private val playEventFactory = PlayEventFactory()
+    private var playPostedForItem = false
+
     override fun onCreate() {
         super.onCreate()
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(container.audioCache.mediaSourceFactory)
             .build().apply {
-                setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                    true,
+                )
                 setHandleAudioBecomingNoisy(true)
                 setWakeMode(C.WAKE_MODE_LOCAL)
             }
         session = MediaLibrarySession.Builder(this, player, LibraryCallback())
-            .setSessionActivity(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    this, 0, Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             .build()
 
         scope.launch {
             try {
-                // Preferences must be known before restoring or writing any queue.
                 val settings = app.preferences.settings.first()
                 rememberPosition = settings.rememberPosition
                 player.setHandleAudioBecomingNoisy(settings.pauseOnDisconnect)
@@ -96,7 +111,6 @@ class PlaybackService : MediaLibraryService() {
                         accountScope?.let { container.queueStore.load(it) }
                     }
                 }
-                // A new controller request wins over state loaded asynchronously.
                 if (saved != null && player.mediaItemCount == 0) restoreLive(saved)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -127,10 +141,19 @@ class PlaybackService : MediaLibraryService() {
                 saveBookmark()
             }
         }
+        // Play reporting is independent of the UI: it samples the authoritative
+        // player and posts one event per completed listen.
+        scope.launch {
+            while (isActive) {
+                delay(1_000)
+                samplePlayback()
+            }
+        }
         scope.launch {
             container.sessionCleared.collect {
                 cachedCatalog = null
                 accountScope = null
+                playTracker.cancel()
                 container.prefetchExecutor.cancel()
                 player.stop()
                 player.clearMediaItems()
@@ -144,6 +167,7 @@ class PlaybackService : MediaLibraryService() {
                     container.prefetchExecutor.cancel()
                     cachedCatalog = null
                     accountScope = null
+                    playTracker.cancel()
                     // Do not let a non-live queue survive a transition into a live account.
                     if (current != null && player.mediaItemCount > 0 &&
                         (0 until player.mediaItemCount).any {
@@ -163,14 +187,25 @@ class PlaybackService : MediaLibraryService() {
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
-                    )) scope.launch { saveBookmark() }
+                    )
+                ) {
+                    scope.launch { saveBookmark() }
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) schedulePrefetch() else container.prefetchExecutor.cancel()
+                if (isPlaying) {
+                    schedulePrefetch()
+                    startTrackIfNeeded()
+                } else {
+                    container.prefetchExecutor.cancel()
+                    samplePlayback()
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                finishCurrentPlay(endedNaturally = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+                startTrackIfNeeded()
                 schedulePrefetch()
             }
 
@@ -181,7 +216,80 @@ class PlaybackService : MediaLibraryService() {
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 schedulePrefetch()
             }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    finishCurrentPlay(endedNaturally = true)
+                }
+            }
         })
+    }
+
+    // -- Play reporting ---------------------------------------------------
+
+    private fun currentTrack(): Track? =
+        player.currentMediaItem?.let { LiveMediaItems.trackFrom(it) }
+
+    private fun startTrackIfNeeded() {
+        if (!playTracker.isActive()) {
+            val track = currentTrack() ?: return
+            // Rebuild the tracker with the policy the server published, so a policy
+            // revision change takes effect without a restart.
+            playTracker = PlaySessionTracker(container.playPolicy.value)
+            playTracker.start(
+                trackId = track.id,
+                durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: track.durationMs,
+                nowMillis = System.currentTimeMillis(),
+                positionMs = player.currentPosition.coerceAtLeast(0),
+            )
+            playPostedForItem = false
+        }
+    }
+
+    private fun samplePlayback() {
+        val track = currentTrack() ?: return
+        if (!playTracker.isActive() || playTracker.currentTrackId != track.id) {
+            startTrackIfNeeded()
+        }
+        playTracker.tick(
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            isPlaying = player.isPlaying && player.playbackState == Player.STATE_READY,
+            nowMillis = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * Emits at most one reported play per track occurrence, and only when the local
+     * policy says the listen qualifies. The server re-qualifies the event.
+     */
+    private fun finishCurrentPlay(endedNaturally: Boolean) {
+        if (!playTracker.isActive() || playPostedForItem) {
+            playTracker.cancel()
+            return
+        }
+        val track = currentTrack()
+        samplePlayback()
+        val event = playTracker.finish(
+            endedNaturally = endedNaturally,
+            nowMillis = System.currentTimeMillis(),
+            factory = playEventFactory,
+        )
+        if (event != null && track != null) {
+            playPostedForItem = true
+            val knownAccount = accountScope
+            if (knownAccount != null) {
+                // The outbox write is owned by the app scope, so it still completes
+                // when this service is being destroyed.
+                container.playReporter.enqueueAndFlush(knownAccount, event)
+            } else {
+                scope.launch {
+                    val account = container.session.currentAccount()?.let {
+                        AccountScope(it.serverId, it.accountId).also { value -> accountScope = value }
+                    }
+                    if (account != null) container.playReporter.enqueueAndFlush(account, event)
+                }
+            }
+        }
     }
 
     private fun schedulePrefetch() {
@@ -235,7 +343,7 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun saveLiveSnapshot() {
         val account = accountScope ?: container.session.currentAccount()?.let {
-            AccountScope(it.serverId, it.accountId).also { scope -> accountScope = scope }
+            AccountScope(it.serverId, it.accountId).also { value -> accountScope = value }
         } ?: return
         val entries = (0 until player.mediaItemCount).mapNotNull { index ->
             val item = player.getMediaItemAt(index)
@@ -273,8 +381,10 @@ class PlaybackService : MediaLibraryService() {
         return order
     }
 
-    private fun restoreLive(saved: PlaybackSnapshot) {
-        val items = saved.entries.map { LiveMediaItems.mediaItem(it.track) }
+    private suspend fun restoreLive(saved: PlaybackSnapshot) {
+        val items = saved.entries.mapNotNull { entry ->
+            identityFor(entry.track)?.let { LiveMediaItems.mediaItem(entry.track, it) }
+        }
         if (items.isEmpty()) return
         val index = saved.currentIndex.coerceIn(items.indices)
         player.setMediaItems(items, index, saved.positionMs.coerceAtLeast(0))
@@ -296,9 +406,18 @@ class PlaybackService : MediaLibraryService() {
         } ?: Player.REPEAT_MODE_OFF
     }
 
+    private suspend fun identityFor(track: Track): StreamIdentity? {
+        val account = accountScope ?: container.session.currentAccount()?.let {
+            AccountScope(it.serverId, it.accountId).also { value -> accountScope = value }
+        } ?: return null
+        val origin = OriginPolicy.normalize(account.serverId, BuildConfig.DEBUG).getOrNull() ?: return null
+        return streamIdentity(track, account, origin.id)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onDestroy() {
+        finishCurrentPlay(endedNaturally = false)
         scope.cancel()
         session?.release()
         session = null
@@ -307,16 +426,23 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
-        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
             if (controller.uid != Process.myUid() && !controller.isTrusted &&
-                !session.isMediaNotificationController(controller)) {
+                !session.isMediaNotificationController(controller)
+            ) {
                 return MediaSession.ConnectionResult.reject()
             }
             return super.onConnect(session, controller)
         }
 
-        override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
-            params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> {
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
             val styles = Bundle().apply {
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
@@ -325,44 +451,67 @@ class PlaybackService : MediaLibraryService() {
             return future { LibraryResult.ofItem(catalog().root(), rootParams) }
         }
 
-        override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
-            parentId: String, page: Int, pageSize: Int, params: LibraryParams?
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = future {
             val selected = catalog()
             if (selected.item(parentId) == null) {
                 LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
             } else {
-                val items = selected.children(parentId, page, pageSize)
-                LibraryResult.ofItemList(items, params)
+                LibraryResult.ofItemList(selected.children(parentId, page, pageSize), params)
             }
         }
 
-        override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
-            mediaId: String): ListenableFuture<LibraryResult<MediaItem>> = future {
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = future {
             catalog().item(mediaId)?.let { LibraryResult.ofItem(it, null) }
                 ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
         }
 
-        override fun onSearch(session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
-            query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> = future {
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> = future {
             val count = catalog().searchCount(query)
             session.notifySearchResultChanged(browser, query, count, params)
             LibraryResult.ofVoid()
         }
 
-        override fun onGetSearchResult(session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
-            query: String, page: Int, pageSize: Int, params: LibraryParams?
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = future {
             LibraryResult.ofItemList(catalog().search(query, page, pageSize), params)
         }
 
-        override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo,
-            mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> = future {
+        override fun onAddMediaItems(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+        ): ListenableFuture<List<MediaItem>> = future {
             resolveItems(catalog(), mediaItems)
         }
 
-        override fun onSetMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo,
-            mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long
+        override fun onSetMediaItems(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
             val selected = catalog()
             val single = mediaItems.singleOrNull()?.takeIf { it.requestMetadata.searchQuery == null }
@@ -377,7 +526,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                     val items = selected.mediaItems(expanded)
                     if (items.isNotEmpty()) {
-                        val selectedId = single.mediaId.removePrefix("live:track:")
+                        val selectedId = single.mediaId.removePrefix(LiveMusicCatalog.TRACK_PREFIX)
                         val index = expanded.indexOf(selectedId).takeIf { it >= 0 } ?: 0
                         return@future MediaSession.MediaItemsWithStartPosition(
                             items, index, normalizedPosition(startPositionMs),
@@ -395,13 +544,16 @@ class PlaybackService : MediaLibraryService() {
             MediaSession.MediaItemsWithStartPosition(resolved, index, normalizedPosition(startPositionMs))
         }
 
-        override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo):
-            ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
+        override fun onPlaybackResumption(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
             initialStateReady.await()
             if (player.mediaItemCount > 0) {
                 val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
                 return@future MediaSession.MediaItemsWithStartPosition(
-                    items, player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition.coerceAtLeast(0),
+                    items, player.currentMediaItemIndex.coerceAtLeast(0),
+                    player.currentPosition.coerceAtLeast(0),
                 )
             }
             val selected = catalog()
@@ -414,18 +566,22 @@ class PlaybackService : MediaLibraryService() {
                 player.repeatMode = saved.repeatMode
                 queueContext = saved.context
                 queueContextId = saved.contextId
+                val items = saved.entries.mapNotNull { entry ->
+                    identityFor(entry.track)?.let { LiveMediaItems.mediaItem(entry.track, it) }
+                }
+                val index = if (items.isEmpty()) 0 else saved.currentIndex.coerceIn(items.indices)
                 MediaSession.MediaItemsWithStartPosition(
-                    saved.entries.map { LiveMediaItems.mediaItem(it.track) },
-                    saved.currentIndex.coerceIn(saved.entries.indices),
+                    items,
+                    index,
                     saved.positionMs.coerceAtLeast(0),
                 )
             } else {
                 val fallbackTracks = runCatching {
                     val album = selected.home().recentAlbums.firstOrNull()
-                    if (album != null) selected.albumTracks(album.id) else selected.tracks(1, 25)
+                    if (album != null) selected.albumTracks(album.id) else emptyList()
                 }.getOrDefault(emptyList())
                 MediaSession.MediaItemsWithStartPosition(
-                    selected.mediaItems(fallbackTracks.map(Track::id)), 0, 0,
+                    selected.mediaItemsFor(fallbackTracks), 0, 0,
                 )
             }
         }
@@ -437,10 +593,11 @@ class PlaybackService : MediaLibraryService() {
                 val query = item.requestMetadata.searchQuery
                 when {
                     query != null -> catalog.search(query, 1, 100)
-                    item.mediaId.startsWith("live:track:") ->
-                        catalog.mediaItems(listOf(item.mediaId.removePrefix("live:track:")))
-                    item.mediaId.startsWith("live:album:") || item.mediaId.startsWith("live:playlist:") ||
-                        item.mediaId.startsWith("live:artist:") || item.mediaId == "live:favorites" -> {
+                    item.mediaId.startsWith(LiveMusicCatalog.TRACK_PREFIX) ->
+                        catalog.mediaItems(listOf(item.mediaId.removePrefix(LiveMusicCatalog.TRACK_PREFIX)))
+                    item.mediaId.startsWith(LiveMusicCatalog.ALBUM_PREFIX) ||
+                        item.mediaId.startsWith(LiveMusicCatalog.PLAYLIST_PREFIX) ||
+                        item.mediaId == LiveMusicCatalog.FAVORITES -> {
                         catalog.expandSelection(item.mediaId)?.let { catalog.mediaItems(it) }.orEmpty()
                     }
                     else -> catalog.mediaItems(listOf(item.mediaId))

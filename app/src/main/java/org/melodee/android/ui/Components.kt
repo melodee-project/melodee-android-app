@@ -88,8 +88,11 @@ fun TrackRow(track: Track, onClick: () -> Unit,
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(track.title, style = MaterialTheme.typography.titleMedium, color = if (playing) Accent else SoftWhite,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, color = Muted, style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                track.artist.ifBlank { track.albumTitle.ifBlank { "Melodee" } },
+                color = Muted, style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
         if (trailing != null) trailing()
         else Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,

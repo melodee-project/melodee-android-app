@@ -5,6 +5,16 @@ sealed interface Artwork {
     data class Remote(val url: String) : Artwork
 }
 
+/**
+ * One canonical Melodee Track.
+ *
+ * User-facing copy still says "song"; the identity is the server's canonical Track
+ * public id, which survives release membership and asset changes.
+ *
+ * [assetId]/[assetDigest] are populated when the server reported a preferred asset
+ * for this track. A blank asset id means "stream the server's current preferred
+ * asset"; the transport validator (`ETag`) then guards cached ranges.
+ */
 data class Track(
     val id: String,
     val title: String,
@@ -14,11 +24,14 @@ data class Track(
     val durationMs: Long,
     val trackNumber: Int = 0,
     val discNumber: Int = 0,
-    val bitrateKbps: Int = 0,
     val artwork: Artwork,
-    /** Immutable server revision when available; used for cache identity/revalidation. */
-    val revision: String = "",
-    val updatedAt: String = "",
+    val artistId: String = "",
+    val assetId: String = "",
+    val assetDigest: String = "",
+    val assetFormat: String = "",
+    /** Editorial revision reported by the server; display/refresh only. */
+    val editorialRevision: Long = 0,
+    val favorite: Boolean = false,
     val rating: Int = 0,
 ) {
     init {
@@ -26,60 +39,77 @@ data class Track(
         require(rating in 0..5)
         require(durationMs >= 0)
     }
+
+    val playable: Boolean get() = title.isNotBlank()
 }
 
+/** A server Release, presented as an album. */
 data class Album(
     val id: String,
     val title: String,
     val artist: String,
     val artistId: String,
-    val description: String?,
-    val releaseYear: Int,
+    val originalYear: Int,
+    val kind: String,
+    val classification: String,
     val artwork: Artwork,
-    val songCount: Int,
-    val trackIds: List<String>,
-    val updatedAt: String = "",
-    val isStarred: Boolean = false,
-    val rating: Int = 0,
+    val trackCount: Int,
+    val trackIds: List<String> = emptyList(),
+    val revision: Long = 0,
 )
 
 data class Artist(
     val id: String,
     val name: String,
     val artwork: Artwork,
-    val albumCount: Int,
-    val songCount: Int,
-    val biography: String?,
-    val isStarred: Boolean = false,
-    val rating: Int = 0,
+    val releaseCount: Int,
+    val trackCreditCount: Int,
 )
 
 data class Playlist(
     val id: String,
     val title: String,
-    val description: String,
+    val description: String?,
     val artwork: Artwork,
-    val songCount: Int,
-    val trackIds: List<String>,
-    val isPublic: Boolean,
-    val ownerName: String,
+    val entryCount: Int,
+    val kind: String,
+    val visibility: String,
+    val owned: Boolean,
+    val revision: Long,
+    val trackIds: List<String> = emptyList(),
+)
+
+/** One occurrence in a playlist. Entry identity is independent of Track identity. */
+data class PlaylistEntry(
+    val id: String,
+    val trackId: String,
+    val title: String,
+    val position: Int,
+    val section: String?,
+    val available: Boolean,
 )
 
 data class SearchResults(
     val tracks: List<Track> = emptyList(),
     val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),
-    val playlists: List<Playlist> = emptyList(),
-    val totalCount: Int = 0,
-) {
-    val total: Int get() = if (totalCount > 0) totalCount else tracks.size + albums.size + artists.size + playlists.size
-}
+    val nextTrackCursor: String? = null,
+    val nextAlbumCursor: String? = null,
+    val nextArtistCursor: String? = null,
+)
 
 data class HomeFeed(
     val recentAlbums: List<Album> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
 )
+
+/** One cursor page. `nextCursor == null` means the server reported completion. */
+data class Page<T>(val items: List<T>, val nextCursor: String?) {
+    companion object {
+        fun <T> empty(): Page<T> = Page(emptyList(), null)
+    }
+}
 
 /** A queue entry is distinct from a track because the same track can appear twice. */
 data class QueueEntry(

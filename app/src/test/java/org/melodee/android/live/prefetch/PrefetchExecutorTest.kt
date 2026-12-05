@@ -19,15 +19,15 @@ import org.melodee.core.cache.PrefetchPolicy
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrefetchExecutorTest {
-    private fun track(index: Int, durationMs: Long = 80, bitrateKbps: Int = 1) = Track(
+    private fun track(index: Int, durationMs: Long = 80) = Track(
         id = "track-$index", title = "Track $index", artist = "Artist", albumId = "album-1",
-        albumTitle = "Album", durationMs = durationMs, bitrateKbps = bitrateKbps,
-        artwork = Artwork.Local(0), revision = "rev-$index",
+        albumTitle = "Album", durationMs = durationMs,
+        artwork = Artwork.Local(0), assetId = "asset-$index",
     )
 
     @Test fun `album prefetch runs in playback order and stops at byte budget`() = runTest {
         val downloader = RecordingDownloader(trackBytes = { 20 })
-        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 40))
+        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 40, unknownTrackBytes = 20))
         executor.schedule((1..5).map { track(it) }, 0, PlaybackContext.ALBUM)
         advanceUntilIdle()
         assertEquals(listOf("track-1", "track-2"), downloader.downloads)
@@ -37,12 +37,17 @@ class PrefetchExecutorTest {
 
     @Test fun `large playlist uses bounded forward window and never fetches previous`() = runTest {
         val downloader = RecordingDownloader(trackBytes = { 5 })
-        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 1_000_000))
+        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 1_000_000, unknownTrackBytes = 20))
         val queue = (1..500).map { track(it, durationMs = 10 * 60_000) }
         executor.schedule(queue, 250, PlaybackContext.PLAYLIST)
         advanceUntilIdle()
         assertFalse(downloader.downloads.contains("track-249"))
-        assertEquals(listOf("track-251", "track-252", "track-253", "track-254"), downloader.downloads)
+        // queue[250] is track-251: the current track first, then the forward
+        // count/duration window; never the whole 500-track playlist.
+        assertEquals(
+            listOf("track-251", "track-252", "track-253", "track-254"),
+            downloader.downloads,
+        )
     }
 
     @Test fun `cached previous tracks are retained but not downloaded`() = runTest {
@@ -50,7 +55,7 @@ class PrefetchExecutorTest {
             trackBytes = { 5 },
             cached = mapOf("track-1" to CachedTrack(5, true)),
         )
-        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 10_000_000))
+        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 10_000_000, unknownTrackBytes = 20))
         executor.schedule((1..6).map { track(it) }, 4, PlaybackContext.PLAYLIST)
         advanceUntilIdle()
         assertFalse(downloader.downloads.contains("track-1"))
@@ -60,7 +65,7 @@ class PrefetchExecutorTest {
     @Test fun `a newer queue cancels the old plan and does not fetch stale tracks`() = runTest {
         val release = CompletableDeferred<Unit>()
         val downloader = RecordingDownloader(trackBytes = { 5 }, gate = release)
-        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 100))
+        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 100, unknownTrackBytes = 20))
         executor.schedule((1..3).map { track(it) }, 0, PlaybackContext.ALBUM)
         runCurrent()
         executor.schedule(listOf(track(9)), 0, PlaybackContext.ALBUM)
@@ -72,7 +77,7 @@ class PrefetchExecutorTest {
 
     @Test fun `oversized current track is not downloaded whole`() = runTest {
         val downloader = RecordingDownloader(trackBytes = { 1_000 })
-        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 5))
+        val executor = PrefetchExecutor(this, downloader, PrefetchPolicy(maxCacheBytes = 5, unknownTrackBytes = 1000))
         executor.schedule(listOf(track(1), track(2)), 0, PlaybackContext.ALBUM)
         advanceUntilIdle()
         assertTrue(downloader.downloads.isEmpty())

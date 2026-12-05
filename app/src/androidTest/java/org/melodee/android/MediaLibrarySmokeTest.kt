@@ -35,8 +35,8 @@ class MediaLibrarySmokeTest {
         app = ApplicationProvider.getApplicationContext()
         server = MockMelodeeServer(InstrumentationRegistry.getInstrumentation().context)
         runBlocking { app.container.session.logout() }
-        val login = runBlocking { app.container.session.login(server.url, "alice", "secret") }
-        assertTrue(login is LiveLoginResult.Success)
+        val login = runBlocking { app.container.session.signIn(server.url, onPrompt = {}) }
+        assertTrue("device sign-in failed: $login", login is LiveLoginResult.Success)
     }
 
     @After fun tearDown() {
@@ -60,9 +60,9 @@ class MediaLibrarySmokeTest {
                 assertEquals("Melodee", root.value!!.mediaMetadata.title.toString())
 
                 val albums = onMain { browser.getChildren("live:albums", 1, 20, null) }.get(10, TimeUnit.SECONDS)
-                assertEquals(listOf("live:album:album-1"), albums.value!!.map { it.mediaId })
+                assertEquals(listOf("live:album:release-1"), albums.value!!.map { it.mediaId })
 
-                val album = onMain { browser.getChildren("live:album:album-1", 1, 20, null) }.get(10, TimeUnit.SECONDS)
+                val album = onMain { browser.getChildren("live:album:release-1", 1, 20, null) }.get(10, TimeUnit.SECONDS)
                 assertEquals(2, album.value!!.size)
                 assertTrue(album.value!!.all { item -> item.mediaMetadata.isPlayable == true })
 

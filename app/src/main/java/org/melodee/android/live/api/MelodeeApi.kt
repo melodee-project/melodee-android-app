@@ -18,335 +18,436 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.melodee.core.auth.DevicePollOutcome
 
-/** Result of the rotating refresh call, including whether bytes may have reached the server. */
-sealed interface RefreshCallResult {
-    data class Success(val authentication: AuthenticationDto) : RefreshCallResult
+/** Result of one rotating session exchange, including whether bytes may have reached the server. */
+sealed interface SessionRefreshResult {
+    data class Success(
+        val accessToken: String,
+        val rotateAtMillis: Long,
+        val sessionExpiresAtMillis: Long,
+        val accountId: String?,
+    ) : SessionRefreshResult
+
     data class Failure(
         val statusCode: Int,
         val code: String,
         val message: String,
         val requestWritten: Boolean,
-    ) : RefreshCallResult
-    data class Network(val error: IOException, val requestWritten: Boolean) : RefreshCallResult
+    ) : SessionRefreshResult
+
+    data class Network(val error: IOException, val requestWritten: Boolean) : SessionRefreshResult
 }
 
+/**
+ * Typed OkHttp client for the audited native Melodee API v1.
+ *
+ * Contract rules encoded here:
+ * - no redirect is followed (`followRedirects = false`, `followSslRedirects = false`);
+ * - no `Origin` or `Sec-Fetch-*` header is ever sent, because the server selects the
+ *   cookie/browser credential shape from those headers and an app must receive the
+ *   native bearer shape;
+ * - `Authorization: Bearer <opaque credential>` is attached only to same-origin API
+ *   requests, never to artwork or media transport URLs;
+ * - errors are classified by HTTP status, and only `401` is a credential-recovery
+ *   signal. `403` is a permission decision.
+ */
 class MelodeeApi(
     private val client: OkHttpClient,
     private val json: kotlinx.serialization.json.Json = MelodeeJson,
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun authenticate(origin: ServerOrigin, userName: String, password: String): AuthenticationDto {
-        val body = json.encodeToString(LoginRequestDto(userName = userName, password = password))
+    // -- Authentication -----------------------------------------------------
+
+    /** Public pre-login discovery. Never an authenticated startup probe. */
+    suspend fun authCapabilities(origin: ServerOrigin): AuthCapabilitiesDto =
+        jsonResponse(
+            Request.Builder()
+                .url(origin.api("api/v1/auth/capabilities"))
+                .get()
+                .header("Accept", "application/json")
+                .build(),
+            AuthCapabilitiesDto.serializer(),
+        )
+
+    suspend fun requestDeviceCode(
+        origin: ServerOrigin,
+        clientId: String,
+        scopes: List<String>,
+    ): DeviceCodeDto {
+        val body = json.encodeToString(DeviceCodeRequestDto(clientId, scopes))
+        return jsonResponse(
+            Request.Builder()
+                .url(origin.api("api/v1/auth/device/code"))
+                .post(body.toRequestBody(jsonMediaType))
+                .header("Accept", "application/json")
+                .build(),
+            DeviceCodeDto.serializer(),
+        )
+    }
+
+    /**
+     * One device-token poll.
+     *
+     * The server answers pending/slow-down/denial/expiry with HTTP 400 and an
+     * OAuth machine code, so the body decides the outcome rather than the status.
+     */
+    suspend fun pollDeviceToken(
+        origin: ServerOrigin,
+        clientId: String,
+        deviceCode: String,
+    ): DevicePollOutcome = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(DeviceTokenRequestDto(clientId, deviceCode))
         val request = Request.Builder()
-            .url(origin.baseUrl.newBuilder().addPathSegments("api/v1/auth/authenticate").build())
+            .url(origin.api("api/v1/auth/device/token"))
             .post(body.toRequestBody(jsonMediaType))
             .header("Accept", "application/json")
             .build()
-        return jsonResponse(request, AuthenticationDto.serializer())
+        val response = try {
+            client.newCall(request).await()
+        } catch (error: IOException) {
+            return@withContext DevicePollOutcome.Failed("network", "Could not reach the Melodee server")
+        }
+        response.use {
+            val text = it.body.string()
+            if (it.isSuccessful) {
+                val token = try {
+                    json.decodeFromString(DeviceTokenDto.serializer(), text)
+                } catch (_: SerializationException) {
+                    return@withContext DevicePollOutcome.Failed(
+                        "invalid_response",
+                        "The server returned an unreadable credential",
+                    )
+                }
+                if (token.accessToken.isBlank() || token.expiresIn <= 0) {
+                    return@withContext DevicePollOutcome.Failed(
+                        "invalid_response",
+                        "The server returned an incomplete credential",
+                    )
+                }
+                return@withContext DevicePollOutcome.Approved(
+                    accessToken = token.accessToken,
+                    expiresInSeconds = token.expiresIn,
+                    scopes = token.scopes,
+                )
+            }
+            when (val code = errorCode(text)) {
+                "authorization_pending" -> DevicePollOutcome.Pending
+                "slow_down" -> DevicePollOutcome.SlowDown
+                "access_denied" -> DevicePollOutcome.Denied
+                "expired_token" -> DevicePollOutcome.Expired
+                "invalid_client" -> DevicePollOutcome.Failed(
+                    "invalid_client",
+                    "This server does not authorise the Melodee Android client",
+                )
+                "device_unavailable" -> DevicePollOutcome.Failed(
+                    "device_unavailable",
+                    "The account is not available for device authorisation",
+                )
+                else -> DevicePollOutcome.Failed(
+                    code.ifBlank { "http_${it.code}" },
+                    errorMessage(text),
+                )
+            }
+        }
     }
 
-    suspend fun refreshToken(
-        origin: ServerOrigin,
-        refreshToken: String,
-        deviceId: String?,
-    ): RefreshCallResult {
+    /**
+     * `POST /api/v1/auth/refresh` for a rotating session credential.
+     *
+     * Only [org.melodee.core.auth.CredentialKind.SESSION] may call this. The same
+     * opaque value is both bearer and refresh material; the server returns the
+     * replacement, its rotation deadline and the absolute family expiry.
+     */
+    suspend fun refreshSession(origin: ServerOrigin, refreshToken: String): SessionRefreshResult {
         val tracking = WriteTrackingListener()
-        val refreshClient = client.newBuilder().eventListener(tracking).build()
-        val body = json.encodeToString(RefreshTokenRequestDto(refreshToken, deviceId))
+        val scoped = client.newBuilder().eventListener(tracking).build()
+        val body = json.encodeToString(RefreshRequestDto(refreshToken))
         val request = Request.Builder()
-            .url(origin.baseUrl.newBuilder().addPathSegments("api/v1/auth/refresh-token").build())
+            .url(origin.api("api/v1/auth/refresh"))
             .post(body.toRequestBody(jsonMediaType))
             .header("Accept", "application/json")
             .build()
         return withContext(Dispatchers.IO) {
             val response = try {
-                refreshClient.newCall(request).await()
+                scoped.newCall(request).await()
             } catch (error: IOException) {
-                return@withContext RefreshCallResult.Network(error, tracking.requestWritten)
+                return@withContext SessionRefreshResult.Network(error, tracking.requestWritten)
             }
             response.use {
                 val text = it.body.string()
                 if (it.isSuccessful) {
-                    try {
-                        RefreshCallResult.Success(json.decodeFromString(AuthenticationDto.serializer(), text))
-                    } catch (error: SerializationException) {
-                        RefreshCallResult.Network(IOException("Invalid refresh response", error), true)
+                    val dto = try {
+                        json.decodeFromString(SessionRefreshDto.serializer(), text)
+                    } catch (_: SerializationException) {
+                        return@withContext SessionRefreshResult.Network(
+                            IOException("Invalid refresh response"),
+                            true,
+                        )
                     }
-                } else {
-                    val error = parseError(it.code, text)
-                    RefreshCallResult.Failure(
-                        statusCode = it.code,
-                        code = error.code,
-                        message = error.message,
-                        requestWritten = tracking.requestWritten,
+                    return@withContext SessionRefreshResult.Success(
+                        accessToken = dto.accessToken.ifBlank { dto.token.orEmpty() },
+                        rotateAtMillis = dto.rotateAtMillis,
+                        sessionExpiresAtMillis = dto.sessionExpiresAtMillis,
+                        accountId = dto.accountId,
                     )
                 }
+                SessionRefreshResult.Failure(
+                    statusCode = it.code,
+                    code = errorCode(text),
+                    message = errorMessage(text),
+                    requestWritten = tracking.requestWritten,
+                )
             }
         }
     }
 
-    suspend fun revoke(origin: ServerOrigin, refreshToken: String, deviceId: String?) {
-        val body = json.encodeToString(RefreshTokenRequestDto(refreshToken, deviceId))
-        val request = Request.Builder()
-            .url(origin.baseUrl.newBuilder().addPathSegments("api/v1/auth/revoke").build())
-            .post(body.toRequestBody(jsonMediaType))
-            .header("Accept", "application/json")
-            .build()
-        executeNoContent(request)
+    /**
+     * Ends the credential used by this install.
+     *
+     * An automation credential is revoked through
+     * `DELETE /api/v1/auth/automation-tokens/self` (`/auth/logout` rejects device
+     * credentials with 403). An interactive session uses `/auth/logout`.
+     */
+    suspend fun revokeAutomationCredential(origin: ServerOrigin, accessToken: String) {
+        executeNoContent(
+            Request.Builder()
+                .url(origin.api("api/v1/auth/automation-tokens/self"))
+                .delete()
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $accessToken")
+                .build(),
+        )
     }
 
-    suspend fun logout(origin: ServerOrigin, accessToken: String) {
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/auth/logout").build(),
-        ).post(ByteArray(0).toRequestBody(null)).build()
-        executeNoContent(request)
+    suspend fun logoutSession(origin: ServerOrigin, accessToken: String) {
+        executeNoContent(
+            Request.Builder()
+                .url(origin.api("api/v1/auth/logout"))
+                .post(ByteArray(0).toRequestBody(null))
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $accessToken")
+                .build(),
+        )
     }
 
-    suspend fun me(origin: ServerOrigin, accessToken: String): UserDto =
-        jsonResponse(authorizedGet(origin, accessToken, "api/v1/user/me"), UserDto.serializer())
+    suspend fun principal(origin: ServerOrigin, accessToken: String): PrincipalDto =
+        jsonResponse(authorizedGet(origin, accessToken, "api/v1/auth/principal"), PrincipalDto.serializer())
 
-    suspend fun albums(
-        origin: ServerOrigin,
-        accessToken: String,
-        page: Int = 1,
-        pageSize: Int = 50,
-        query: String? = null,
-    ): PagedDto<AlbumDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/albums") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
-            addQueryParameter("orderBy", "Name")
-            addQueryParameter("orderDirection", "asc")
-            if (!query.isNullOrBlank()) addQueryParameter("q", query)
-        },
-        PagedDto.serializer(AlbumDto.serializer()),
-    )
+    suspend fun capabilities(origin: ServerOrigin, accessToken: String): ServerCapabilitiesDto =
+        jsonResponse(authorizedGet(origin, accessToken, "api/v1/capabilities"), ServerCapabilitiesDto.serializer())
 
-    suspend fun album(origin: ServerOrigin, accessToken: String, id: String): AlbumDto =
-        jsonResponse(authorizedGet(origin, accessToken, "api/v1/albums/$id"), AlbumDto.serializer())
-
-    suspend fun albumSongs(
-        origin: ServerOrigin,
-        accessToken: String,
-        id: String,
-        page: Int = 1,
-        pageSize: Int = 100,
-    ): PagedDto<SongDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/albums/$id/songs") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
-        },
-        PagedDto.serializer(SongDto.serializer()),
-    )
+    // -- Catalog ------------------------------------------------------------
 
     suspend fun artists(
         origin: ServerOrigin,
         accessToken: String,
-        page: Int = 1,
-        pageSize: Int = 50,
-        query: String? = null,
-    ): PagedDto<ArtistDto> = jsonResponse(
+        limit: Int,
+        cursor: String? = null,
+    ): ListDto<ArtistDto> = jsonResponse(
         authorizedGet(origin, accessToken, "api/v1/artists") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
-            if (!query.isNullOrBlank()) addQueryParameter("q", query)
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
         },
-        PagedDto.serializer(ArtistDto.serializer()),
+        ListDto.serializer(ArtistDto.serializer()),
     )
 
-    suspend fun artist(origin: ServerOrigin, accessToken: String, id: String): ArtistDto =
-        jsonResponse(authorizedGet(origin, accessToken, "api/v1/artists/$id"), ArtistDto.serializer())
-
-    suspend fun artistAlbums(
+    suspend fun artist(
         origin: ServerOrigin,
         accessToken: String,
         id: String,
-        page: Int = 1,
-        pageSize: Int = 50,
-    ): PagedDto<AlbumDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/artists/$id/albums") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
+        limit: Int = 25,
+        cursor: String? = null,
+    ): ArtistDetailDto = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/artists/${id.encoded()}") {
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
         },
-        PagedDto.serializer(AlbumDto.serializer()),
+        ArtistDetailDto.serializer(),
     )
 
-    suspend fun artistSongs(
+    suspend fun releases(
         origin: ServerOrigin,
         accessToken: String,
-        id: String,
-        page: Int = 1,
-        pageSize: Int = 100,
-    ): PagedDto<SongDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/artists/$id/songs") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
+        limit: Int,
+        cursor: String? = null,
+    ): ListDto<ReleaseDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/releases") {
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
         },
-        PagedDto.serializer(SongDto.serializer()),
+        ListDto.serializer(ReleaseDto.serializer()),
     )
 
-    suspend fun songs(
+    /** Album detail: the full ordered membership list, one request. */
+    suspend fun release(origin: ServerOrigin, accessToken: String, id: String): ReleaseDetailDto =
+        jsonResponse(
+            authorizedGet(origin, accessToken, "api/v1/releases/${id.encoded()}"),
+            ReleaseDetailDto.serializer(),
+        )
+
+    suspend fun tracks(
         origin: ServerOrigin,
         accessToken: String,
-        page: Int = 1,
-        pageSize: Int = 50,
+        limit: Int,
+        cursor: String? = null,
         query: String? = null,
-    ): PagedDto<SongDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/songs") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
-            if (!query.isNullOrBlank()) addQueryParameter("q", query)
+        sort: String? = null,
+        direction: String? = null,
+    ): ListDto<TrackDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/tracks") {
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
+            query?.takeIf { it.isNotBlank() }?.let { addQueryParameter("q", it) }
+            sort?.let { addQueryParameter("sort", it) }
+            direction?.let { addQueryParameter("direction", it) }
         },
-        PagedDto.serializer(SongDto.serializer()),
+        ListDto.serializer(TrackDto.serializer()),
     )
 
-    suspend fun song(origin: ServerOrigin, accessToken: String, id: String): SongDto =
-        jsonResponse(authorizedGet(origin, accessToken, "api/v1/songs/$id"), SongDto.serializer())
+    suspend fun track(origin: ServerOrigin, accessToken: String, id: String): TrackDetailDto =
+        jsonResponse(
+            authorizedGet(origin, accessToken, "api/v1/tracks/${id.encoded()}"),
+            TrackDetailDto.serializer(),
+        )
 
+    /**
+     * Cursor-paged grouped search. `type` is `all`, `artists`, `releases` or
+     * `tracks`; a continuation cursor is valid only with its matching type.
+     */
     suspend fun search(
         origin: ServerOrigin,
         accessToken: String,
         query: String,
-        pageSize: Int = 20,
-        page: Int = 1,
-    ): SearchResponseDto {
-        val body = json.encodeToString(
-            SearchRequestDto(query = query, pageSize = pageSize, artistPage = page, albumPage = page, songPage = page),
+        type: String = "all",
+        limit: Int = 25,
+        cursor: String? = null,
+    ): SearchResponseDto = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/search") {
+            addQueryParameter("q", query)
+            if (type != "all") addQueryParameter("type", type)
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
+        },
+        SearchResponseDto.serializer(),
+    )
+
+    suspend fun favorites(
+        origin: ServerOrigin,
+        accessToken: String,
+        limit: Int,
+        cursor: String? = null,
+    ): ListDto<TrackDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/favorites") {
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
+        },
+        ListDto.serializer(TrackDto.serializer()),
+    )
+
+    suspend fun recent(origin: ServerOrigin, accessToken: String, limit: Int): RecentPageDto =
+        jsonResponse(
+            authorizedGet(origin, accessToken, "api/v1/history/recent") {
+                addQueryParameter("limit", limit.toString())
+            },
+            RecentPageDto.serializer(),
         )
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/search").build(),
-        ).post(body.toRequestBody(jsonMediaType)).build()
-        return jsonResponse(request, SearchResponseDto.serializer())
-    }
 
     suspend fun playlists(
         origin: ServerOrigin,
         accessToken: String,
-        page: Int = 1,
-        pageSize: Int = 50,
-    ): PagedDto<PlaylistDto> = jsonResponse(
+        limit: Int,
+        cursor: String? = null,
+    ): ListDto<PlaylistDto> = jsonResponse(
         authorizedGet(origin, accessToken, "api/v1/playlists") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
         },
-        PagedDto.serializer(PlaylistDto.serializer()),
+        ListDto.serializer(PlaylistDto.serializer()),
     )
 
-    suspend fun playlist(origin: ServerOrigin, accessToken: String, id: String): PlaylistDto =
-        jsonResponse(authorizedGet(origin, accessToken, "api/v1/playlists/$id"), PlaylistDto.serializer())
-
-    suspend fun playlistSongs(
+    suspend fun playlist(
         origin: ServerOrigin,
         accessToken: String,
         id: String,
-        page: Int = 1,
-        pageSize: Int = 100,
-    ): PagedDto<SongDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/playlists/$id/songs") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
+        limit: Int = 100,
+        cursor: String? = null,
+    ): PlaylistDetailDto = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/playlists/${id.encoded()}") {
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
         },
-        PagedDto.serializer(SongDto.serializer()),
+        PlaylistDetailDto.serializer(),
     )
 
-    suspend fun setArtistRating(origin: ServerOrigin, accessToken: String, id: String, rating: Int) {
-        require(rating in 0..5)
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/artists/setrating/$id/$rating").build(),
-        ).post(ByteArray(0).toRequestBody(null)).build()
-        executeNoContent(request)
+    // -- Listener state -----------------------------------------------------
+
+    suspend fun listenerState(origin: ServerOrigin, accessToken: String, trackId: String): TrackListenerStateDto =
+        jsonResponse(
+            authorizedGet(origin, accessToken, "api/v1/tracks/${trackId.encoded()}/listener-state"),
+            TrackListenerStateDto.serializer(),
+        )
+
+    suspend fun setFavorite(origin: ServerOrigin, accessToken: String, trackId: String): FavoriteDto =
+        jsonResponse(
+            authorized(origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/favorite"))
+                .put(ByteArray(0).toRequestBody(null)).build(),
+            FavoriteDto.serializer(),
+        )
+
+    suspend fun clearFavorite(origin: ServerOrigin, accessToken: String, trackId: String): FavoriteDto =
+        jsonResponse(
+            authorized(origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/favorite"))
+                .delete().build(),
+            FavoriteDto.serializer(),
+        )
+
+    suspend fun setRating(origin: ServerOrigin, accessToken: String, trackId: String, rating: Int) {
+        require(rating in 1..5) { "A Melodee rating is 1-5; clearing uses DELETE" }
+        val body = json.encodeToString(RatingBodyDto(rating))
+        executeNoContent(
+            authorized(origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/rating"))
+                .put(body.toRequestBody(jsonMediaType)).build(),
+        )
     }
 
-    suspend fun setAlbumRating(origin: ServerOrigin, accessToken: String, id: String, rating: Int) {
-        require(rating in 0..5)
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/albums/setrating/$id/$rating").build(),
-        ).post(ByteArray(0).toRequestBody(null)).build()
-        executeNoContent(request)
+    suspend fun clearRating(origin: ServerOrigin, accessToken: String, trackId: String) {
+        executeNoContent(
+            authorized(origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/rating"))
+                .delete().build(),
+        )
     }
 
-    suspend fun setSongRating(origin: ServerOrigin, accessToken: String, id: String, rating: Int) {
-        require(rating in 0..5)
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/songs/setrating/$id/$rating").build(),
-        ).post(ByteArray(0).toRequestBody(null)).build()
-        executeNoContent(request)
+    // -- Playback reporting -------------------------------------------------
+
+    suspend fun reportPlay(origin: ServerOrigin, accessToken: String, play: PlayRequestDto): PlayResponseDto {
+        val body = json.encodeToString(play)
+        return jsonResponse(
+            authorized(origin, accessToken, origin.api("api/v1/plays"))
+                .post(body.toRequestBody(jsonMediaType)).build(),
+            PlayResponseDto.serializer(),
+        )
     }
 
-    suspend fun setArtistStarred(origin: ServerOrigin, accessToken: String, id: String, starred: Boolean) {
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/artists/starred/$id/$starred").build(),
-        ).post(ByteArray(0).toRequestBody(null)).build()
-        executeNoContent(request)
-    }
+    // -- Media transport ----------------------------------------------------
 
-    suspend fun setAlbumStarred(origin: ServerOrigin, accessToken: String, id: String, starred: Boolean) {
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/albums/starred/$id/$starred").build(),
-        ).post(ByteArray(0).toRequestBody(null)).build()
-        executeNoContent(request)
-    }
+    /**
+     * The direct, authenticated byte endpoint. No JSON call mints a URL first.
+     *
+     * [assetId] pins an already-started playback to the exact immutable asset the
+     * server reported, so a preferred-asset change cannot splice representations.
+     */
+    fun streamUrl(origin: ServerOrigin, trackId: String, assetId: String? = null): HttpUrl =
+        origin.api("api/v1/tracks/${trackId.encoded()}/stream").newBuilder().apply {
+            assetId?.let { addQueryParameter("asset", it) }
+        }.build()
 
-    suspend fun setSongStarred(origin: ServerOrigin, accessToken: String, id: String, starred: Boolean) {
-        val request = authorized(
-            origin, accessToken,
-            origin.baseUrl.newBuilder().addPathSegments("api/v1/songs/starred/$id/$starred").build(),
-        ).post(ByteArray(0).toRequestBody(null)).build()
-        executeNoContent(request)
-    }
+    /** Artwork is public on the configured origin; credentials are not attached. */
+    fun artworkUrl(origin: ServerOrigin, ownerKind: String, ownerId: String): HttpUrl =
+        origin.api("api/v1/artworks/${ownerKind.encoded()}/${ownerId.encoded()}")
 
-    suspend fun likedSongs(
-        origin: ServerOrigin,
-        accessToken: String,
-        page: Int = 1,
-        pageSize: Int = 50,
-    ): PagedDto<SongDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/user/songs/liked") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
-        },
-        PagedDto.serializer(SongDto.serializer()),
-    )
-
-    suspend fun recentlyPlayed(
-        origin: ServerOrigin,
-        accessToken: String,
-        page: Int = 1,
-        pageSize: Int = 20,
-    ): PagedDto<SongDto> = jsonResponse(
-        authorizedGet(origin, accessToken, "api/v1/user/last-played") {
-            addQueryParameter("page", page.toString())
-            addQueryParameter("pageSize", pageSize.toString())
-        },
-        PagedDto.serializer(SongDto.serializer()),
-    )
-
-    /** Resolve the current signed transport URL. Never persist or log the returned value. */
-    suspend fun streamUrl(origin: ServerOrigin, accessToken: String, trackId: String): HttpUrl {
-        val song = song(origin, accessToken, trackId)
-        return OriginPolicy.resolveSameOrigin(origin, song.streamUrl)
-            ?: throw ApiProtocolException("Server returned a stream URL outside the configured origin")
-    }
-
-    suspend fun contentLength(url: HttpUrl, timeoutSeconds: Long = 10): Long? = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(url).head().build()
-        val scoped = client.newBuilder()
-            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
-            .build()
-        scoped.newCall(request).await().use { response ->
-            if (!response.isSuccessful) null
-            else response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 }
-        }
-    }
+    // -- Internals ----------------------------------------------------------
 
     private fun authorizedGet(
         origin: ServerOrigin,
@@ -354,15 +455,19 @@ class MelodeeApi(
         path: String,
         query: HttpUrl.Builder.() -> Unit = {},
     ): Request {
-        val url = origin.baseUrl.newBuilder().addPathSegments(path).apply(query).build()
+        val url = origin.api(path).newBuilder().apply(query).build()
         return authorized(origin, accessToken, url).get().build()
     }
 
-    private fun authorized(origin: ServerOrigin, accessToken: String, url: HttpUrl): Request.Builder =
-        Request.Builder()
+    private fun authorized(origin: ServerOrigin, accessToken: String, url: HttpUrl): Request.Builder {
+        require(OriginPolicy.isSameOrigin(origin, url)) {
+            "Refusing to attach a credential to a foreign origin"
+        }
+        return Request.Builder()
             .url(url)
             .header("Accept", "application/json")
             .header("Authorization", "Bearer $accessToken")
+    }
 
     private suspend fun <T> jsonResponse(
         request: Request,
@@ -387,18 +492,26 @@ class MelodeeApi(
     }
 
     private fun parseError(status: Int, body: String): ApiException {
-        val error = try {
-            json.decodeFromString(ApiErrorDto.serializer(), body)
-        } catch (_: SerializationException) {
-            ApiErrorDto(code = if (status == 401) "unauthorized" else "http_$status", message = "Request failed")
-        }
+        val code = errorCode(body).ifBlank { if (status == 401) "unauthorized" else "http_$status" }
+        val message = errorMessage(body)
         return if (status == 401) {
-            UnauthorizedApiException(status, error.code, error.message, error.correlationId)
+            UnauthorizedApiException(status, code, message)
+        } else if (status == 403) {
+            ForbiddenApiException(status, code, message)
         } else {
-            // 403 is a permission decision, not proof that the access token is old.
-            ApiException(status, error.code, error.message, error.correlationId)
+            ApiException(status, code, message)
         }
     }
+
+    private fun errorCode(body: String): String = runCatching {
+        json.decodeFromString(ErrorEnvelopeDto.serializer(), body).error?.code
+            ?: json.decodeFromString(LegacyApiErrorDto.serializer(), body).code
+    }.getOrNull().orEmpty()
+
+    private fun errorMessage(body: String): String = runCatching {
+        json.decodeFromString(ErrorEnvelopeDto.serializer(), body).error?.message
+            ?: json.decodeFromString(LegacyApiErrorDto.serializer(), body).message
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Request failed"
 
     private class WriteTrackingListener : EventListener() {
         @Volatile var requestWritten = false
@@ -411,7 +524,25 @@ class MelodeeApi(
             requestWritten = true
         }
     }
+
+    private companion object {
+        fun String.encoded(): String = java.net.URLEncoder.encode(this, "UTF-8")
+    }
 }
+
+@kotlinx.serialization.Serializable
+private data class RefreshRequestDto(val refreshToken: String)
+
+@kotlinx.serialization.Serializable
+private data class SessionRefreshDto(
+    val accessToken: String = "",
+    val token: String? = null,
+    val tokenType: String = "Bearer",
+    @kotlinx.serialization.Serializable(with = FlexibleLongSerializer::class) val expiresAtMillis: Long = 0,
+    @kotlinx.serialization.Serializable(with = FlexibleLongSerializer::class) val rotateAtMillis: Long = 0,
+    @kotlinx.serialization.Serializable(with = FlexibleLongSerializer::class) val sessionExpiresAtMillis: Long = 0,
+    val accountId: String? = null,
+)
 
 private suspend fun Call.await(): Response = suspendCancellableCoroutine { continuation ->
     enqueue(object : Callback {
@@ -425,3 +556,13 @@ private suspend fun Call.await(): Response = suspendCancellableCoroutine { conti
     })
     continuation.invokeOnCancellation { cancel() }
 }
+
+/** Request timeout for non-streaming API calls; the audio path owns its own. */
+internal fun defaultApiClient(): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .callTimeout(45, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .build()

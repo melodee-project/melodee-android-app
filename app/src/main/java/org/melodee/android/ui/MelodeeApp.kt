@@ -130,7 +130,10 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
                     { nav.popBackStack() }, { navigate("album/$it") })
             }
             composable("player") {
-                NowPlayingScreen(vm, playback, library.favorites.map { it.id }.toSet(), { nav.popBackStack() }, { navigate("queue") })
+                NowPlayingScreen(
+                    vm, playback, library.favorites.items.map { it.id }.toSet(),
+                    { nav.popBackStack() }, { navigate("queue") },
+                )
             }
             composable("queue") { QueueScreen(vm, playback) { nav.popBackStack() } }
         }

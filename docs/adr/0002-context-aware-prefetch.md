@@ -18,7 +18,7 @@ Candidate values—1 GiB, 20 minutes ahead, two background fetches and a 24-hour
 
 ## Consequences
 
-Context and authoritative upcoming order become part of the queue model. Track identity must be stable across signed URL changes. The system needs explicit completeness/range information, not merely a Boolean saying a media source was prepared. Large or unknown-size lossless files require conservative admission and nearest-track fallback.
+Context and authoritative upcoming order become part of the queue model. Track identity must be stable across transport-authorization changes (the current API uses a per-connection bearer credential rather than a signed URL; see [ADR-0014](0014-native-api-v1-device-authorization.md)). The system needs explicit completeness/range information, not merely a Boolean saying a media source was prepared. Large or unknown-size lossless files require conservative admission and nearest-track fallback.
 
 ## Alternatives considered
 

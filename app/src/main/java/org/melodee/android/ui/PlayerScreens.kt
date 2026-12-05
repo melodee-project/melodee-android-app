@@ -42,18 +42,28 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Rounded.KeyboardArrowDown, "Close player", modifier = Modifier.size(30.dp)) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("ALBUM", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
-                Text(track.albumTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                Text("STREAMING", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
+                Text(
+                    track.albumTitle.ifBlank { "Melodee" },
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
             IconButton(onClick = onQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Open queue") }
         }
         Spacer(Modifier.height(18.dp))
-        Cover(track.artwork, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f), "${track.albumTitle} album artwork")
+        Cover(
+            track.artwork, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f),
+            "${track.albumTitle.ifBlank { track.title }} artwork",
+        )
         Spacer(Modifier.height(22.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(track.title, style = MaterialTheme.typography.headlineMedium)
-                Text(track.artist, color = Muted, modifier = Modifier.padding(top = 5.dp))
+                Text(
+                    track.artist.ifBlank { "Melodee" },
+                    color = Muted, modifier = Modifier.padding(top = 5.dp),
+                )
             }
             val liked = track.id in favoriteIds
             IconButton(onClick = { vm.favorite(track.id) }) {

@@ -1,0 +1,31 @@
+{
+  "_note": "POST /api/v1/plays. playedMs is milliseconds; eventId is the client idempotency key. 201 new, 200 replay.",
+  "request": {
+    "eventId": "<client-event-id>",
+    "trackId": "<track-public-id>",
+    "playedMs": 198000,
+    "completion": "completed",
+    "occurredAtMillis": 1700000000000
+  },
+  "recorded": {
+    "status": 201,
+    "body": {
+      "eventId": "<client-event-id>",
+      "trackId": "<track-public-id>",
+      "qualification": "qualified",
+      "recorded": true,
+      "policyRevision": 1
+    }
+  },
+  "replay": {
+    "status": 200,
+    "body": {
+      "eventId": "<client-event-id>",
+      "trackId": "<track-public-id>",
+      "qualification": "not_qualified",
+      "reason": "skipped",
+      "recorded": false,
+      "policyRevision": 1
+    }
+  }
+}

@@ -1,7 +1,10 @@
 # ADR-0011 — Live native API integration, secure sessions and bounded streaming cache
 
 - **Date:** 2026-11-26
-- **Status:** Accepted for local implementation; live-server and vehicle qualification pending
+- **Status:** Superseded by [ADR-0014](0014-native-api-v1-device-authorization.md). The endpoint graph,
+  credential model, pagination, streaming and metadata-cache decisions below no longer describe
+  the current server; the product requirements it records (one session authority, bounded cache,
+  no downloads) still apply and are preserved by ADR-0014.
 - **Related:** ADR-0001, ADR-0002, ADR-0003, ADR-0005, ADR-0006, ADR-0008, ADR-0009
 
 ## Context

@@ -11,6 +11,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import org.melodee.android.BuildConfig
 import org.melodee.android.R
 import org.melodee.android.data.UserSettings
@@ -21,6 +24,7 @@ import org.melodee.android.playback.PlayerViewModel
 fun SettingsScreen(vm: PlayerViewModel, settings: UserSettings, library: LibraryUiState, onConnect: () -> Unit) {
     var showAuto by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showAccess by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { PageHeader("Settings", "Make yourself at home.") }
@@ -36,67 +40,146 @@ fun SettingsScreen(vm: PlayerViewModel, settings: UserSettings, library: Library
         item { SectionHeader("Your Melodee server") }
         if (library.signedIn) {
             item {
-                SettingRow(Icons.Rounded.CloudDone, library.accountName ?: "Connected",
-                    "Streaming from your Melodee server.", trailing = {
-                        TextButton(onClick = { confirmSignOut = true }) { Text("Sign out") }
-                    })
+                SettingRow(
+                    Icons.Rounded.CloudDone, library.accountName ?: "Connected",
+                    "Streaming from your Melodee server.",
+                    trailing = { TextButton(onClick = { confirmSignOut = true }) { Text("Sign out") } },
+                )
+            }
+            item {
+                SettingRow(
+                    Icons.Rounded.Key, "Device access",
+                    if (library.credentialKind == "SESSION") "Renewable server session"
+                    else "Approved device credential",
+                    { showAccess = true },
+                    trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                )
             }
         } else {
             item {
-                SettingRow(Icons.Rounded.Cloud, "Connect to Melodee",
+                SettingRow(
+                    Icons.Rounded.Cloud, "Connect to Melodee",
                     "Sign in to stream your own library.", onConnect,
-                    trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
+                    trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                )
             }
         }
         item { SectionHeader("Your listening experience") }
         item {
-            SettingRow(Icons.Rounded.History, "Remember my place", "Restore the queue when you return.",
-                trailing = { Switch(checked = settings.rememberPosition, onCheckedChange = vm::rememberPosition) })
+            SettingRow(
+                Icons.Rounded.History, "Remember my place", "Restore the queue when you return.",
+                trailing = { Switch(checked = settings.rememberPosition, onCheckedChange = vm::rememberPosition) },
+            )
         }
         item {
-            SettingRow(Icons.Rounded.Headphones, "Pause on disconnect", "Pause when headphones disconnect.",
-                trailing = { Switch(checked = settings.pauseOnDisconnect, onCheckedChange = vm::pauseOnDisconnect) })
+            SettingRow(
+                Icons.Rounded.Headphones, "Pause on disconnect", "Pause when headphones disconnect.",
+                trailing = { Switch(checked = settings.pauseOnDisconnect, onCheckedChange = vm::pauseOnDisconnect) },
+            )
         }
         item { SectionHeader("Connected experiences") }
         item {
-            SettingRow(Icons.Rounded.DirectionsCar, "Android Auto", "Browse and play from your car.", { showAuto = true },
-                trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
+            SettingRow(
+                Icons.Rounded.DirectionsCar, "Android Auto", "Browse and play from your car.", { showAuto = true },
+                trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+            )
         }
         item { SectionHeader("About") }
         item {
-            SettingRow(Icons.Rounded.Info, "About Melodee", "Version ${BuildConfig.VERSION_NAME}", { showAbout = true },
-                trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
+            SettingRow(
+                Icons.Rounded.Info, "About Melodee", "Version ${BuildConfig.VERSION_NAME}", { showAbout = true },
+                trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+            )
         }
         item {
             Surface(color = Raised, shape = MaterialTheme.shapes.large) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("Connected to your Melodee library", style = MaterialTheme.typography.titleMedium)
-                    Text("Music streams from your Melodee server. A temporary playback buffer may remain for uninterrupted playback; there is no download library.",
-                        color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+                    Text("Streaming from your library", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Music streams from your Melodee server. A temporary playback buffer may remain " +
+                            "for uninterrupted playback; there is no download library.",
+                        color = Muted, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
             }
         }
     }
+    if (showAccess) AlertDialog(
+        onDismissRequest = { showAccess = false },
+        title = { Text("Device access") },
+        text = {
+            Column {
+                if (library.credentialKind == "SESSION") {
+                    Text("This install holds a renewable Melodee session credential.")
+                } else {
+                    Text(
+                        "This install holds a device credential approved in your browser. " +
+                            "Melodee's device grant is not renewable: when it ends you will be asked " +
+                            "to approve this device again.",
+                    )
+                }
+                if (library.credentialExpiresAtMillis > 0) {
+                    Text(
+                        "Expires ${formatExpiry(library.credentialExpiresAtMillis)}.",
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                if (library.credentialScopes.isNotEmpty()) {
+                    Text(
+                        "Granted access: ${library.credentialScopes.sorted().joinToString(", ")}",
+                        color = Muted,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showAccess = false }) { Text("Close") } },
+    )
     if (showAuto) AlertDialog(
         onDismissRequest = { showAuto = false },
         icon = { Icon(Icons.Rounded.DirectionsCar, null, tint = Accent) },
         title = { Text("Music for the road") },
-        text = { Text("Connect your phone to Android Auto, then select Melodee in the car's media apps. Your phone and car share one player and queue.\n\nVehicle availability and automatic resumption depend on Android Auto and your car's settings. The app cannot force automatic launch.") },
+        text = {
+            Text(
+                "Connect your phone to Android Auto, then select Melodee in the car's media apps. " +
+                    "Your phone and car share one player and queue.\n\n" +
+                    "Vehicle availability and automatic resumption depend on Android Auto and your " +
+                    "car's settings. The app cannot force automatic launch.",
+            )
+        },
         confirmButton = { TextButton(onClick = { showAuto = false }) { Text("Got it") } },
     )
     if (showAbout) AlertDialog(
         onDismissRequest = { showAbout = false },
         title = { Text("Melodee") },
-        text = { Text("A calm home for your music.\n\nNative Android with a shared background player, Android Auto discovery and account-scoped authentication. No telemetry, no user-managed downloads.") },
+        text = {
+            Text(
+                "A calm home for your music.\n\nNative Android with a shared background player, " +
+                    "Android Auto discovery and account-scoped authentication. No telemetry, " +
+                    "no user-managed downloads.",
+            )
+        },
         confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Close") } },
     )
     if (confirmSignOut) AlertDialog(
         onDismissRequest = { confirmSignOut = false },
         title = { Text("Sign out of Melodee?") },
-        text = { Text("Credentials and temporary account audio will be removed. Your queue identity and position are cleared for this account.") },
+        text = {
+            Text(
+                "Credentials and temporary account audio will be removed. Your queue identity and " +
+                    "position are cleared for this account.",
+            )
+        },
         confirmButton = {
             TextButton(onClick = { confirmSignOut = false; vm.signOut() }) { Text("Sign out") }
         },
         dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
     )
 }
+
+private fun formatExpiry(epochMillis: Long): String = runCatching {
+    DateTimeFormatter.ofPattern("d MMM yyyy HH:mm")
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(epochMillis))
+}.getOrDefault("soon")

@@ -1,188 +1,223 @@
-# Melodee native API v1 — implementation contract
+# Melodee native API v1 — Android implementation contract
 
-- **Status:** Reference contract for the local implementation; **not** an authorised production deployment qualification.
-- **OpenAPI input:** [openapi-v1.json](openapi-v1.json), captured snapshot with provenance in [README.md](README.md).
-- **Client code:** `app/src/main/java/org/melodee/android/live/`.
-- **Related:** [ADR-0003](../adr/0003-session-continuity.md), [ADR-0009](../adr/0009-rotation-ambiguity.md), [ADR-0011](../adr/0011-live-native-api-integration.md), [IMPLEMENTATION Phase 1](../../IMPLEMENTATION.md).
+- **Status:** implemented against the audited contract; **not** a live-server, head-unit or
+  vehicle qualification.
+- **OpenAPI input:** [openapi-v1.json](openapi-v1.json), provenance in [README.md](README.md).
+- **Per-feature detail:** [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
+- **Client entry points:** `app/src/main/java/org/melodee/android/live/api/`,
+  `live/auth/`, `live/cache/`, `live/catalog/`, `live/report/`, `artwork/`.
+- **Decision record:** [ADR-0014](../adr/0014-native-api-v1-device-authorization.md).
 
-## 1. Provenance and scope
+## 1. Transport and origin rules
 
-The route and schema information below comes from the captured OpenAPI 3.1.1 document and
-the sanitised golden fixtures in the local `melodee-rs` compatibility project. No authorised
-live Melodee deployment or account was supplied for this task. The implementation is therefore
-qualified against deterministic fixture servers, not against a production origin.
+- Base URL is an HTTPS origin (`scheme://host[:port]`), with no path, query, fragment or
+  user-info. Cleartext loopback is accepted only in debug builds for emulator and
+  `MockWebServer` tests.
+- API requests use `Authorization: Bearer <opaque credential>`. Credentials are never
+  attached to artwork or media URLs on another origin.
+- `followRedirects = false`, `followSslRedirects = false`, `retryOnConnectionFailure = false`.
+  A redirect is never followed with a credential attached.
+- The client never sends `Origin` or `Sec-Fetch-*`: the server chooses the cookie/browser
+  credential shape from those headers, and an app must receive the native bearer shape.
+- JSON is parsed with unknown fields ignored and null-for-non-null fields coerced to their
+  declared default.
 
-The upstream OpenAPI document is explicitly known-incomplete: 54 of 202 inventory routes are
-absent (18 implemented podcast routes, 33 excluded party routes and 3 excluded queue routes).
-The Android scope uses authentication, catalog, search, playlists, liked songs, playback
-settings and signed stream URLs. It does **not** depend on the missing server queue routes.
+## 2. Authentication
 
-## 2. Transport and origin rules
+### Discovery
 
-- Base URL is an HTTPS origin (`scheme://host[:port]`), with no path, query, fragment or user-info.
-- Cleartext loopback is accepted only in debug builds for emulator/MockWebServer tests.
-- API requests use `Authorization: Bearer <access token>`; the token is never attached to
-  artwork or signed stream origins outside the configured server origin.
-- Redirects are not followed automatically by the Melodee API client. A stream URL is accepted
-  only when it resolves to the same scheme/host/port as the configured origin.
-- JSON is parsed with unknown fields ignored; numeric fields accept numbers or strings.
+`GET /api/v1/auth/capabilities` is public and is used before sign-in. It reports which
+interactive methods a deployment configured (`magicLink`, `recovery`, `passkey`, `google`),
+whether browser sessions are available, and the installation bootstrap state. It does **not**
+advertise the device grant; the grant is gated by the registered public client id.
 
-## 3. Route matrix
+`GET /api/v1/capabilities` is **authenticated** and is only called with a credential.
 
-| Area | Method and path | Auth | Request / response |
-|---|---|---|---|
-| Login | `POST /api/v1/auth/authenticate` | none | `{userName, password}` → `AuthenticationResponse`; 400/401 `ApiError` |
-| Refresh | `POST /api/v1/auth/refresh-token` | none | `{refreshToken, deviceId?}` → `AuthenticationResponse`; 401 `ApiError` |
-| Revoke | `POST /api/v1/auth/revoke` | none | `{refreshToken, deviceId?}` → 200 |
-| Logout | `POST /api/v1/auth/logout` | bearer | 200; revokes refresh family |
-| Google login | `POST /api/v1/auth/google` | none | `{idToken, deviceId?}` → `AuthenticationResponse`; server must have Google enabled. Currently a placeholder in the Android UI. |
-| Link Google | `POST /api/v1/user/me/link/google` | bearer | `{idToken}` → 200; 409 if already linked |
-| Unlink Google | `DELETE /api/v1/user/me/link/google` | bearer | 200/404 |
-| Linked providers | `GET /api/v1/user/me/linked-providers` | bearer | provider list |
-| Current user | `GET /api/v1/user/me` | bearer | `User` |
-| Albums | `GET /api/v1/albums?page&pageSize&orderBy&orderDirection&q` | bearer | `Paged<Album>` |
-| Album | `GET /api/v1/albums/{uuid}` | bearer | `Album`; 404 `ApiError` |
-| Album songs | `GET /api/v1/albums/{uuid}/songs?page&pageSize` | bearer | `Paged<Song>`; complete album ordering |
-| Artists | `GET /api/v1/artists?q&page&pageSize&orderBy&orderDirection` | bearer | `Paged<Artist>` |
-| Artist albums | `GET /api/v1/artists/{uuid}/albums?page&pageSize` | bearer | `Paged<Album>` |
-| Artist songs | `GET /api/v1/artists/{uuid}/songs?q&page&pageSize` | bearer | `Paged<Song>` |
-| Songs | `GET /api/v1/songs?page&pageSize&orderBy&orderDirection&q` | bearer | `Paged<Song>` |
-| Song / stream URL | `GET /api/v1/songs/{uuid}` | bearer | `Song` with `streamUrl` |
-| Search | `POST /api/v1/search` | bearer | `{query, pageSize, artistPage, albumPage, songPage}` → `SearchResultResponse` (grouped tracks/albums/artists/playlists) |
-| Playlists | `GET /api/v1/playlists?page&pageSize` | bearer | `Paged<Playlist>` |
-| Playlist | `GET /api/v1/playlists/{uuid}` | bearer | `Playlist` |
-| Playlist songs | `GET /api/v1/playlists/{uuid}/songs?page&pageSize` | bearer | `Paged<Song>`; duplicate occurrences preserved in order |
-| Liked songs | `GET /api/v1/user/songs/liked?page&pageSize` | bearer | `Paged<Song>` |
-| Star song | `POST /api/v1/songs/starred/{uuid}/{true|false}` | bearer | 200; idempotent set |
-| Star album | `POST /api/v1/albums/starred/{uuid}/{true|false}` | bearer | 200; idempotent set |
-| Star artist | `POST /api/v1/artists/starred/{uuid}/{true|false}` | bearer | 200; idempotent set |
-| Rate song | `POST /api/v1/songs/setrating/{uuid}/{0-5}` | bearer | 200; 0 clears |
-| Rate album | `POST /api/v1/albums/setrating/{uuid}/{0-5}` | bearer | 200; 0 clears |
-| Rate artist | `POST /api/v1/artists/setrating/{uuid}/{0-5}` | bearer | 200; 0 clears |
-| Recently played | `GET /api/v1/user/last-played?page&pageSize` | bearer | `Paged<Song>` |
-| Stream bytes | `GET/HEAD /song/stream/{trackUuid}/{userUuid}/{hmac}` | signed URL | 200/206/416; no bearer header |
+### Device authorization (the Android workflow)
 
-Supported image URLs are anonymous same-origin `/images/{id}/{size}` paths. The client does
-not send an access token to them.
+1. `POST /api/v1/auth/device/code` — `{"clientId":"melodee-android","scopes":[…]}` returns
+   `{deviceCode, userCode, verificationUri, expiresIn, interval}`. `verificationUri` is the
+   server's Auth UI approval page (`{publicBaseUrl}/auth/device`), validated to remain on the
+   configured origin before it is opened in the system browser.
+2. The user signs in to the server in the browser and approves the code. The app never
+   collects a password and never sees browser cookies.
+3. `POST /api/v1/auth/device/token` — `{"clientId":"melodee-android","deviceCode":"…"}` is
+   polled at the server's interval. Outcomes: `authorization_pending`, `slow_down` (+5 s),
+   `access_denied`, `expired_token`, `invalid_client`, plus HTTP 429 without `Retry-After`.
+4. A successful poll returns `{accessToken, tokenType:"Bearer", expiresIn, scopes[]}`.
 
-## 4. Envelopes
+This credential is a scoped **automation credential**:
 
-`ApiError`:
+- absolute lifetime of 30 days (`expiresIn = 2592000`), derived from the server value, never
+  from decoding the opaque token;
+- **not eligible** for `POST /api/v1/auth/refresh`; the client refuses locally before any
+  request and never fabricates renewal;
+- revoked with `DELETE /api/v1/auth/automation-tokens/self`;
+- `POST /api/v1/auth/logout`, `/auth/sessions` and `/auth/preferences` reject it with `403`.
 
-```json
-{ "code": "refresh_token_replayed", "message": "Refresh token has been revoked. Please re-authenticate.", "correlationId": "<opaque>" }
+### Deployment requirement (narrow, explicit)
+
+The server registers device clients with `MELODEE_DEVICE_CLIENT_ID` (primary) and
+`MELODEE_DEVICE_CLIENT_IDS` (full list). Defaults are `melodee-cli` and `meloamp`; setting
+the list **replaces** the defaults. A deployment serving this app must include
+`melodee-android`:
+
+```text
+MELODEE_DEVICE_CLIENT_IDS=melodee-cli,meloamp,melodee-android
 ```
 
-`PaginationMetadata` (`meta`) contains `totalCount`, `pageSize`, `currentPage`, `totalPages`,
-`hasPrevious` and `hasNext`. Paged responses are `{ "meta": {...}, "data": [...] }`.
+and must serve the Auth UI approval page at `{MELODEE_PUBLIC_BASE_URL}/auth/device`.
+`melodee-android` is a public client id with no secret. The app never impersonates
+`meloamp` or `melodee-cli`.
 
-`AuthenticationResponse` contains `user`, `serverVersion`, `token`, `expiresAt`,
-nullable `refreshToken` and nullable `refreshTokenExpiresAt`. The client rejects an incomplete
-authentication response instead of inventing a token lifetime.
+### Granted scopes (least privilege)
 
-## 5. Authentication and rotation decisions
-
-The upstream native API documentation describes:
-
-- stateless access JWTs with a captured 15-minute lifetime;
-- rotating refresh tokens with reuse detection, where replaying an old token revokes the family;
-- logout/revocation invalidating refresh families;
-- an access token remaining valid until its own expiry after logout.
-
-The Android client therefore:
-
-1. Uses server-provided `expiresAt`; it does not hard-code 15 minutes.
-2. Refreshes proactively with a conservative margin before useful authenticated work.
-3. Uses one `SessionCoordinator` and single-flight exchange for all callers.
-4. Persists an `IN_FLIGHT` marker before dispatch and replaces the whole credential pair atomically
-   after a successful rotation.
-5. Treats a lost response after request bytes may have reached the server as an explicit
-   `OUTCOME_UNKNOWN` state. It does not replay the old rotating token (ADR-0009).
-6. Classifies a definitive refresh 401/revocation as reauthentication; 429 as cooldown;
-   5xx after dispatch as ambiguous; pre-send connection failure as retryable.
-7. Never logs or persists passwords, access/refresh tokens or signed URLs.
-
-**Open blocker:** the exact deployment's refresh-rotation recovery/idempotency behaviour has not
-been audited against a live server. Without a server-supported recovery contract, an ambiguous
-lost-response state may require reauthentication rather than silent continuation.
-
-## 6. Signed stream URLs
-
-The fixture corpus and upstream documentation describe:
-
-- HMAC-signed URLs bound to the user, track and resolved client address;
-- approximately seven-day expiry;
-- `GET`, `HEAD` and one RFC 7233 byte range per request;
-- 401 for invalid credentials/tampering and 416 for unsatisfiable ranges.
-
-The Android implementation resolves the URL immediately before a cache miss is fetched. A
-fully cached track is read before URL resolution. Cache identity is derived from
-server/account/track/revision/bitrate, never from the signed URL. On HTTP 401/403/410 or a
-network-address change, a later read resolves a new URL while retaining the queue and position.
-
-**Open blocker:** URL expiry, client-address binding and range behaviour have not been exercised
-against an authorised live deployment in this task. Golden metadata describes the expected
-behaviour; it is not live evidence.
-
-## 7. Sanitised fixtures
-
-[fixtures/](fixtures/) contains selected fixtures copied from the upstream golden corpus. They
-retain placeholder values (`{melodee-origin}`, `<hmac-auth-token>`, `<volatile>`) and synthetic
-fixture identities. They contain no real credentials or private hosts. See
-[fixtures/README.md](fixtures/README.md).
-
-## 8. Implemented client mapping
-
-| Concern | Implementation |
+| Scope | Used for |
 |---|---|
-| HTTP/JSON | `MelodeeApi`, `MelodeeJson`, flexible numeric serializers |
-| Origin policy | `OriginPolicy` |
-| Secure credentials | `KeystoreSessionStore` (AES-GCM, Android Keystore, atomic replace) |
-| Refresh transport | `HttpTokenRefresher` |
-| Single-flight/rotation | `SessionCoordinator` + `LiveSessionManager` |
-| Catalog | `LiveMusicCatalog`, `LiveCatalogCache` (account-scoped Room metadata) |
-| Queue snapshot | `LiveQueueStore` (account-scoped Room; no signed URLs) |
-| Stream bytes | `AudioCache` (`SimpleCache` + `CacheDataSource` + `ResolvingDataSource`) |
-| Prefetch | `PrefetchPlanner` + `PrefetchExecutor` + `Media3TrackDownloader` |
-| Android Auto | `PlaybackService` live browse/search/resumption paths |
+| `catalog.read` | releases, artists, tracks, search, favorites list, artwork, stream |
+| `catalog.favorite.write` | `PUT`/`DELETE /api/v1/tracks/{id}/favorite` |
+| `listener.read` | listener state, history, recently played, playlists |
+| `listener.write` | Track rating and dislike |
+| `playback.report` | `POST /api/v1/plays` |
 
-## 9. Production auth smoke test
+### Rotating interactive sessions
 
-`scripts/melodee_prod_smoke.py` performs an authorised, read-only username/password smoke test
-against a deployment. It prints no credentials, access tokens, refresh tokens or signed URLs.
+The server also issues opaque **session** credentials (15-minute rotation, 30-day family
+expiry) from browser, invitation, magic-link, passkey, Google and bootstrap flows. The same
+value is bearer and refresh material:
 
-```bash
-MELODEE_BASE_URL=https://music.example.com \
-MELODEE_USERNAME=test-user \
-MELODEE_PASSWORD='...' \
-python3 scripts/melodee_prod_smoke.py
-```
+`POST /api/v1/auth/refresh` — `{"refreshToken":"<current credential>"}` →
+`{accessToken, rotateAtMillis, sessionExpiresAtMillis, accountId}`.
 
-It checks `/readyz`, password login, `/user/me`, album listing, album songs, and a stream HEAD
-plus a 1 KiB range GET. It does not rotate refresh tokens or mutate server state.
+The coordinator implements this path with a single-flight exchange, a crash-safe pre-dispatch
+marker, a two-minute safety margin, atomic replacement, account-generation checks and an
+explicit unknown-outcome state. Two rules drive the design:
 
-## 10. Google authentication status
+- presenting a rotated value on **any** route revokes the session family, so a possibly
+  consumed credential is never replayed;
+- every refresh failure is `401` with code `unauthenticated`, so the reason is treated as a
+  best-effort classification and the outcome is always "re-authenticate".
 
-The native route and request/response shape are confirmed from the local `melodee-rs` v0.3.0
-source. Production currently returns:
+The Android device grant does not issue a session credential today, so this path is
+exercised by deterministic tests rather than by a live login.
+
+## 3. Errors
 
 ```json
-{"code":"BAD_REQUEST","message":"Google authentication is not enabled"}
+{ "error": { "code": "invalid_cursor", "message": "cursor is not valid", "fields": [] } }
 ```
 
-for `/api/v1/auth/google`. The Android connection screen exposes a placeholder
-“Continue with Google” action that explains the pending setup; it does not fake success. Google
-requires the server to be configured with a Google web client ID, the Android app to use the same
-client ID as `serverClientId`, and the user's Google identity to be linked to an existing Melodee
-account. See [ADR-0012](../adr/0012-google-sign-in-plan.md).
+- The legacy flat `{"code","message","correlationId"}` shape is still parsed for mixed
+  deployments.
+- JSON-extractor rejections are plain text with no envelope; the client falls back to
+  `http_<status>` and never invents a code.
+- `401` → `UnauthorizedApiException`: the only credential-recovery signal.
+- `403` → `ForbiddenApiException`: insufficient authorization; never rotates a credential,
+  replays the request or signs the user out.
+- `404`/`409`/`410` on a track or asset → missing or unplayable media.
+- Every response carries `X-Request-Id`; it is not persisted or logged with credentials.
 
-## 11. Not yet qualified
+## 4. Pagination
 
-- No authorised live server/account; all network evidence is fixture-based.
-- No DHU or physical-vehicle run.
-- No real token-expiry, IP-change, dead-zone, four-hour endurance, disk-full or large-FLAC run.
-- No verified server-side refresh-rotation recovery contract.
-- Reliability of ExoPlayer gapless behaviour on the target codec matrix is not measured.
+Every list is `{ "items": [...], "nextCursor": "…" | absent }`.
 
-These gaps are recorded in [VALIDATION.md](../../VALIDATION.md) and
-[TOOLCHAIN-UPGRADE-RESULTS.md](../../TOOLCHAIN-UPGRADE-RESULTS.md) as applicable.
+- `limit` 1–100 (default 25); `0` or `>100` is a plain-text `400`.
+- `nextCursor` is the **only** end-of-list signal. A full page is not proof of more data;
+  a loaded count is never presented as a catalog total.
+- Cursors are opaque, account-scoped and bound to the query/filter/sort fingerprint
+  (`/tracks`, `/search`); a foreign or mismatched cursor is a `400 invalid_cursor`.
+- `/search` returns per-type continuation cursors in `nextCursors`; a cursor is valid only
+  with its matching `type`.
+- The client detects repeated cursors and stops, discards superseded generations, and keeps
+  loading/empty/end-of-list/cancelled/failed as distinct states.
+
+Android Auto supplies page numbers. `LiveMusicCatalog` keeps one cursor chain per browsable
+node and advances it at most one server page per host page request, so a host asking for
+page 3 after pages 1–2 costs exactly one request and the library is never fetched whole.
+
+## 5. Catalog model
+
+| User-facing term | Server entity | Notes |
+|---|---|---|
+| Album | **Release** | `ReleaseDto {id,title,kind,classification,originalYear,revision,mainArtist}` |
+| Album detail | `ReleaseDetail` | Ordered `tracks[]` of `MembershipDto {id,discNumber,position,isAddition,displayTitle?,track{id,title}}`. Complete and unpaginated; order is `(disc,position,id)`; duplicate tracks are legal and identity is the membership id. |
+| Song | **Track** | `TrackDto {id,title,durationMs?,favorite}` in lists; `TrackDetail` adds `preferredAsset`, genres, credits and bounded memberships. |
+| Artist | Artist | List items are `{id,name}` only; detail adds `kind`, `aliases`, a bounded nested release page and real counts. |
+
+User-facing copy keeps "album" and "song"; identities are Releases and Tracks.
+
+## 6. Streaming
+
+`GET /api/v1/tracks/{track_id}/stream[?asset=<assetPublicId>]`
+
+- Direct bytes with a bearer credential; there is no JSON endpoint that mints a URL and no
+  signed URL anywhere in the current API.
+- `Range` (single inclusive range), `HEAD`, `If-Range` (exact ETag match; a mismatch returns
+  `200` with the full representation), `If-None-Match` (`304`, no body), `416` with
+  `Content-Range: bytes */<total>`.
+- `ETag: "sha256:<asset digest>"` is content-addressed: a preferred-asset change produces a
+  new validator, which is exactly what prevents splicing two revisions.
+- `Cache-Control: private, max-age=0, must-revalidate`; `Accept-Ranges: bytes`.
+- The server does not transcode. `Content-Type` follows the stored format
+  (`audio/flac`, `audio/mp4`, `audio/ogg`, `audio/wav`, otherwise `audio/mpeg`).
+- `?asset=` pins an immutable revision. When the client does not know the asset id it streams
+  the current preferred asset and relies on the strong validator plus a content-addressed
+  cache key.
+
+Client rules:
+
+- resolve the current credential on **every** connection (`MelodeeStreamDataSource`), never
+  capture an `Authorization` header for the player's lifetime;
+- send `If-Range` only for a resumed range with a known strong validator;
+- treat a differing response validator, or a `416`, as an asset change: purge that cache
+  representation instead of appending bytes;
+- cache identity is `server/account/track/asset/digest/representation`; transport URLs and
+  tokens never enter it, and a fully cached track plays without resolving a credential;
+- playback and prefetch share the same bounded `SimpleCache` and the same data source, so a
+  prefetched track is a playback hit and two downloads of the same bytes cannot race;
+- reconnection respects user intent: pause/stop wins.
+
+## 7. Playback reporting
+
+`POST /api/v1/plays` — `{eventId, trackId, playedMs, completion, occurredAtMillis?}` where
+`playedMs` is **milliseconds**, `completion` is `completed|skipped|interrupted|unknown`, and
+`eventId` is a client-generated identity stable across retries.
+
+- `201` for a newly stored event, `200` for an idempotent replay (`recorded:false`).
+- The server re-qualifies every event (`policyRevision`): a play must be live-sourced, not
+  `skipped`/`unknown`, not longer than `duration + 2 s`, and at least 30 000 ms **and** 50 %
+  of the verified preferred-asset duration.
+- Streaming bytes never records a play.
+- The client generates the identity before dispatch, persists it in a durable outbox and
+  retries the same identity, so a lost response cannot double-count.
+- A replay does not update the stored row, so an `eventId` is never reused to "correct" a play.
+
+## 8. Artwork
+
+| Route | Cache policy | Notes |
+|---|---|---|
+| `GET /api/v1/artworks/{artist\|release\|track\|playlist}/{id}` | `public, max-age=300` | Current artwork at the server's 500 px variant; JPEG placeholder (200) when the owner has none; strong ETag and 304. Private playlist art requires the owner's credential and is `private, no-store`. |
+| `GET /api/v1/artworks/{artworkId}/{revision}/{size}` | `public, max-age=31536000, immutable` | Size must be `100`, `250` or `500`; any other size is 404. |
+
+The app requests only the owner route, uses one bounded Coil loader (15 % memory, 256 MiB
+disk) separate from the audio cache, and attaches the current credential only to same-origin
+`/api/v1/artworks/` requests. Coil's default cache strategy honours `Cache-Control`, `ETag`,
+`If-None-Match`, `304` and `no-store`.
+
+## 9. Unsupported controls
+
+Removed rather than faked: album/artist favorites and ratings (no endpoint), username/password
+and Google sign-in (no usable Android workflow), server-side queue (does not exist), offline
+metadata mirror (removed in database v3), playlist mutation (never implemented).
+See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
+
+## 10. Not qualified
+
+- No authorised live Melodee deployment or account was available; all network evidence is
+  fixture-based (`MockWebServer` unit tests and `MockMelodeeServer` instrumentation).
+- No four-hour live soak, no Android Auto Desktop Head Unit run, no physical vehicle run.
+- No live refresh rotation (the Android credential cannot rotate), no dead-zone endurance,
+  no disk-full or large-lossless measurement.
+- The `melodee-android` device client id is **not** registered on any known deployment.
+
+These gaps are recorded in [VALIDATION.md](../../VALIDATION.md).

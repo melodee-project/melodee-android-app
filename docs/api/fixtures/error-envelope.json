@@ -1,0 +1,21 @@
+{
+  "_note": "Current error envelope. The legacy flat {code,message,correlationId} shape is still parsed for mixed deployments.",
+  "current": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "invalid_cursor",
+        "message": "cursor is not valid",
+        "fields": [{ "field": "cursor", "message": "must be opaque" }]
+      }
+    }
+  },
+  "legacy": {
+    "status": 400,
+    "body": { "code": "invalid_cursor", "message": "cursor is not valid", "correlationId": "<opaque>" }
+  },
+  "forbidden": {
+    "status": 403,
+    "body": { "error": { "code": "forbidden", "message": "scope catalog.read is required" } }
+  }
+}

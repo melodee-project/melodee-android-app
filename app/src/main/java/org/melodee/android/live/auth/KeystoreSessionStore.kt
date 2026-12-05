@@ -22,16 +22,19 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import org.melodee.android.live.api.MelodeeJson
 import org.melodee.core.auth.AccountScope
-import org.melodee.core.auth.PersistedRefreshState
+import org.melodee.core.auth.Credential
+import org.melodee.core.auth.CredentialKind
+import org.melodee.core.auth.PersistedCredentialState
 import org.melodee.core.auth.SessionStore
-import org.melodee.core.auth.StoredSession
-import org.melodee.core.auth.TokenBundle
+import org.melodee.core.auth.StoredCredential
 
 /**
- * Whole-record encrypted session storage. The AES key lives in Android Keystore;
- * only ciphertext is written to app-private, no-backup storage. The full record is
- * replaced with an atomic rename after an fsync, so a process death cannot expose
- * a half-written credential pair.
+ * Whole-record encrypted credential storage.
+ *
+ * The AES-256-GCM key lives in the Android Keystore; only ciphertext is written
+ * to app-private, no-backup storage. The full record is replaced with an fsync +
+ * atomic rename, so a process death cannot expose a half-written credential pair
+ * or a rotated credential without its rotation deadline.
  */
 class KeystoreSessionStore(
     context: Context,
@@ -41,19 +44,19 @@ class KeystoreSessionStore(
     private val directory = context.noBackupFilesDir
     private val file = File(directory, fileName)
 
-    override suspend fun read(): StoredSession? = withContext(Dispatchers.IO) {
+    override suspend fun read(): StoredCredential? = withContext(Dispatchers.IO) {
         if (!file.exists()) return@withContext null
         try {
             val bytes = file.readBytes()
             val decoded = decode(bytes)
-            val dto = MelodeeJson.decodeFromString(StoredSessionDto.serializer(), decoded.decodeToString())
+            val dto = MelodeeJson.decodeFromString(StoredCredentialDto.serializer(), decoded.decodeToString())
             dto.toDomain()
         } catch (error: Exception) {
             // A deleted/invalidated Keystore key or corrupt record must fail closed.
             when (error) {
                 is GeneralSecurityException, is SerializationException, is IllegalArgumentException,
                 is java.io.IOException -> {
-                    Log.w(TAG, "Stored session could not be read; clearing it (${error.javaClass.simpleName})")
+                    Log.w(TAG, "Stored credential could not be read; clearing it (${error.javaClass.simpleName})")
                     file.delete()
                     null
                 }
@@ -62,13 +65,13 @@ class KeystoreSessionStore(
         }
     }
 
-    override suspend fun write(session: StoredSession?) = withContext(Dispatchers.IO) {
+    override suspend fun write(session: StoredCredential?) = withContext(Dispatchers.IO) {
         if (session == null) {
             file.delete()
             File(directory, "$fileName.tmp").delete()
             return@withContext
         }
-        val plaintext = MelodeeJson.encodeToString(StoredSessionDto.fromDomain(session)).toByteArray()
+        val plaintext = MelodeeJson.encodeToString(StoredCredentialDto.fromDomain(session)).toByteArray()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val ciphertext = cipher.doFinal(plaintext)
@@ -140,55 +143,64 @@ class KeystoreSessionStore(
         const val DEFAULT_KEY_ALIAS = "melodee.session.v1"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val FORMAT_VERSION: Byte = 1
+        const val FORMAT_VERSION: Byte = 2
         val MAGIC = byteArrayOf(0x4d, 0x4c, 0x44, 0x53) // MLDS
     }
 }
 
 @Serializable
-internal data class StoredSessionDto(
-    val tokens: TokenBundleDto,
-    val refreshState: String,
+internal data class StoredCredentialDto(
+    val credential: CredentialDto,
+    val rotationState: String,
 ) {
-    fun toDomain(): StoredSession = StoredSession(
-        tokens = tokens.toDomain(),
-        refreshState = runCatching { PersistedRefreshState.valueOf(refreshState) }
-            .getOrDefault(PersistedRefreshState.OUTCOME_UNKNOWN),
+    fun toDomain(): StoredCredential = StoredCredential(
+        credential = credential.toDomain(),
+        rotationState = runCatching { PersistedCredentialState.valueOf(rotationState) }
+            .getOrDefault(PersistedCredentialState.OUTCOME_UNKNOWN),
     )
 
     companion object {
-        fun fromDomain(session: StoredSession) = StoredSessionDto(
-            tokens = TokenBundleDto.fromDomain(session.tokens),
-            refreshState = session.refreshState.name,
+        fun fromDomain(session: StoredCredential) = StoredCredentialDto(
+            credential = CredentialDto.fromDomain(session.credential),
+            rotationState = session.rotationState.name,
         )
     }
 }
 
 @Serializable
-internal data class TokenBundleDto(
+internal data class CredentialDto(
     val serverId: String,
     val accountId: String,
+    val kind: String,
     val accessToken: String,
-    val refreshToken: String,
     val expiresAtMillis: Long,
+    val rotateAtMillis: Long? = null,
+    val sessionExpiresAtMillis: Long? = null,
+    val scopes: List<String> = emptyList(),
     val generation: Long,
 ) {
-    fun toDomain() = TokenBundle(
+    fun toDomain() = Credential(
         account = AccountScope(serverId, accountId),
+        kind = CredentialKind.valueOf(kind),
         accessToken = accessToken,
-        refreshToken = refreshToken,
         expiresAtMillis = expiresAtMillis,
+        rotateAtMillis = rotateAtMillis,
+        sessionExpiresAtMillis = sessionExpiresAtMillis,
+        scopes = scopes,
         generation = generation,
     )
 
     companion object {
-        fun fromDomain(tokens: TokenBundle) = TokenBundleDto(
-            serverId = tokens.account.serverId,
-            accountId = tokens.account.accountId,
-            accessToken = tokens.accessToken,
-            refreshToken = tokens.refreshToken,
-            expiresAtMillis = tokens.expiresAtMillis,
-            generation = tokens.generation,
+        fun fromDomain(credential: Credential) = CredentialDto(
+            serverId = credential.account.serverId,
+            accountId = credential.account.accountId,
+            kind = credential.kind.name,
+            accessToken = credential.accessToken,
+            expiresAtMillis = credential.expiresAtMillis,
+            rotateAtMillis = credential.rotateAtMillis,
+            sessionExpiresAtMillis = credential.sessionExpiresAtMillis,
+            scopes = credential.scopes,
+            generation = credential.generation,
         )
     }
 }

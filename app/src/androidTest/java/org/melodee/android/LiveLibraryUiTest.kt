@@ -27,8 +27,8 @@ class LiveLibraryUiTest {
         app = ApplicationProvider.getApplicationContext()
         server = MockMelodeeServer(InstrumentationRegistry.getInstrumentation().context)
         runBlocking { app.container.session.logout() }
-        val result = runBlocking { app.container.session.login(server.url, "alice", "secret") }
-        assertTrue(result is LiveLoginResult.Success)
+        val result = runBlocking { app.container.session.signIn(server.url, onPrompt = {}) }
+        assertTrue("device sign-in failed: $result", result is LiveLoginResult.Success)
     }
 
     @After fun tearDown() {
@@ -41,7 +41,7 @@ class LiveLibraryUiTest {
             compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Northern Lights").assertExists()
-        compose.onNodeWithText("Melodee").assertExists()
+        assertTrue(compose.onAllNodesWithText("Melodee").fetchSemanticsNodes().isNotEmpty())
 
         runBlocking { app.container.session.logout() }
         compose.waitUntil(10_000) {

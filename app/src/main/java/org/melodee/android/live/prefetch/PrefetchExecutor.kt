@@ -118,6 +118,10 @@ class PrefetchExecutor(
 
     fun statusSnapshot(): PrefetchStatus = mutableState.value
 
-    private fun Track.estimatedBytes(): Long? =
-        if (durationMs > 0 && bitrateKbps > 0) (durationMs * bitrateKbps / 8).coerceAtLeast(1) else null
+    /**
+     * The native API does not publish a bitrate, so only a live duration is known.
+     * Unknown sizes fall back to the policy's conservative per-track reservation and
+     * are corrected by the cache's real content length once a download completes.
+     */
+    private fun Track.estimatedBytes(): Long? = null
 }

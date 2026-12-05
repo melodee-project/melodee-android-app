@@ -1,0 +1,45 @@
+{
+  "_note": "GET /api/v1/tracks/{id}/stream. Direct authenticated bytes; no signed URL is minted anywhere.",
+  "unauthenticated": {
+    "status": 401,
+    "headers": { "Content-Type": "application/json" },
+    "body": { "error": { "code": "unauthenticated", "message": "a bearer token or session cookie is required" } }
+  },
+  "full": {
+    "status": 200,
+    "headers": {
+      "Accept-Ranges": "bytes",
+      "Content-Type": "audio/flac",
+      "Content-Length": "<asset-bytes>",
+      "ETag": "\"sha256:<asset-digest>\"",
+      "Cache-Control": "private, max-age=0, must-revalidate"
+    }
+  },
+  "range": {
+    "request": { "Range": "bytes=0-1023", "If-Range": "\"sha256:<asset-digest>\"" },
+    "status": 206,
+    "headers": {
+      "Accept-Ranges": "bytes",
+      "Content-Range": "bytes 0-1023/<asset-bytes>",
+      "ETag": "\"sha256:<asset-digest>\""
+    }
+  },
+  "validator_changed": {
+    "_note": "If-Range no longer matches: the server ignores the range and returns the full representation.",
+    "status": 200
+  },
+  "not_satisfiable": {
+    "status": 416,
+    "headers": { "Content-Range": "bytes */<asset-bytes>", "Accept-Ranges": "bytes" },
+    "body": { "error": { "code": "range_not_satisfiable", "message": "the requested byte range is not satisfiable" } }
+  },
+  "not_modified": {
+    "_note": "If-None-Match with the matching strong ETag. No body, and Cache-Control is omitted on 304.",
+    "status": 304,
+    "headers": { "ETag": "\"sha256:<asset-digest>\"", "Accept-Ranges": "bytes" }
+  },
+  "not_playable": {
+    "status": 409,
+    "body": { "error": { "code": "track_not_playable", "message": "the track has no published preferred asset" } }
+  }
+}

@@ -3,10 +3,11 @@ package org.melodee.android.live.auth
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
-import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -20,26 +21,39 @@ data class LiveAccount(
     val username: String,
 )
 
+/** Non-secret description of the credential backing [LiveAccount]. */
+data class CredentialMetadata(
+    val kind: String = "DEVICE",
+    val scopes: Set<String> = emptySet(),
+    val expiresAtMillis: Long = 0L,
+)
+
 interface AccountMetadataStore {
     val accountFlow: Flow<LiveAccount?>
     suspend fun current(): LiveAccount?
     suspend fun save(metadata: LiveAccount)
     suspend fun clear()
-    suspend fun deviceId(): String
     suspend fun lastServer(): String?
     suspend fun saveLastServer(serverId: String)
+    suspend fun saveCredentialMetadata(metadata: CredentialMetadata)
+    suspend fun credentialMetadata(): CredentialMetadata
 }
 
 /**
- * App-private, non-secret account metadata for cold-start UI and device identity.
- * Tokens live only in the Keystore-backed session store.
+ * App-private, non-secret account metadata for cold-start UI.
+ *
+ * Credentials never live here; only the Keystore-backed record holds the bearer.
+ * The stored expiry is the server-reported value so the signed-in UI can warn
+ * before a device credential ends without ever decoding an opaque token.
  */
 class LiveAccountStore(private val context: Context) : AccountMetadataStore {
     private val server = stringPreferencesKey("server_id")
     private val account = stringPreferencesKey("account_id")
     private val username = stringPreferencesKey("username")
-    private val deviceId = stringPreferencesKey("device_id")
     private val lastServer = stringPreferencesKey("last_server")
+    private val credentialKind = stringPreferencesKey("credential_kind")
+    private val credentialScopes = stringSetPreferencesKey("credential_scopes")
+    private val credentialExpiresAt = longPreferencesKey("credential_expires_at")
 
     override val accountFlow: Flow<LiveAccount?> = context.liveAccountDataStore.data
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
@@ -75,20 +89,28 @@ class LiveAccountStore(private val context: Context) : AccountMetadataStore {
             values.remove(server)
             values.remove(account)
             values.remove(username)
+            values.remove(credentialKind)
+            values.remove(credentialScopes)
+            values.remove(credentialExpiresAt)
         }
     }
 
-    /** Stable per-install identifier for refresh-token family binding. Not an advertising ID. */
-    override suspend fun deviceId(): String {
-        var existing: String? = null
+    override suspend fun saveCredentialMetadata(metadata: CredentialMetadata) {
         context.liveAccountDataStore.edit { values ->
-            existing = values[deviceId]
-            if (existing.isNullOrBlank()) {
-                val generated = UUID.randomUUID().toString()
-                values[deviceId] = generated
-                existing = generated
-            }
+            values[credentialKind] = metadata.kind
+            values[credentialScopes] = metadata.scopes
+            values[credentialExpiresAt] = metadata.expiresAtMillis
         }
-        return existing ?: error("Device ID could not be persisted")
     }
+
+    override suspend fun credentialMetadata(): CredentialMetadata = context.liveAccountDataStore.data
+        .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
+        .first()
+        .let { values ->
+            CredentialMetadata(
+                kind = values[credentialKind] ?: "DEVICE",
+                scopes = values[credentialScopes].orEmpty(),
+                expiresAtMillis = values[credentialExpiresAt] ?: 0L,
+            )
+        }
 }

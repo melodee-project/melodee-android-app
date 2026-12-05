@@ -5,13 +5,15 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.melodee.core.auth.DevicePollOutcome
 
 class MelodeeApiTest {
     private lateinit var server: MockWebServer
@@ -28,156 +30,303 @@ class MelodeeApiTest {
         server.shutdown()
     }
 
-    @Test fun `authenticate posts username and parses credentials without leaking them`() = runTest {
+    @Test fun `auth capabilities is a public get with no credential`() = runTest {
         server.enqueue(json("""
-            {"user":{"id":"user-1","username":"alice"},
-             "serverVersion":"1.0","token":"access-secret",
-             "expiresAt":"2026-11-26T12:00:00Z",
-             "refreshToken":"refresh-secret",
-             "refreshTokenExpiresAt":"2026-12-26T12:00:00Z"}
+            {"magicLink":{"enabled":false},"recovery":{"enabled":false},
+             "passkey":{"enabled":true,"rpId":"music.example","origin":"https://music.example",
+                        "protectedStorageWritable":true},
+             "google":{"enabled":false,"browserReturnUrl":null},
+             "browserSessions":true,"bootstrap":"complete"}
         """))
-        val result = api.authenticate(origin, "alice", "correct horse")
+        val capabilities = api.authCapabilities(origin)
         val request = server.takeRequest()
-        assertEquals("/api/v1/auth/authenticate", request.path)
-        assertEquals("POST", request.method)
-        assertTrue(request.body.readUtf8().contains("\"userName\":\"alice\""))
-        assertEquals("access-secret", result.token)
-        assertEquals("refresh-secret", result.refreshToken)
-        assertFalse(result.toString().contains("access-secret"))
-        assertFalse(result.toString().contains("refresh-secret"))
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/auth/capabilities", request.path)
+        assertNull(request.getHeader("Authorization"))
+        assertTrue(capabilities.passkey.enabled)
+        assertEquals("complete", capabilities.bootstrap)
     }
 
-    @Test fun `albums accepts numeric strings and pagination metadata`() = runTest {
+    @Test fun `device code request uses the documented public client body`() = runTest {
         server.enqueue(json("""
-            {"meta":{"totalCount":"10","pageSize":"5","currentPage":1,"totalPages":2,"hasNext":true},
-             "data":[{"id":"album-1","name":"Northern Lights","releaseYear":"2021",
-               "artist":{"id":"artist-1","name":"Aurora"},"songCount":"3","durationMs":"7700"}]}
+            {"deviceCode":"device-1","userCode":"ABCD-EFGH",
+             "verificationUri":"https://music.example/auth/device","expiresIn":600,"interval":5}
         """))
-        val page = api.albums(origin, "token")
-        val request = server.takeRequest()
-        assertTrue(request.path!!.startsWith("/api/v1/albums?"))
-        assertTrue(request.path!!.contains("pageSize=50"))
-        assertEquals(1, page.data.size)
-        assertEquals("Northern Lights", page.data.first().name)
-        assertEquals(2021, page.data.first().releaseYear)
-        assertEquals(3, page.data.first().songCount)
-        assertEquals(10, page.meta.totalCount)
-    }
-
-    @Test fun `paged catalog and search send the requested page`() = runTest {
-        server.enqueue(json("""{"meta":{"totalCount":0},"data":[]}"""))
-        api.albums(origin, "token", page = 4, pageSize = 25)
-        val albumsRequest = server.takeRequest()
-        assertTrue(albumsRequest.path!!.contains("page=4"))
-        assertTrue(albumsRequest.path!!.contains("pageSize=25"))
-
-        server.enqueue(json("""{"meta":{},"data":{"artists":[],"albums":[],"songs":[],"playlists":[]}}"""))
-        api.search(origin, "token", "Dune", pageSize = 10, page = 3)
-        val searchRequest = server.takeRequest()
-        val body = searchRequest.body.readUtf8()
-        assertTrue(body.contains("\"artistPage\":3"))
-        assertTrue(body.contains("\"albumPage\":3"))
-        assertTrue(body.contains("\"songPage\":3"))
-    }
-
-    @Test fun `search sends the grouped POST request and parses all result types`() = runTest {
-        server.enqueue(json("""
-            {"meta":{"totalCount":2,"pageSize":20,"currentPage":1,"totalPages":1},
-             "data":{"totalCount":2,"totalArtists":1,"totalAlbums":1,"totalSongs":0,"totalPlaylists":0,
-               "artists":[{"id":"artist-1","name":"Dune"}],
-               "albums":[{"id":"album-1","name":"Dune"}],
-               "songs":[],"playlists":[]}}
-        """))
-        val result = api.search(origin, "token", "Dune", 20)
+        val code = api.requestDeviceCode(origin, "melodee-android", listOf("catalog.read"))
         val request = server.takeRequest()
         assertEquals("POST", request.method)
-        assertEquals("/api/v1/search", request.path)
-        assertTrue(request.body.readUtf8().contains("\"query\":\"Dune\""))
-        assertEquals(1, result.data.artists.size)
-        assertEquals(1, result.data.albums.size)
+        assertEquals("/api/v1/auth/device/code", request.path)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("\"clientId\":\"melodee-android\""))
+        assertTrue(body.contains("\"scopes\":[\"catalog.read\"]"))
+        assertEquals("ABCD-EFGH", code.userCode)
+        assertEquals(600, code.expiresIn)
+        assertEquals(5, code.interval)
     }
 
-    @Test fun `401 is recoverable while 403 is a permission failure`() = runTest {
-        server.enqueue(json("""{"code":"access_token_expired","message":"expired"}""", 401))
+    @Test fun `device token poll classifies oauth machine codes`() = runTest {
+        server.enqueue(json("""{"error":{"code":"authorization_pending","message":"pending"}}""", 400))
+        assertEquals(DevicePollOutcome.Pending, api.pollDeviceToken(origin, "melodee-android", "d"))
+
+        server.enqueue(json("""{"error":{"code":"slow_down","message":"slow"}}""", 400))
+        assertEquals(DevicePollOutcome.SlowDown, api.pollDeviceToken(origin, "melodee-android", "d"))
+
+        server.enqueue(json("""{"error":{"code":"access_denied","message":"no"}}""", 400))
+        assertEquals(DevicePollOutcome.Denied, api.pollDeviceToken(origin, "melodee-android", "d"))
+
+        server.enqueue(json("""{"error":{"code":"expired_token","message":"gone"}}""", 400))
+        assertEquals(DevicePollOutcome.Expired, api.pollDeviceToken(origin, "melodee-android", "d"))
+
+        server.enqueue(json("""{"error":{"code":"invalid_client","message":"unregistered"}}""", 400))
+        val invalid = api.pollDeviceToken(origin, "melodee-android", "d")
+        assertTrue(invalid is DevicePollOutcome.Failed && invalid.code == "invalid_client")
+
+        server.enqueue(
+            json(
+                """{"accessToken":"issued","tokenType":"Bearer","expiresIn":2592000,"scopes":["catalog.read"]}""",
+                200,
+            ),
+        )
+        val approved = api.pollDeviceToken(origin, "melodee-android", "d")
+        assertTrue(approved is DevicePollOutcome.Approved)
+        approved as DevicePollOutcome.Approved
+        assertEquals("issued", approved.accessToken)
+        assertEquals(2_592_000, approved.expiresInSeconds)
+        assertEquals(listOf("catalog.read"), approved.scopes)
+
+        val tokenRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/device/token", tokenRequest.path)
+        val body = tokenRequest.body.readUtf8()
+        assertTrue(body.contains("\"deviceCode\":\"d\""))
+        assertTrue(body.contains("\"clientId\":\"melodee-android\""))
+    }
+
+    @Test fun `releases use an opaque cursor and never a page number`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"release-1","title":"Northern Lights","kind":"real",
+              "classification":"studio","originalYear":2021,"revision":3,
+              "mainArtist":{"id":"artist-1","name":"Aurora"}}],"nextCursor":"cursor-2"}
+        """))
+        val page = api.releases(origin, "token", limit = 25, cursor = "cursor-1")
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        val path = request.path!!
+        assertTrue(path.startsWith("/api/v1/releases?"))
+        assertTrue(path.contains("limit=25"))
+        assertTrue(path.contains("cursor=cursor-1"))
+        assertFalse(path.contains("page="))
+        assertEquals("Bearer token", request.getHeader("Authorization"))
+        assertEquals(1, page.items.size)
+        assertEquals("Aurora", page.items.first().mainArtist.name)
+        assertEquals("cursor-2", page.nextCursor)
+    }
+
+    @Test fun `release detail keeps membership order and disc positions`() = runTest {
+        server.enqueue(json("""
+            {"id":"release-1","title":"Album","kind":"real","classification":"studio","originalYear":1999,
+             "revision":2,"mainArtist":{"id":"artist-1","name":"Artist"},
+             "tracks":[
+               {"id":"m-1","discNumber":1,"position":1,"isAddition":false,"track":{"id":"t-1","title":"One"}},
+               {"id":"m-2","discNumber":1,"position":2,"isAddition":false,"displayTitle":"Two (edit)","track":{"id":"t-2","title":"Two"}}]}
+        """))
+        val detail = api.release(origin, "token", "release-1")
+        assertEquals("/api/v1/releases/release-1", server.takeRequest().path)
+        assertEquals(listOf("t-1", "t-2"), detail.tracks.map { it.track.id })
+        assertEquals("Two (edit)", detail.tracks[1].displayTitle)
+        assertEquals(2, detail.tracks[1].position)
+    }
+
+    @Test fun `search is a get with q type limit and cursor`() = runTest {
+        server.enqueue(json("""
+            {"artists":[{"id":"artist-1","name":"Dune"}],"releases":[],"tracks":[]
+             ,"nextCursors":{"artists":"artist-cursor"}}
+        """))
+        val result = api.search(origin, "token", "Dune", type = "artists", limit = 10, cursor = "c0")
+        val path = server.takeRequest().path!!
+        assertTrue(path.startsWith("/api/v1/search?"))
+        assertTrue(path.contains("q=Dune"))
+        assertTrue(path.contains("type=artists"))
+        assertTrue(path.contains("limit=10"))
+        assertTrue(path.contains("cursor=c0"))
+        assertEquals(1, result.artists.size)
+        assertEquals("artist-cursor", result.nextCursors.artists)
+        assertNull(result.nextCursors.tracks)
+    }
+
+    @Test fun `track detail parses the preferred immutable asset`() = runTest {
+        server.enqueue(json("""
+            {"id":"track-1","title":"Song","durationMs":123456,"favorite":true,"revision":7,
+             "preferredAsset":{"id":"asset-1","format":"flac","digest":"abc123","playable":true,
+                               "streamUrl":"/api/v1/tracks/track-1/stream?asset=asset-1"},
+             "genres":["Rock"],"credits":[{"artistId":"artist-1","artistName":"Artist","role":"performer","position":1}],
+             "memberships":[{"id":"m-1","releaseId":"release-1","releaseTitle":"Album","releaseKind":"real",
+                             "discNumber":1,"position":4,"isAddition":false}],
+             "membershipTotal":1,"membershipsTruncated":false}
+        """))
+        val detail = api.track(origin, "token", "track-1")
+        assertEquals("asset-1", detail.preferredAsset?.id)
+        assertEquals("abc123", detail.preferredAsset?.digest)
+        assertEquals("flac", detail.preferredAsset?.format)
+        assertEquals(1, detail.credits.size)
+        assertEquals("release-1", detail.memberships.first().releaseId)
+    }
+
+    @Test fun `favorite mutations are idempotent put and delete`() = runTest {
+        server.enqueue(json("""{"trackId":"track-1","favorite":true}"""))
+        val added = api.setFavorite(origin, "token", "track-1")
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/v1/tracks/track-1/favorite", put.path)
+        assertTrue(added.favorite)
+
+        server.enqueue(json("""{"trackId":"track-1","favorite":false}"""))
+        val removed = api.clearFavorite(origin, "token", "track-1")
+        val delete = server.takeRequest()
+        assertEquals("DELETE", delete.method)
+        assertEquals("/api/v1/tracks/track-1/favorite", delete.path)
+        assertFalse(removed.favorite)
+    }
+
+    @Test fun `rating uses a body for set and delete for clear`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setRating(origin, "token", "track-1", 4)
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/v1/tracks/track-1/rating", put.path)
+        assertTrue(put.body.readUtf8().contains("\"rating\":4"))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.clearRating(origin, "token", "track-1")
+        assertEquals("DELETE", server.takeRequest().method)
+    }
+
+    @Test fun `play reporting posts one idempotent event body`() = runTest {
+        server.enqueue(json("""
+            {"eventId":"event-1","trackId":"track-1","qualification":"qualified",
+             "recorded":true,"policyRevision":1}
+        """, 201))
+        val response = api.reportPlay(
+            origin, "token",
+            PlayRequestDto(
+                eventId = "event-1", trackId = "track-1", playedMs = 42_000,
+                completion = "completed", occurredAtMillis = 1_700_000_000_000,
+            ),
+        )
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/plays", request.path)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains("\"eventId\":\"event-1\""))
+        assertTrue(body.contains("\"playedMs\":42000"))
+        assertTrue(body.contains("\"completion\":\"completed\""))
+        assertTrue(response.recorded)
+        assertEquals("qualified", response.qualification)
+    }
+
+    @Test fun `401 and 403 are distinct exception types`() = runTest {
+        server.enqueue(json("""{"error":{"code":"unauthenticated","message":"no"}}""", 401))
         var unauthorized = false
-        try { api.albums(origin, "old") } catch (error: UnauthorizedApiException) { unauthorized = true }
+        try {
+            api.releases(origin, "old", 25)
+        } catch (error: UnauthorizedApiException) {
+            unauthorized = true
+        }
         assertTrue(unauthorized)
 
-        server.enqueue(json("""{"code":"forbidden","message":"not allowed"}""", 403))
-        var permission = false
-        try { api.albums(origin, "token") } catch (error: ApiException) { permission = error !is UnauthorizedApiException }
-        assertTrue(permission)
+        server.enqueue(json("""{"error":{"code":"forbidden","message":"scope catalog.read is required"}}""", 403))
+        var forbidden = false
+        try {
+            api.releases(origin, "token", 25)
+        } catch (error: ForbiddenApiException) {
+            forbidden = error.code == "forbidden"
+        }
+        assertTrue(forbidden)
     }
 
-    @Test fun `artist and album like mutations use their native routes`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(200))
-        api.setAlbumStarred(origin, "token", "album-1", true)
-        assertEquals("/api/v1/albums/starred/album-1/true", server.takeRequest().path)
+    @Test fun `errors are parsed from both the current and legacy envelopes`() = runTest {
+        server.enqueue(json("""{"error":{"code":"invalid_cursor","message":"cursor is not valid"}}""", 400))
+        var current: ApiException? = null
+        try { api.releases(origin, "token", 25) } catch (error: ApiException) { current = error }
+        assertEquals("invalid_cursor", current?.code)
 
-        server.enqueue(MockResponse().setResponseCode(200))
-        api.setArtistStarred(origin, "token", "artist-1", false)
-        assertEquals("/api/v1/artists/starred/artist-1/false", server.takeRequest().path)
+        server.enqueue(json("""{"code":"legacy_code","message":"legacy","correlationId":"c-1"}""", 400))
+        var legacy: ApiException? = null
+        try { api.releases(origin, "token", 25) } catch (error: ApiException) { legacy = error }
+        assertEquals("legacy_code", legacy?.code)
     }
 
-    @Test fun `rating mutations use setrating routes and accept clear`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(200))
-        api.setAlbumRating(origin, "token", "album-1", 5)
-        assertEquals("/api/v1/albums/setrating/album-1/5", server.takeRequest().path)
-
-        server.enqueue(MockResponse().setResponseCode(200))
-        api.setArtistRating(origin, "token", "artist-1", 0)
-        assertEquals("/api/v1/artists/setrating/artist-1/0", server.takeRequest().path)
-
-        server.enqueue(MockResponse().setResponseCode(200))
-        api.setSongRating(origin, "token", "track-1", 3)
-        assertEquals("/api/v1/songs/setrating/track-1/3", server.takeRequest().path)
+    @Test fun `no browser-shaped headers are ever sent`() = runTest {
+        server.enqueue(json("""{"items":[],"nextCursor":null}"""))
+        api.releases(origin, "token", 25)
+        assertNoBrowserHeaders(server.takeRequest())
     }
 
-    @Test fun `stream URL must stay on the configured origin`() = runTest {
-        server.enqueue(json("""{"id":"track-1","streamUrl":"/song/stream/track-1/user-1/token"}"""))
-        val url = api.streamUrl(origin, "token", "track-1")
-        assertTrue(url.toString().contains("/song/stream/track-1/user-1/token"))
+    @Test fun `stream url targets the authenticated byte endpoint with an optional asset`() {
+        val plain = api.streamUrl(origin, "track-1")
+        assertEquals("/api/v1/tracks/track-1/stream", plain.encodedPath)
+        assertNull(plain.queryParameter("asset"))
 
-        server.enqueue(json("""{"id":"track-1","streamUrl":"https://evil.example/song"}"""))
-        var rejected = false
-        try { api.streamUrl(origin, "token", "track-1") } catch (_: ApiProtocolException) { rejected = true }
-        assertTrue(rejected)
+        val pinned = api.streamUrl(origin, "track-1", "asset-1")
+        assertEquals("/api/v1/tracks/track-1/stream", pinned.encodedPath)
+        assertEquals("asset-1", pinned.queryParameter("asset"))
     }
 
-    @Test fun `refresh classifies a rejection and marks the request as written`() = runTest {
-        server.enqueue(json("""{"code":"refresh_token_replayed","message":"revoked"}""", 401))
-        val result = api.refreshToken(origin, "refresh-old", "device")
-        assertTrue(result is RefreshCallResult.Failure)
-        result as RefreshCallResult.Failure
-        assertEquals(401, result.statusCode)
-        assertTrue(result.requestWritten)
+    @Test fun `artwork url uses the public owner route`() {
+        val artwork = api.artworkUrl(origin, "release", "release-1")
+        assertEquals("/api/v1/artworks/release/release-1", artwork.encodedPath)
     }
 
-    @Test fun `refresh classifies a pre-send network failure as retryable`() = runTest {
-        server.shutdown()
-        val result = api.refreshToken(origin, "refresh-old", "device")
-        assertTrue(result is RefreshCallResult.Network)
-        result as RefreshCallResult.Network
-        assertFalse(result.requestWritten)
+    @Test fun `refresh uses the native session contract`() = runTest {
+        server.enqueue(json("""
+            {"accessToken":"rotated","tokenType":"Bearer","expiresAtMillis":1000,
+             "rotateAtMillis":1000,"sessionExpiresAtMillis":9000,"accountId":"account-1"}
+        """))
+        val result = api.refreshSession(origin, "current")
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/auth/refresh", request.path)
+        assertTrue(request.body.readUtf8().contains("\"refreshToken\":\"current\""))
+        assertTrue(result is SessionRefreshResult.Success)
+        result as SessionRefreshResult.Success
+        assertEquals("rotated", result.accessToken)
+        assertEquals(1000, result.rotateAtMillis)
+        assertEquals(9000, result.sessionExpiresAtMillis)
     }
 
-    @Test fun `origin policy rejects cleartext and credential-bearing origins`() {
+    @Test fun `automation credential revocation uses the device-safe endpoint`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.revokeAutomationCredential(origin, "token")
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/v1/auth/automation-tokens/self", request.path)
+        assertEquals("Bearer token", request.getHeader("Authorization"))
+    }
+
+    @Test fun `origin policy rejects cleartext remote and credential-bearing origins`() {
         assertTrue(OriginPolicy.normalize("http://music.example", allowInsecureLoopback = false).isFailure)
         assertTrue(OriginPolicy.normalize("https://user:pass@music.example", allowInsecureLoopback = false).isFailure)
+        assertTrue(OriginPolicy.normalize("https://music.example/api/v1", allowInsecureLoopback = false).isFailure)
         val local = OriginPolicy.normalize("http://127.0.0.1:8080/", allowInsecureLoopback = true).getOrThrow()
         assertEquals("http://127.0.0.1:8080", local.id)
-        assertNotNull(OriginPolicy.resolveSameOrigin(local, "/images/cover"))
-    }
-
-    @Test fun `origin-only input drives the native api path`() {
-        val origin = OriginPolicy.normalize("https://music.example.test/", allowInsecureLoopback = false).getOrThrow()
-        assertEquals("https://music.example.test", origin.id)
-        assertEquals("https://music.example.test/", origin.baseUrl.toString())
         assertEquals(
             "https://music.example.test/api/v1/albums",
-            OriginPolicy.resolveSameOrigin(origin, "/api/v1/albums").toString(),
+            OriginPolicy.resolveSameOrigin(
+                OriginPolicy.normalize("https://music.example.test/", false).getOrThrow(),
+                "/api/v1/albums",
+            ).toString(),
         )
-        assertTrue(OriginPolicy.normalize("https://music.example.test/api/v1", allowInsecureLoopback = false).isFailure)
+        assertNull(
+            OriginPolicy.resolveSameOrigin(
+                OriginPolicy.normalize("https://music.example.test/", false).getOrThrow(),
+                "https://evil.example/api/v1/albums",
+            ),
+        )
+    }
+
+    private fun assertNoBrowserHeaders(request: RecordedRequest) {
+        assertNull(request.getHeader("Origin"))
+        assertNull(request.getHeader("Sec-Fetch-Mode"))
+        assertNull(request.getHeader("Sec-Fetch-Site"))
     }
 
     private fun json(body: String, status: Int = 200): MockResponse = MockResponse()

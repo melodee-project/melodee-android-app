@@ -14,9 +14,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.melodee.core.auth.AccountScope
-import org.melodee.core.auth.PersistedRefreshState
-import org.melodee.core.auth.StoredSession
-import org.melodee.core.auth.TokenBundle
+import org.melodee.core.auth.Credential
+import org.melodee.core.auth.CredentialKind
+import org.melodee.core.auth.PersistedCredentialState
+import org.melodee.core.auth.StoredCredential
 
 @RunWith(AndroidJUnit4::class)
 class KeystoreSessionStoreTest {
@@ -38,39 +39,68 @@ class KeystoreSessionStoreTest {
         java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
     }
 
-    private fun session(token: String, generation: Long = 1): StoredSession = StoredSession(
-        tokens = TokenBundle(
-            account = AccountScope("https://music.example", "user-1"),
+    private fun device(token: String, generation: Long = 1): StoredCredential = StoredCredential(
+        credential = Credential(
+            account = AccountScope("https://music.example", "account-1"),
+            kind = CredentialKind.DEVICE,
             accessToken = token,
-            refreshToken = "refresh-$token",
             expiresAtMillis = 4_000_000_000_000,
+            scopes = listOf("catalog.read", "playback.report"),
             generation = generation,
         ),
-        refreshState = PersistedRefreshState.READY,
+    )
+
+    private fun session(token: String, generation: Long = 1): StoredCredential = StoredCredential(
+        credential = Credential(
+            account = AccountScope("https://music.example", "account-1"),
+            kind = CredentialKind.SESSION,
+            accessToken = token,
+            expiresAtMillis = 1_000_000,
+            rotateAtMillis = 1_000_000,
+            sessionExpiresAtMillis = 9_000_000,
+            generation = generation,
+        ),
     )
 
     @Test fun encryptedRoundTripAndAtomicReplacement() = runBlocking {
-        store.write(session("access-one"))
+        store.write(device("credential-one"))
         assertTrue(file.exists())
-        assertFalse(file.readBytes().decodeToString().contains("access-one"))
-        assertFalse(file.readBytes().decodeToString().contains("refresh-access-one"))
-        assertEquals("access-one", store.read()!!.tokens.accessToken)
+        assertFalse(file.readBytes().decodeToString().contains("credential-one"))
+        assertEquals("credential-one", store.read()!!.credential.accessToken)
 
-        store.write(session("access-two", generation = 2))
+        store.write(device("credential-two", generation = 2))
         val restored = store.read()!!
-        assertEquals("access-two", restored.tokens.accessToken)
-        assertEquals(2, restored.tokens.generation)
-        assertEquals(PersistedRefreshState.READY, restored.refreshState)
+        assertEquals("credential-two", restored.credential.accessToken)
+        assertEquals(2, restored.credential.generation)
+        assertEquals(PersistedCredentialState.READY, restored.rotationState)
+    }
+
+    @Test fun deviceCredentialKeepsItsScopesAndAbsoluteExpiry() = runBlocking {
+        store.write(device("credential-one"))
+        val restored = store.read()!!.credential
+        assertEquals(CredentialKind.DEVICE, restored.kind)
+        assertEquals(listOf("catalog.read", "playback.report"), restored.scopes)
+        assertNull(restored.rotateAtMillis)
+        assertFalse(restored.renewable)
+    }
+
+    @Test fun rotatingSessionKeepsItsDeadlines() = runBlocking {
+        store.write(session("session-one"))
+        val restored = store.read()!!.credential
+        assertEquals(CredentialKind.SESSION, restored.kind)
+        assertEquals(1_000_000L, restored.rotateAtMillis)
+        assertEquals(9_000_000L, restored.sessionExpiresAtMillis)
+        assertTrue(restored.renewable)
     }
 
     @Test fun pendingRotationMarkerSurvivesRoundTrip() = runBlocking {
-        val pending = session("access-one").copy(refreshState = PersistedRefreshState.IN_FLIGHT)
+        val pending = session("session-one").copy(rotationState = PersistedCredentialState.IN_FLIGHT)
         store.write(pending)
-        assertEquals(PersistedRefreshState.IN_FLIGHT, store.read()!!.refreshState)
+        assertEquals(PersistedCredentialState.IN_FLIGHT, store.read()!!.rotationState)
     }
 
     @Test fun clearDeletesCiphertext() = runBlocking {
-        store.write(session("access-one"))
+        store.write(device("credential-one"))
         store.write(null)
         assertFalse(file.exists())
         assertNull(store.read())
@@ -78,6 +108,17 @@ class KeystoreSessionStoreTest {
 
     @Test fun corruptCiphertextFailsClosedAndIsRemoved() = runBlocking {
         file.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6, 7))
+        assertNull(store.read())
+        assertFalse(file.exists())
+    }
+
+    @Test fun anOldFormatRecordFailsClosedInsteadOfBeingMisread() = runBlocking {
+        // The record format changed when the credential model split into rotating
+        // sessions and absolute device credentials; an older file must be discarded.
+        store.write(device("credential-one"))
+        val bytes = file.readBytes()
+        bytes[4] = 1 // pretend a v1 record
+        file.writeBytes(bytes)
         assertNull(store.read())
         assertFalse(file.exists())
     }

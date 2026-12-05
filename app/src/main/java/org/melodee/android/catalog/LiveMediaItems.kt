@@ -5,66 +5,84 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import org.melodee.android.R
+import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Track
 
-/** Stable media/queue metadata for live tracks. Transport URLs are resolved at read time. */
+/**
+ * Stable media/queue metadata for live tracks.
+ *
+ * The MediaItem URI is an app-private `melodee://` identity, never a transport URL
+ * and never a credential. The transport URL is resolved on each connection by
+ * `MelodeeStreamDataSource`.
+ */
 object LiveMediaItems {
-    private const val KEY_REVISION = "melodee.revision"
-    private const val KEY_BITRATE = "melodee.bitrate"
+    const val MEDIA_ID_PREFIX = "live:track:"
     private const val KEY_ALBUM_ID = "melodee.albumId"
+    private const val KEY_ARTIST_ID = "melodee.artistId"
     private const val KEY_DURATION = "melodee.durationMs"
-    private const val KEY_UPDATED = "melodee.updatedAt"
+    private const val KEY_TRACK_NUMBER = "melodee.trackNumber"
+    private const val KEY_DISC_NUMBER = "melodee.discNumber"
+    private const val KEY_ASSET_ID = "melodee.assetId"
+    private const val KEY_ASSET_DIGEST = "melodee.assetDigest"
+    private const val KEY_ASSET_FORMAT = "melodee.assetFormat"
+    private const val KEY_REVISION = "melodee.revision"
+    private const val KEY_FAVORITE = "melodee.favorite"
     private const val KEY_RATING = "melodee.rating"
 
-    fun mediaItem(track: Track): MediaItem = MediaItem.Builder()
-        .setMediaId(track.mediaId())
-        .setUri(trackUri(track))
+    fun mediaItem(track: Track, identity: StreamIdentity): MediaItem = MediaItem.Builder()
+        .setMediaId(MEDIA_ID_PREFIX + track.id)
+        .setUri(identity.mediaUri())
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(track.title)
-                .setArtist(track.artist)
-                .setAlbumTitle(track.albumTitle)
+                .setArtist(track.artist.takeIf { it.isNotBlank() })
+                .setAlbumTitle(track.albumTitle.takeIf { it.isNotBlank() })
                 .setArtworkUri((track.artwork as? Artwork.Remote)?.url?.let(Uri::parse))
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                 .setExtras(Bundle().apply {
-                    putString(KEY_REVISION, track.revision)
-                    putInt(KEY_BITRATE, track.bitrateKbps)
                     putString(KEY_ALBUM_ID, track.albumId)
+                    putString(KEY_ARTIST_ID, track.artistId)
                     putLong(KEY_DURATION, track.durationMs)
-                    putString(KEY_UPDATED, track.updatedAt)
+                    putInt(KEY_TRACK_NUMBER, track.trackNumber)
+                    putInt(KEY_DISC_NUMBER, track.discNumber)
+                    putString(KEY_ASSET_ID, track.assetId)
+                    putString(KEY_ASSET_DIGEST, track.assetDigest)
+                    putString(KEY_ASSET_FORMAT, track.assetFormat)
+                    putLong(KEY_REVISION, track.editorialRevision)
+                    putBoolean(KEY_FAVORITE, track.favorite)
                     putInt(KEY_RATING, track.rating)
                 })
                 .build(),
         )
         .build()
 
+    /** Rebuild metadata from a controller-owned item without any network access. */
     fun trackFrom(item: MediaItem): Track? {
         val mediaId = item.mediaId
-        if (!mediaId.startsWith("live:track:")) return null
+        if (!mediaId.startsWith(MEDIA_ID_PREFIX)) return null
         val metadata = item.mediaMetadata
         val extras = metadata.extras
-        val id = mediaId.removePrefix("live:track:")
         return Track(
-            id = id,
-            title = metadata.title?.toString().orEmpty().ifBlank { "Unknown track" },
-            artist = metadata.artist?.toString().orEmpty().ifBlank { "Unknown artist" },
+            id = mediaId.removePrefix(MEDIA_ID_PREFIX),
+            title = metadata.title?.toString().orEmpty().ifBlank { "Unknown song" },
+            artist = metadata.artist?.toString().orEmpty(),
+            artistId = extras?.getString(KEY_ARTIST_ID).orEmpty(),
             albumId = extras?.getString(KEY_ALBUM_ID).orEmpty(),
             albumTitle = metadata.albumTitle?.toString().orEmpty(),
             durationMs = extras?.getLong(KEY_DURATION, 0L) ?: 0L,
-            bitrateKbps = extras?.getInt(KEY_BITRATE, 0) ?: 0,
+            trackNumber = extras?.getInt(KEY_TRACK_NUMBER, 0) ?: 0,
+            discNumber = extras?.getInt(KEY_DISC_NUMBER, 0) ?: 0,
             artwork = metadata.artworkUri?.let { Artwork.Remote(it.toString()) }
                 ?: Artwork.Local(R.drawable.art_placeholder),
-            revision = extras?.getString(KEY_REVISION).orEmpty().ifBlank { "unknown" },
-            updatedAt = extras?.getString(KEY_UPDATED).orEmpty(),
-            rating = extras?.getInt(KEY_RATING, 0) ?: 0,
+            assetId = extras?.getString(KEY_ASSET_ID).orEmpty(),
+            assetDigest = extras?.getString(KEY_ASSET_DIGEST).orEmpty(),
+            assetFormat = extras?.getString(KEY_ASSET_FORMAT).orEmpty(),
+            editorialRevision = extras?.getLong(KEY_REVISION, 0L) ?: 0L,
+            favorite = extras?.getBoolean(KEY_FAVORITE, false) ?: false,
+            rating = (extras?.getInt(KEY_RATING, 0) ?: 0).coerceIn(0, 5),
         )
     }
-
-    fun trackUri(track: Track): String =
-        "melodee://track/${Uri.encode(track.id)}?rev=${Uri.encode(track.revision)}&bitrate=${track.bitrateKbps}"
-
-    private fun Track.mediaId(): String = "live:track:$id"
 }

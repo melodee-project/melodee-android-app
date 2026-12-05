@@ -7,9 +7,18 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 
-/** Deterministic native-v1 fixture server for instrumentation tests; no credentials are real. */
+/**
+ * Deterministic native-v1 fixture server for instrumentation tests.
+ *
+ * It mirrors the audited Rust contract: public capability discovery, the device
+ * authorization grant, cursor pages, Releases/Tracks, listener state, play
+ * reporting, artwork, and an authenticated byte-range stream with a strong ETag.
+ * All credentials and identities are synthetic.
+ */
 class MockMelodeeServer(context: Context) : AutoCloseable {
     private val audioBytes = context.assets.open("audio/first-light.ogg").use { it.readBytes() }
+    val streamEtag: String = "\"sha256:" + audioBytes.size.toString(16).padStart(64, '0') + "\""
+
     private val server = MockWebServer().apply {
         dispatcher = Dispatcher()
         start()
@@ -17,74 +26,220 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
 
     val url: String get() = server.url("/").toString()
 
+    /** Requests observed, for assertions about the migrated request graph. */
+    val requests = mutableListOf<String>()
+
     override fun close() {
         server.shutdown()
     }
 
     private inner class Dispatcher : okhttp3.mockwebserver.Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse {
-            val path = request.requestUrl?.encodedPath ?: return error("missing path")
-            val method = request.method
+            val path = request.requestUrl?.encodedPath ?: return notFound("missing path")
+            val method = request.method ?: "GET"
+            synchronized(requests) { requests += "$method $path" }
             return when {
-                method == "POST" && path == "/api/v1/auth/authenticate" -> json(authJson())
-                method == "POST" && path == "/api/v1/auth/revoke" -> MockResponse().setResponseCode(200)
-                method == "POST" && path == "/api/v1/songs/starred/track-1/true" -> json(songJson("track-1", "Solar Wind", starred = true))
-                method == "POST" && path == "/api/v1/songs/starred/track-1/false" -> json(songJson("track-1", "Solar Wind", starred = false))
-                path == "/api/v1/albums" -> json(albumsJson())
-                path == "/api/v1/albums/album-1" -> json(albumJson())
-                path == "/api/v1/albums/album-1/songs" -> json(songsJson())
-                path == "/api/v1/songs/track-1" -> json(songJson("track-1", "Solar Wind"))
-                path == "/api/v1/songs/track-2" -> json(songJson("track-2", "Aurora"))
-                path == "/api/v1/songs" -> json(songsJson())
-                path == "/api/v1/artists" -> json(emptyPage())
-                path == "/api/v1/playlists" -> json(emptyPage())
-                path == "/api/v1/user/songs/liked" -> json(likedJson())
-                path == "/api/v1/user/last-played" -> json(songsJson())
-                path == "/api/v1/search" -> json("""{"meta":{},"data":{"artists":[],"albums":[],"songs":[],"playlists":[]}}""")
-                path.startsWith("/images/") -> MockResponse().setResponseCode(404)
-                path.startsWith("/song/stream/") -> audio()
-                else -> error("unexpected $method $path")
+                method == "GET" && path == "/api/v1/auth/capabilities" -> json(AUTH_CAPABILITIES)
+                method == "POST" && path == "/api/v1/auth/device/code" -> json(deviceCodeJson())
+                method == "POST" && path == "/api/v1/auth/device/token" -> json(DEVICE_TOKEN)
+                method == "DELETE" && path == "/api/v1/auth/automation-tokens/self" ->
+                    MockResponse().setResponseCode(204)
+                method == "GET" && path == "/api/v1/auth/principal" -> json(PRINCIPAL)
+                method == "GET" && path == "/api/v1/capabilities" -> json(CAPABILITIES)
+
+                method == "GET" && path == "/api/v1/releases" -> json(releasesJson())
+                method == "GET" && path == "/api/v1/releases/release-1" -> json(releaseDetailJson())
+                method == "GET" && path == "/api/v1/artists" -> json(artistsJson())
+                method == "GET" && path == "/api/v1/artists/artist-1" -> json(artistDetailJson())
+                method == "GET" && path == "/api/v1/tracks" -> json(tracksJson())
+                method == "GET" && path == "/api/v1/tracks/track-1" -> json(trackDetailJson("track-1", "Solar Wind"))
+                method == "GET" && path == "/api/v1/tracks/track-2" -> json(trackDetailJson("track-2", "Aurora"))
+                method == "GET" && path == "/api/v1/search" -> json(searchJson())
+                method == "GET" && path == "/api/v1/favorites" -> json(favoritesJson())
+                method == "GET" && path == "/api/v1/playlists" -> json(emptyListJson())
+                method == "GET" && path == "/api/v1/playlists/playlist-1" -> json(playlistDetailJson())
+                method == "GET" && path == "/api/v1/history/recent" -> json(recentJson())
+                method == "POST" && path == "/api/v1/plays" -> json("""
+                    {"eventId":"e","trackId":"track-1","qualification":"qualified",
+                     "recorded":true,"policyRevision":1}
+                """, 201)
+
+                method == "PUT" && path == "/api/v1/tracks/track-1/favorite" ->
+                    json("""{"trackId":"track-1","favorite":true}""")
+                method == "DELETE" && path == "/api/v1/tracks/track-1/favorite" ->
+                    json("""{"trackId":"track-1","favorite":false}""")
+                method == "GET" && path == "/api/v1/tracks/track-1/listener-state" ->
+                    json("""{"favorite":false,"rating":null,"disliked":false}""")
+                method == "PUT" && path == "/api/v1/tracks/track-1/rating" -> MockResponse().setResponseCode(204)
+                method == "DELETE" && path == "/api/v1/tracks/track-1/rating" -> MockResponse().setResponseCode(204)
+
+                path.startsWith("/api/v1/artworks/") -> notFound("artwork")
+                path == "/api/v1/tracks/track-1/stream" -> stream(request)
+                path == "/api/v1/tracks/track-2/stream" -> stream(request)
+                else -> notFound("unexpected $method $path")
             }
         }
 
-        private fun audio(): MockResponse = MockResponse()
-            .setResponseCode(200)
-            .addHeader("Content-Type", "audio/ogg")
-            .addHeader("Accept-Ranges", "bytes")
-            .setBody(Buffer().write(audioBytes))
+        private fun stream(request: RecordedRequest): MockResponse {
+            if (request.getHeader("Authorization")?.startsWith("Bearer ") != true) {
+                return MockResponse().setResponseCode(401)
+                    .addHeader("Content-Type", "application/json")
+                    .setBody("""{"error":{"code":"unauthenticated","message":"credential required"}}""")
+            }
+            val range = request.getHeader("Range")
+            val ifRange = request.getHeader("If-Range")
+            if (ifRange != null && ifRange != streamEtag) {
+                // The server ignores the range when the validator no longer matches.
+                return MockResponse().setResponseCode(200)
+                    .addHeader("Content-Type", "audio/ogg")
+                    .addHeader("Accept-Ranges", "bytes")
+                    .addHeader("ETag", streamEtag)
+                    .addHeader("Cache-Control", "private, max-age=0, must-revalidate")
+                    .setBody(Buffer().write(audioBytes))
+            }
+            val match = Regex("bytes=(\\d+)-(\\d*)").find(range.orEmpty())
+            if (match == null) {
+                return MockResponse().setResponseCode(200)
+                    .addHeader("Content-Type", "audio/ogg")
+                    .addHeader("Accept-Ranges", "bytes")
+                    .addHeader("ETag", streamEtag)
+                    .addHeader("Cache-Control", "private, max-age=0, must-revalidate")
+                    .setBody(Buffer().write(audioBytes))
+            }
+            val start = match.groupValues[1].toInt()
+            if (start >= audioBytes.size) {
+                return MockResponse().setResponseCode(416)
+                    .addHeader("Content-Range", "bytes */${audioBytes.size}")
+                    .addHeader("Content-Type", "application/json")
+                    .setBody("""{"error":{"code":"range_not_satisfiable","message":"bad range"}}""")
+            }
+            val end = match.groupValues[2].toIntOrNull()?.coerceAtMost(audioBytes.size - 1)
+                ?: (audioBytes.size - 1)
+            val slice = audioBytes.copyOfRange(start, end + 1)
+            return MockResponse().setResponseCode(206)
+                .addHeader("Content-Type", "audio/ogg")
+                .addHeader("Accept-Ranges", "bytes")
+                .addHeader("ETag", streamEtag)
+                .addHeader("Content-Range", "bytes $start-$end/${audioBytes.size}")
+                .addHeader("Cache-Control", "private, max-age=0, must-revalidate")
+                .setBody(Buffer().write(slice))
+        }
 
-        private fun error(message: String): MockResponse = MockResponse()
+        private fun notFound(message: String) = MockResponse()
             .setResponseCode(404)
             .addHeader("Content-Type", "application/json")
-            .setBody("""{"code":"not_found","message":"$message"}""")
+            .setBody("""{"error":{"code":"not_found","message":"$message"}}""")
 
-        private fun json(body: String): MockResponse = MockResponse()
-            .setResponseCode(200)
+        private fun json(body: String, status: Int = 200): MockResponse = MockResponse()
+            .setResponseCode(status)
             .addHeader("Content-Type", "application/json")
             .setBody(body.trimIndent())
 
-        private fun emptyPage() = """{"meta":{"totalCount":0,"pageSize":50,"currentPage":1,"totalPages":0,"hasNext":false},"data":[]}"""
-        private fun likedJson() = """{"meta":{"totalCount":0,"pageSize":50,"currentPage":1,"totalPages":0,"hasNext":false},"data":[]}"""
+        private fun deviceCodeJson() = """
+            {"deviceCode":"device-1","userCode":"ABCD-EFGH",
+             "verificationUri":"${url.trimEnd('/')}/auth/device","expiresIn":600,"interval":5}
+        """
 
-        private fun authJson() = """{"user":{"id":"user-1","username":"alice"},"serverVersion":"1",
-            "token":"access-1","expiresAt":"2030-01-01T00:00:00Z","refreshToken":"refresh-1"}"""
+        private fun emptyListJson() = """{"items":[],"nextCursor":null}"""
 
-        private fun albumsJson() = """{"meta":{"totalCount":1,"pageSize":50,"currentPage":1,"totalPages":1,"hasNext":false},
-            "data":[{"id":"album-1","name":"Northern Lights","releaseYear":2021,
-            "artist":{"id":"artist-1","name":"Aurora"},"imageUrl":"${url}images/album_1/640",
-            "songCount":2,"durationMs":5000,"updatedAt":"2026-01-01 00:00:00"}]}"""
+        private fun releasesJson() = """
+            {"items":[
+               {"id":"release-1","title":"Northern Lights","kind":"real","classification":"studio",
+                "originalYear":2021,"revision":1,"mainArtist":{"id":"artist-1","name":"Aurora"}}],
+             "nextCursor":"release-page-2"}
+        """
 
-        private fun albumJson() = """{"id":"album-1","name":"Northern Lights","releaseYear":2021,
-            "artist":{"id":"artist-1","name":"Aurora"},"imageUrl":"${url}images/album_1/640",
-            "songCount":2,"durationMs":5000,"updatedAt":"2026-01-01 00:00:00"}"""
+        private fun releaseDetailJson() = """
+            {"id":"release-1","title":"Northern Lights","kind":"real","classification":"studio",
+             "originalYear":2021,"revision":1,"mainArtist":{"id":"artist-1","name":"Aurora"},
+             "tracks":[
+               {"id":"m-1","discNumber":1,"position":1,"isAddition":false,
+                "track":{"id":"track-1","title":"Solar Wind"}},
+               {"id":"m-2","discNumber":1,"position":2,"isAddition":false,
+                "displayTitle":"Aurora (edit)","track":{"id":"track-2","title":"Aurora"}}]}
+        """
 
-        private fun songsJson() = """{"meta":{"totalCount":2,"pageSize":100,"currentPage":1,"totalPages":1,"hasNext":false},
-            "data":[${songJson("track-1", "Solar Wind")},${songJson("track-2", "Aurora")}]}"""
+        private fun artistsJson() = """
+            {"items":[{"id":"artist-1","name":"Aurora"}],"nextCursor":null}
+        """
 
-        private fun songJson(id: String, title: String, starred: Boolean = false) = """{"id":"$id","title":"$title","durationMs":32000,
-            "songNumber":1,"bitrate":320,"artist":{"id":"artist-1","name":"Aurora"},
-            "album":{"id":"album-1","name":"Northern Lights","artist":{"id":"artist-1","name":"Aurora"}},
-            "imageUrl":"${url}images/song_$id/640","userStarred":$starred,
-            "streamUrl":"/song/stream/$id/user-1/token","updatedAt":"2026-01-01 00:00:00"}"""
+        private fun artistDetailJson() = """
+            {"id":"artist-1","name":"Aurora","kind":"group","revision":1,"aliases":[],
+             "releases":{"items":[
+               {"id":"release-1","title":"Northern Lights","kind":"real","classification":"studio",
+                "originalYear":2021,"revision":1,"mainArtist":{"id":"artist-1","name":"Aurora"}}],
+              "nextCursor":null},
+             "releaseCount":1,"trackCreditCount":2}
+        """
+
+        private fun tracksJson() = """
+            {"items":[
+               {"id":"track-1","title":"Solar Wind","durationMs":32000,"favorite":false},
+               {"id":"track-2","title":"Aurora","durationMs":32000,"favorite":true}],
+             "nextCursor":null}
+        """
+
+        private fun trackDetailJson(id: String, title: String) = """
+            {"id":"$id","title":"$title","durationMs":32000,"favorite":false,"revision":1,
+             "preferredAsset":{"id":"asset-$id","format":"ogg","digest":"digest-$id","playable":true,
+                               "streamUrl":"/api/v1/tracks/$id/stream?asset=asset-$id"},
+             "genres":["Ambient"],
+             "credits":[{"artistId":"artist-1","artistName":"Aurora","role":"performer","position":1}],
+             "memberships":[{"id":"m-$id","releaseId":"release-1","releaseTitle":"Northern Lights",
+                             "releaseKind":"real","discNumber":1,"position":1,"isAddition":false}],
+             "membershipTotal":1,"membershipsTruncated":false}
+        """
+
+        private fun searchJson() = """
+            {"artists":[{"id":"artist-1","name":"Aurora"}],
+             "releases":[{"id":"release-1","title":"Northern Lights","kind":"real",
+                          "classification":"studio","originalYear":2021,"revision":1,
+                          "mainArtist":{"id":"artist-1","name":"Aurora"}}],
+             "tracks":[{"id":"track-1","title":"Solar Wind","durationMs":32000,"favorite":false}],
+             "nextCursors":{}}
+        """
+
+        private fun favoritesJson() = """
+            {"items":[{"id":"track-2","title":"Aurora","durationMs":32000,"favorite":true}],
+             "nextCursor":null}
+        """
+
+        private fun recentJson() = """
+            {"items":[{"trackId":"track-1","title":"Solar Wind",
+                       "lastPlayedAtMillis":1700000000000,"playCount":2}]}
+        """
+
+        private fun playlistDetailJson() = """
+            {"id":"playlist-1","ownerId":"account-1","title":"Evening","description":null,
+             "kind":"static","visibility":"private","revision":1,"entryCount":2,"updatedAtMillis":0,
+             "owned":true,"artworkUrl":null,
+             "entries":[
+               {"id":"entry-1","trackId":"track-1","title":"Solar Wind","position":1,"available":true},
+               {"id":"entry-2","trackId":"track-1","title":"Solar Wind","position":2,"available":true}]}
+        """
+    }
+
+    private companion object {
+        const val AUTH_CAPABILITIES = """
+            {"magicLink":{"enabled":false},"recovery":{"enabled":false},
+             "passkey":{"enabled":false},"google":{"enabled":false},
+             "browserSessions":true,"bootstrap":"complete"}
+        """
+        const val DEVICE_TOKEN = """
+            {"accessToken":"fixture-device-token","tokenType":"Bearer","expiresIn":2592000,
+             "scopes":["catalog.read","catalog.favorite.write","listener.read","listener.write","playback.report"]}
+        """
+        const val PRINCIPAL = """
+            {"accountId":"account-1","displayName":"Fixture Listener","status":"active",
+             "capabilities":[],
+             "automationScopes":["catalog.read","catalog.favorite.write","listener.read","listener.write","playback.report"],
+             "authenticatedAtMillis":null}
+        """
+        const val CAPABILITIES = """
+            {"apiVersion":"v1","serverVersion":"test","authentication":["bearer","cookie"],
+             "maxPageSize":100,"rangeStreaming":true,"streamValidator":"sha256",
+             "playPolicyRevision":1,"playMinimumPlayedMs":30000,
+             "playMinimumFractionBasisPoints":5000}
+        """
     }
 }

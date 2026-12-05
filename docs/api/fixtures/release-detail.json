@@ -1,0 +1,27 @@
+{
+  "_note": "GET /api/v1/releases/{id}. Memberships are complete and ordered by (disc, position, id); duplicate tracks are legal.",
+  "id": "<release-public-id>",
+  "title": "Northern Lights",
+  "kind": "real",
+  "classification": "studio",
+  "originalYear": 2021,
+  "revision": 3,
+  "mainArtist": { "id": "<artist-public-id>", "name": "Aurora" },
+  "tracks": [
+    {
+      "id": "<membership-public-id>",
+      "discNumber": 1,
+      "position": 1,
+      "isAddition": false,
+      "track": { "id": "<track-public-id>", "title": "Solar Wind" }
+    },
+    {
+      "id": "<membership-public-id>",
+      "discNumber": 1,
+      "position": 2,
+      "isAddition": false,
+      "displayTitle": "Aurora (edit)",
+      "track": { "id": "<track-public-id>", "title": "Aurora" }
+    }
+  ]
+}

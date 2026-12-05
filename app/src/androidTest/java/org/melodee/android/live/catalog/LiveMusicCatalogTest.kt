@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,8 +14,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,159 +26,199 @@ import org.junit.runner.RunWith
 import org.melodee.android.catalog.LiveMusicCatalog
 import org.melodee.android.data.PlaybackDatabase
 import org.melodee.android.live.api.MelodeeApi
-import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.auth.AccountMetadataStore
+import org.melodee.android.live.auth.CredentialMetadata
 import org.melodee.android.live.auth.LiveAccount
 import org.melodee.android.live.auth.LiveLoginResult
 import org.melodee.android.live.auth.LiveSessionManager
-import org.melodee.android.live.data.LiveCatalogCache
+import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.live.data.LiveQueueStore
-import org.melodee.android.model.Artwork
 import org.melodee.android.model.PlaybackSnapshot
 import org.melodee.android.model.QueueContext
 import org.melodee.android.model.QueueEntry
 import org.melodee.android.model.Track
+import org.melodee.android.testing.MockMelodeeServer
 import org.melodee.core.auth.AccountScope
 import org.melodee.core.auth.SessionStore
-import org.melodee.core.auth.StoredSession
+import org.melodee.core.auth.StoredCredential
 
 @RunWith(AndroidJUnit4::class)
 class LiveMusicCatalogTest {
     private lateinit var context: Context
-    private lateinit var server: MockWebServer
+    private lateinit var server: MockMelodeeServer
     private lateinit var database: PlaybackDatabase
     private lateinit var scope: CoroutineScope
     private lateinit var session: LiveSessionManager
     private lateinit var catalog: LiveMusicCatalog
     private lateinit var queueStore: LiveQueueStore
+    private lateinit var store: MemorySessionStore
 
     @Before fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        server = MockWebServer().apply { start() }
+        server = MockMelodeeServer(InstrumentationRegistry.getInstrumentation().context)
         database = Room.inMemoryDatabaseBuilder(context, PlaybackDatabase::class.java)
             .allowMainThreadQueries().build()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val api = MelodeeApi(OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build())
-        val accounts = MemoryAccountStore()
+        store = MemorySessionStore()
         session = LiveSessionManager(
             api = api,
-            store = MemorySessionStore(),
-            accountStore = accounts,
+            store = store,
+            accountStore = MemoryAccountStore(),
             scope = scope,
             allowInsecureLoopback = true,
             onSessionCleared = {},
         )
-        catalog = LiveMusicCatalog(api, session, LiveCatalogCache(database.catalogCacheDao()), true)
+        catalog = LiveMusicCatalog(api, session, allowInsecureLoopback = true)
         queueStore = LiveQueueStore(database.queueSnapshotDao())
     }
 
     @After fun tearDown() {
         scope.cancel()
-        server.shutdown()
+        server.close()
         database.close()
     }
 
-    @Test fun loginThenAlbumSongsAndMediaItems() = runBlocking {
-        server.enqueue(json(authJson()))
-        assertTrue(session.login(server.url("/").toString(), "alice", "secret") is LiveLoginResult.Success)
-        server.takeRequest()
+    private suspend fun signIn() {
+        val result = session.signIn(server.url, onPrompt = {})
+        assertTrue("device sign-in failed: $result", result is LiveLoginResult.Success)
+    }
 
-        server.enqueue(json(albumsJson()))
-        val albums = catalog.albums()
-        assertEquals(1, albums.size)
-        assertEquals("Northern Lights", albums.first().title)
+    @Test fun deviceSignInThenCursorCatalogAndMediaIdentity() = runBlocking {
+        signIn()
 
-        server.enqueue(json(albumSongsJson()))
-        val tracks = catalog.albumTracks("album-1")
-        assertEquals(2, tracks.size)
-        assertEquals("Solar Wind", tracks.first().title)
+        val releases = catalog.albums()
+        assertEquals(1, releases.items.size)
+        assertEquals("release-page-2", releases.nextCursor)
+        assertEquals("Northern Lights", releases.items.first().title)
 
-        val items = catalog.mediaItems(tracks.map(Track::id))
+        val tracks = catalog.albumTracks("release-1")
+        assertEquals(listOf("track-1", "track-2"), tracks.map(Track::id))
+        // The membership display title overrides the canonical title without changing identity.
+        assertEquals("Aurora (edit)", tracks[1].title)
+        assertEquals("Northern Lights", tracks[0].albumTitle)
+
+        val items = catalog.mediaItemsFor(tracks)
         assertEquals(2, items.size)
         assertTrue(items.first().mediaId.startsWith("live:track:"))
-        assertTrue(items.first().localConfiguration!!.uri.toString().startsWith("melodee://track/"))
-        assertEquals("Northern Lights", items.first().mediaMetadata.albumTitle.toString())
+        val uri = items.first().localConfiguration!!.uri.toString()
+        assertTrue(uri.startsWith("melodee://track/"))
+        assertTrue(uri.contains("asset=preferred"))
+        // The server origin is part of the identity but percent-encoded; the media URI
+        // itself is never an HTTP transport URL.
+        assertFalse(uri.startsWith("http"))
+        assertFalse(uri.contains("token", ignoreCase = true))
+        assertTrue(uri.contains("sid="))
 
-        assertEquals(listOf("track-1", "track-2"), catalog.expandSelection("live:album:album-1"))
-        assertNotNull(catalog.item("live:album:album-1"))
+        assertEquals(listOf("track-1", "track-2"), catalog.expandSelection("live:album:release-1"))
+        assertNotNull(catalog.item("live:album:release-1"))
     }
 
-    @Test fun cachedAlbumsRemainReadableWhenServerIsGone() = runBlocking {
-        server.enqueue(json(authJson()))
-        session.login(server.url("/").toString(), "alice", "secret")
-        server.takeRequest()
-        server.enqueue(json(albumsJson()))
-        assertEquals(1, catalog.albums().size)
-        server.shutdown()
-        val cached = catalog.albums()
-        assertEquals(1, cached.size)
-        assertEquals("Northern Lights", cached.first().title)
+    @Test fun playlistEntriesKeepDuplicateTracksInOrder() = runBlocking {
+        signIn()
+        val tracks = catalog.playlistTracks("playlist-1")
+        assertEquals(2, tracks.size)
+        // Two occurrences of the same canonical Track must not collapse.
+        assertEquals(listOf("track-1", "track-1"), tracks.map(Track::id))
     }
 
-    @Test fun liveQueueSnapshotIsAccountScopedAndContainsNoSignedUrl() = runBlocking {
-        val account = AccountScope("https://music.example", "user-1")
-        val other = AccountScope("https://music.example", "user-2")
+    @Test fun favoritesAndSearchUseTheirOwnContracts() = runBlocking {
+        signIn()
+        val favorites = catalog.favorites()
+        assertEquals(1, favorites.items.size)
+        assertEquals("track-2", favorites.items.first().id)
+        assertTrue(favorites.items.first().favorite)
+
+        val results = catalog.searchDomain("Aurora", "all", 25, null)
+        assertEquals(1, results.tracks.size)
+        assertEquals(1, results.albums.size)
+        assertEquals(1, results.artists.size)
+        assertNull(results.nextTrackCursor)
+    }
+
+    @Test fun favoriteMutationIsSentAsPutAndDelete() = runBlocking {
+        signIn()
+        catalog.setFavorite("track-1", true)
+        catalog.setFavorite("track-1", false)
+        val paths = synchronized(server.requests) { server.requests.toList() }
+        assertTrue(paths.contains("PUT /api/v1/tracks/track-1/favorite"))
+        assertTrue(paths.contains("DELETE /api/v1/tracks/track-1/favorite"))
+    }
+
+    @Test fun queueSnapshotRoundTripKeepsStableIdentityWithoutTransportUrls() = runBlocking {
+        signIn()
+        val account = AccountScope(server.url.trimEnd('/'), "account-1")
         val track = Track(
-            id = "track-1", title = "Solar Wind", artist = "Aurora", albumId = "album-1",
-            albumTitle = "Northern Lights", durationMs = 2500, bitrateKbps = 320,
-            artwork = Artwork.Remote("https://music.example/images/song_1/640"),
-            revision = "rev-1",
+            id = "track-1",
+            title = "Solar Wind",
+            artist = "Aurora",
+            albumId = "release-1",
+            albumTitle = "Northern Lights",
+            durationMs = 32_000,
+            artwork = org.melodee.android.model.Artwork.Local(0),
+            assetId = "asset-1",
+            assetDigest = "digest-1",
+            assetFormat = "ogg",
+            favorite = true,
+            rating = 4,
         )
-        val snapshot = PlaybackSnapshot(
-            entries = listOf(QueueEntry("entry-1", track), QueueEntry("entry-2", track)),
-            currentIndex = 1, positionMs = 900, shuffle = true, repeatMode = 2,
-            shuffleOrder = listOf(1, 0), context = QueueContext.ALBUM, contextId = "album-1",
+        queueStore.save(
+            account,
+            PlaybackSnapshot(
+                entries = listOf(QueueEntry("entry-1", track)),
+                currentIndex = 0,
+                positionMs = 12_345,
+                shuffle = false,
+                repeatMode = 0,
+                shuffleOrder = listOf(0),
+                context = QueueContext.ALBUM,
+                contextId = "release-1",
+            ),
         )
-        queueStore.save(account, snapshot)
-        val loaded = queueStore.load(account)!!
-        assertEquals(2, loaded.entries.size)
-        assertEquals("entry-2", loaded.entries[1].entryId)
-        assertEquals("track-1", loaded.entries[0].track.id)
-        assertEquals("https://music.example/images/song_1/640", (loaded.entries[0].track.artwork as Artwork.Remote).url)
-        assertEquals(1, loaded.currentIndex)
-        assertNull(queueStore.load(other))
+        val restored = queueStore.load(account)
+        assertNotNull(restored)
+        val restoredTrack = restored!!.entries.single().track
+        assertEquals("asset-1", restoredTrack.assetId)
+        assertEquals("digest-1", restoredTrack.assetDigest)
+        assertEquals(4, restoredTrack.rating)
+        // A queue snapshot is scoped to its account.
+        assertNull(queueStore.load(account.copy(accountId = "other")))
     }
 
-    private fun json(body: String, status: Int = 200) = MockResponse()
-        .setResponseCode(status)
-        .addHeader("Content-Type", "application/json")
-        .setBody(body.trimIndent())
-
-    private fun authJson() = """{"user":{"id":"user-1","username":"alice"},"serverVersion":"1",
-        "token":"access-1","expiresAt":"2030-01-01T00:00:00Z","refreshToken":"refresh-1"}"""
-
-    private fun albumsJson() = """{"meta":{"totalCount":1,"pageSize":50,"currentPage":1,"totalPages":1,"hasNext":false},
-        "data":[{"id":"album-1","name":"Northern Lights","releaseYear":2021,
-        "artist":{"id":"artist-1","name":"Aurora"},"imageUrl":"https://music.example/images/album_1/640",
-        "songCount":2,"durationMs":5000,"updatedAt":"2026-01-01 00:00:00"}]}"""
-
-    private fun albumSongsJson() = """{"meta":{"totalCount":2,"pageSize":100,"currentPage":1,"totalPages":1,"hasNext":false},
-        "data":[
-        {"id":"track-1","title":"Solar Wind","durationMs":2500,"songNumber":1,"bitrate":320,
-         "artist":{"id":"artist-1","name":"Aurora"},
-         "album":{"id":"album-1","name":"Northern Lights","artist":{"id":"artist-1","name":"Aurora"}},
-         "imageUrl":"https://music.example/images/song_1/640","streamUrl":"/song/stream/track-1/user-1/token",
-         "updatedAt":"2026-01-01 00:00:00"},
-        {"id":"track-2","title":"Aurora","durationMs":2500,"songNumber":2,"bitrate":320,
-         "artist":{"id":"artist-1","name":"Aurora"},
-         "album":{"id":"album-1","name":"Northern Lights","artist":{"id":"artist-1","name":"Aurora"}},
-         "imageUrl":"https://music.example/images/song_2/640","streamUrl":"/song/stream/track-2/user-1/token",
-         "updatedAt":"2026-01-01 00:00:00"}]}"""
+    @Test fun signInCredentialIsScopedAndNotRenewable() = runBlocking {
+        signIn()
+        val credential = store.value!!.credential
+        assertEquals("fixture-device-token", credential.accessToken)
+        assertEquals(org.melodee.core.auth.CredentialKind.DEVICE, credential.kind)
+        assertTrue(credential.scopes.contains("catalog.read"))
+        assertFalse(credential.renewable)
+        val identity = StreamIdentity(
+            serverId = server.url.trimEnd('/'),
+            accountId = "account-1",
+            trackId = "track-1",
+            assetId = "asset-1",
+            assetDigest = "digest-1",
+            format = "ogg",
+        )
+        assertTrue(identity.cacheKey().startsWith("audio-v1-"))
+    }
 
     private class MemorySessionStore : SessionStore {
-        var value: StoredSession? = null
-        override suspend fun read() = value
-        override suspend fun write(session: StoredSession?) { value = session }
+        var value: StoredCredential? = null
+        override suspend fun read(): StoredCredential? = value
+        override suspend fun write(session: StoredCredential?) { value = session }
     }
 
     private class MemoryAccountStore : AccountMetadataStore {
-        private val value = MutableStateFlow<LiveAccount?>(null)
-        override val accountFlow: Flow<LiveAccount?> = value
-        override suspend fun current() = value.value
-        override suspend fun save(metadata: LiveAccount) { value.value = metadata }
-        override suspend fun clear() { value.value = null }
-        override suspend fun deviceId() = "device-1"
-        override suspend fun lastServer(): String? = value.value?.serverId
+        private val state = MutableStateFlow<LiveAccount?>(null)
+        private var metadata = CredentialMetadata()
+        override val accountFlow: Flow<LiveAccount?> = state
+        override suspend fun current(): LiveAccount? = state.value
+        override suspend fun save(metadata: LiveAccount) { state.value = metadata }
+        override suspend fun clear() { state.value = null }
+        override suspend fun lastServer(): String? = state.value?.serverId
         override suspend fun saveLastServer(serverId: String) = Unit
+        override suspend fun saveCredentialMetadata(metadata: CredentialMetadata) { this.metadata = metadata }
+        override suspend fun credentialMetadata(): CredentialMetadata = metadata
     }
 }

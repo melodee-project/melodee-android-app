@@ -1,241 +1,255 @@
-# Starter Validation
+# Melodee Android — Validation
 
-**Date:** 2026-11-26  
-**Build:** `0.1.0-starter` · `org.melodee.android` · installed label **Melodee**
+**Last validated:** 2026-12-05
+**Authoritative for:** checks actually executed. A feature description elsewhere is not evidence.
 
-This record describes checks executed while producing the starter. It distinguishes
-local demo playback from production Melodee streaming and real-car qualification.
-The source in the packaged Git repository is the baseline for subsequent work.
+## 0. Evidence honesty
 
-## Toolchain modernization revalidation (current baseline)
+- **Fixture evidence is not live evidence.** Unit tests use `MockWebServer`; instrumentation
+  tests use a deterministic `MockMelodeeServer`. Neither proves a real deployment, a head unit,
+  a vehicle or network resilience.
+- **The simulated soak is not a real-time soak.** It drives the real service/player through
+  more than four hours of *programmed* audio (32-second fixtures) and measures continuity. It
+  does not reproduce four hours of wall-clock network, thermal, audio-focus or vehicle
+  behaviour.
+- **No live deployment or account was available.** The `melodee-android` device client id is not
+  registered on any known server, so no live device grant was executed.
+- The pre-change baseline test task reported success from Gradle's build cache; it is recorded
+  as such rather than claimed as an executed pass.
 
-On 2026-11-26 the build toolchain was modernized on branch
-`chore/upgrade-android-toolchain`. The checks below were executed after the change
-and supersede the build-environment statement for current work. The original starter
-validation remains recorded further down for history.
+## 1. Environment
 
-Environment: Linux x86_64; Eclipse Temurin JDK 21.0.13.1; Gradle 9.6.1 from the
-checked-in wrapper with the official SHA-256 checksum; Android Gradle Plugin 9.5.3
-with built-in Kotlin; Kotlin 2.4.21; KSP 2.3.14; Android SDK Platform 36 and Build
-Tools 36.0.0; minimum API 29; Pixel 9 Pro XL AVD running API 37.
-
-| Check | Result | Evidence / meaning |
-|---|---|---|
-| `./gradlew --version` | **PASS** | Gradle 9.6.1, launcher/daemon JVM Temurin 21.0.13.1. |
-| `./gradlew help` | **PASS** | Configuration and built-in Kotlin setup load without error. |
-| `./gradlew projects` | **PASS** | Root, `:app` and `:core` resolve. |
-| `./gradlew build --dry-run` | **PASS** | Full task graph configures, including debug/release/lint/unit tests. |
-| `./gradlew build assembleDebugAndroidTest --warning-mode=all` | **PASS** | Debug and R8 release builds, 31 core unit tests (0 failures/errors/skips), lint and instrumentation APK. No Gradle deprecation warnings or Kotlin compiler warnings. |
-| `./gradlew :app:lintDebug` | **PASS — 0 errors, 25 warnings** | Warnings are dependency-version advisories, intentional exported media components, target/compile API 37 advisories, pre-existing icon/KTX suggestions and the unchanged release resource-shrinking policy. |
-| `./gradlew :app:assembleRelease` | **PASS** | R8 minification and packaging completed; release APK remains unsigned by policy. |
-| `./gradlew :app:connectedDebugAndroidTest` | **PASS — 1/1 test** | `MediaLibrarySmokeTest` on the API 37 emulator: browse roots/album, search, real audio playback, three-track queue and next track without player error. |
-| Manual debug install and launch | **PASS** | Installed label **Melodee**; Home, Search, Library and Settings render correctly. |
-| Manual demo playback | **PASS** | Album queue played **First Light**, advanced to **Open Road** with no player error; pause/next/seek/shuffle/repeat controls responded. |
-| Background playback | **PASS** | Session remained `PLAYING` with the process backgrounded. |
-| Queue/position restoration | **PASS** | After force-stop and relaunch the Open Road queue returned at its saved position, paused. |
-| Configuration cache evaluation | **PASS, not enabled** | Entries stored and reused for assemble, test, lint, release and connected-test tasks; the flag is left off to preserve the documented conservative build defaults. |
-
-Before changing versions, the original Gradle 8.13 / AGP 8.13.2 build also passed
-`:app:connectedDebugAndroidTest` on the same API 37 emulator (**1/1 test, 6.983 s**),
-providing a pre-migration regression baseline.
-
-Android Auto manifest/packaged-artifact checks passed: the merged and packaged manifest
-retains the MediaLibraryService/MediaBrowserService declarations, `MEDIA_PLAY_FROM_SEARCH`,
-media playback foreground service type, MediaButtonReceiver, artwork provider and the
-`com.google.android.gms.car.application` metadata; `res/xml/automotive_app_desc.xml`
-still declares `media`. DHU and physical-vehicle tests were **not run** and remain
-outstanding qualification requirements. The unsigned release artifact was inspected
-statically (manifest, resources, assets and classes present) but not installed.
-
-## Live native API integration validation (2026-11-26)
-
-The live client was implemented against the captured native-v1 contract and deterministic
-MockWebServer fixtures. **No authorised live Melodee deployment or account was supplied**, so
-this section records local transport/service behavior, not live-server or vehicle qualification.
-
-Environment: same Linux/JDK 21/SDK 36 environment; Pixel 9 Pro XL API 37 emulator and a USB-connected
-Pixel 9 Pro XL physical device (Android 17 / API 37, arm64). Added runtime libraries: OkHttp 5.4.0,
-kotlinx.serialization 1.13.0 and Coil 3.5.0 (compileSdk 36 compatible).
-
-| Check | Result | Evidence / meaning |
-|---|---|---|
-| `./gradlew test --warning-mode=all` | **PASS — 59/59 unit tests** | 31 existing core tests + 28 app tests: 12 API/origin/paging/like/rating contract, 5 refresh classification, 6 session manager, 5 prefetch executor; 0 failures/errors/skips. |
-| `./gradlew :app:lintDebug` | **PASS — 0 errors, 41 warnings** | Warnings are dependency/toolchain advisories, intentional exported media components, target API 37 advisory, KTX suggestions, the adaptive-icon monochrome hint and the unchanged release shrink policy. No suppression or baseline was added. |
-| `./gradlew :app:assembleRelease` | **PASS** | R8 release packaging succeeds with the new network/cache dependencies; artifact remains unsigned by policy. |
-| `./gradlew :app:connectedDebugAndroidTest` | **PASS — 11/11 tests on both the API 37 emulator and physical Pixel 9 Pro XL** | 1 authenticated service/controller smoke test, 4 Keystore store tests, 1 Room v1→v2 migration test, 3 live catalog/cache/queue tests, 1 live signed-audio service test, 1 live phone UI test. |
-| Keystore round-trip | **PASS** | AES-GCM encrypted record, atomic replacement, pending-rotation marker, corrupt-ciphertext fail-closed and delete. Tokens were not present in the ciphertext file. |
-| Room migration | **PASS** | The legacy v1 bookmark row survives; `cached_catalog` and `queue_snapshot` tables are created and usable. |
-| Live catalog fixture test | **PASS** | Login, album list/detail/songs, media-item metadata, album expansion, cached album fallback when the fixture server is gone, account-scoped queue snapshot with duplicate entries and no signed URL. |
-| Live playback fixture test | **PASS** | Real MediaLibraryService/MediaBrowser, live album browse, signed `melodee://` resolution through `AudioCache`, test-only OGG bytes served by MockWebServer, playback reached READY and advanced. |
-| Live phone UI test | **PASS** | After fixture login, the phone Home surface rendered “Northern Lights” from the live catalog. Logout returned to the sign-in gate with the last successful server origin prefilled. |
-| Last server prefill | **PASS** | Unit test confirms the last successful server survives logout; instrumentation logs out through the live session manager and asserts the sign-in field contains the saved fixture origin. On the physical device against production, signing out and then force-stopping/relaunching showed `https://music.shildreth.com` prefilled in the server field. |
-| Authenticated service smoke | **PASS** | `MediaLibrarySmokeTest` now authenticates against the deterministic fixture server and verifies live roots/album, real audio, a two-track queue and next track. |
-| Paged catalog contract | **PASS** | Unit test asserts album page/pageSize query parameters and grouped search page fields; live catalog uses bounded pages and exposes “Show more” instead of fetching a whole library. |
-| Album/artist like routes | **PASS** | A production-authenticated read/write check star/unstarred the first album and artist with HTTP 200 each, then returned both to unliked state. Android API unit tests assert the `/albums/starred/{id}/{bool}` and `/artists/starred/{id}/{bool}` routes. |
-| Album like UI | **PASS** | On the physical device’s live album detail, tapping the outline heart changed it to the filled “Unlike album” state through the production endpoint; tapping again restored the unliked state. |
-| Album/artist/song rating routes | **PASS** | Production-authenticated setrating calls returned 200 for album, artist and song with rating 5 and then clear 0. Android API tests assert `/albums/setrating`, `/artists/setrating` and `/songs/setrating` routes. |
-| Album rating UI | **PASS** | On the physical device’s live album detail, the five-star row set a 5-star rating through the production API and showed the “Clear 5-star rating” state; tapping the selected star returned it to unset. |
-| No bundled catalog content | **PASS** | The production source has no demo catalog or demo artwork; the release and debug APKs contain no `assets/audio` files. The single OGG fixture is packaged only in the instrumentation test APK. |
-| Android Auto live browse | **PASS — DHU 2.0** | Desktop Head Unit connected over ADB to the physical Pixel 9 Pro XL and rendered live production `Home`, `Library` (Albums/Artists/Songs/Favorites), album detail with ordered tracks, Now Playing and queue. Category tiles use bundled UI icons; all library titles, artwork, IDs and stream data came from the authenticated server. |
-| Android Auto live playback | **PASS — DHU 2.0** | Selecting a production album track in the DHU started real audio through the same `PlaybackService`; Now Playing showed the server title/artist/album art and the elapsed time advanced. Queue listed the real production track order. |
-
-### Not executed or not qualified
-
-- Authorised live-server login, real access-token expiry, concurrent 401 bursts, rotating refresh
-  over the network, ambiguous lost refresh responses and IP-bound signed URL invalidation.
-- Real byte-range/HEAD behavior, Wi-Fi↔cellular transition, dead-zone endurance, four-hour
-  playback, large FLAC/gapless matrix, low storage/disk-full, cache eviction under real load.
-- Android Auto physical vehicle, wireless projection, focus/call/voice behavior and
-  long-duration drive testing. DHU over ADB is verified; a simulated head unit is not a
-  real-vehicle qualification.
-- Instrumented release artifact (unsigned) and release signing.
-- Diagnostics export, TalkBack audit, large-font/landscape matrix and measured performance budgets.
-- Structured diagnostic export and user-triggered sanitized bundle.
-
-These are product-qualification gaps, not claims of completion. The contract limitations and
-server-side rotation uncertainty are documented in [docs/api/CONTRACT.md](docs/api/CONTRACT.md)
-and [ADR-0011](docs/adr/0011-live-native-api-integration.md).
-
-### Production endpoint probe and auth status (2026-11-26)
-
-The supplied production origin was probed without credentials:
-
-| Probe | Result |
+| Item | Value |
 |---|---|
-| `GET /readyz` | **200** — `{"service":"melodee-server","version":"0.3.0","status":"ready"}` |
-| `GET /api/v1/albums` | **401** — native API route exists and requires authentication |
-| `GET /openapi/v1.json` | **404** — the Rust server does not publish this legacy document; the local clone is the route reference |
-| `POST /api/v1/auth/google` with a fake token | **400** — `Google authentication is not enabled` |
-| Python production smoke | **PASS** — readiness, password login, `/user/me`, 5 albums, 12 album songs, stream HEAD/range `206 audio/mpeg` with 1 KiB payload |
-| Android production auth smoke | **PASS** — the app's `LiveSessionManager` logged in with the authorised test account, listed live albums and album tracks, resolved a same-origin `/song/stream/...` URL and completed a HEAD request |
-| Android production screen smoke — emulator | **PASS** — signed in through the app, then visually verified live Home, Library (Albums/Artists), Artist detail, Album detail, Search results, Settings account state, Now Playing and Queue; actual production audio played (`LOCKED + IN`, position advanced to 0:54 of 2:18) and the 15-track queue rendered |
-| Authentication gate — physical Pixel 9 Pro XL | **PASS** — after clearing app data, launch showed only the required “Sign in to Melodee” screen with no bottom navigation or demo catalog; successful password login replaced it with the live Home screen |
-| Android production screen smoke — physical Pixel 9 Pro XL | **PASS** — password login succeeded, live Home/Library/Artists/Artist/Album/Search/Settings/Now Playing/Queue rendered production data; the test account had no playlists, so Playlists correctly showed the live empty state |
-| Production playback — physical device | **PASS (single album/run)** — “Therefore Can I” played from the production `FSOLdigital Presents 2025 Calendar` album; the foreground media notification appeared and the session remained `PLAYING` (position advanced past 47 s) after the app was backgrounded. Expiry/IP/range/endurance and full codec matrix remain unqualified |
-| Physical background playback | **PASS** — Home press did not stop the foreground service; media notification and session remained playing |
+| Host OS | Fedora Linux 7.3.6-300.fc45.x86_64 |
+| Gradle JVM | Temurin **JDK 21** (`JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk`) |
+| Default shell JDK | OpenJDK 25 (not used for Gradle; the build requires 21) |
+| Gradle | 9.6.1 via the checked-in wrapper |
+| Android Gradle Plugin | 9.5.3 (built-in Kotlin) |
+| Kotlin / KSP | 2.4.21 / 2.3.14 |
+| Compile / target SDK | 36 |
+| Android SDK | `/home/steven/Android/Sdk` |
+| Emulator | `Pixel_9_Pro_XL` AVD, Android 17 image, headless (`-no-window -no-audio -gpu swiftshader_indirect`) |
+| Instrumentation runner | `androidx.test.runner.AndroidJUnitRunner` |
 
-The Python check is `scripts/melodee_prod_smoke.py`, using credentials from environment variables;
-it prints no tokens or signed URLs. The temporary Android instrumentation checks used the same
-production account and were removed after execution. The physical device app data was cleared
-after validation; the emulator credential file was removed; no credentials were committed.
-The final authenticated app was also launched on the physical device after a data clear: it showed
-only the sign-in gate, accepted the test account, rendered live production Home data and played
-`Therefore Can I` from the production stream. No demo/mock catalog was displayed. The Android connection screen shows a truthful
-“Continue with Google” placeholder; Google remains untested and disabled on the server.
+## 2. Repository revisions
 
-## Build environment at original starter validation (historical)
-
-- Linux x86_64, JDK 21.
-- Gradle 8.13, Android Gradle Plugin 8.13.2, Kotlin 2.2.21.
-- Android SDK Platform 36 and Build Tools 36.0.0; minimum supported API 29.
-- An AOSP API 35 phone emulator, using software emulation without KVM acceleration.
-- Visual inspection target: 540 × 1170 pixels at 240 dpi, equivalent to 360 × 780 dp.
-- Initial dependencies required network access. The original audio demo has no runtime server dependency.
-
-The first combined Gradle/emulator run exhausted the comfortable memory budget of
-this workspace. The build was restarted with bounded memory and concurrency. Repo
-defaults use a 2 GiB Gradle heap, two workers and in-process Kotlin compilation.
-This is a development-tooling resource choice, not a measured application performance claim.
-
-## Original starter validation checks
-
-| Check | Result | Evidence / meaning |
+| Repository | Revision | Working tree |
 |---|---|---|
-| `:core:test` | **PASS — 31 tests** | 17 authentication tests and 14 prefetch/cache-identity tests; zero failures/skips. |
-| `:app:assembleDebug` | **PASS** | Actual APK compiled, resources merged, Room schema generated and dex packaged. |
-| `:app:assembleDebugAndroidTest` | **PASS** | Real service/browser instrumentation test compiled. |
-| `:app:lintDebug` | **PASS — 0 errors/fatal issues** | Remaining warnings are recorded below; errors were fixed, not blanket-disabled. |
-| Emulator installation | **PASS** | Debug app installed on the booted API 35 emulator. |
-| Service instrumentation execution | **PASS — 1 Android test** | `MediaLibrarySmokeTest` completed after emulator recovery: browse root/album nodes, playlist search, actual audio progression, three-track queue and next track without a player error. |
-| Visual inspection | **PASS — Home, Now Playing, Settings** | Clean actual screenshots under `design/screenshots/`; branding, layout and primary player controls reviewed at 360 dp width. |
-| Manual demo playback | **PASS** | Home Play opened a three-track album queue; Now Playing progressed to 0:12 of the 0:32 first track with active pause control. |
-| Background playback | **PASS** | After Android Home, the media session remained active/PLAYING with three queue entries, position 30,981 ms, buffered position 32,000 ms and no player error. |
-| Branding identity | **PASS** | Launcher string is exactly `Melodee`; logo resource/reference copies match supplied bytes. |
-| Local Git/archive integrity | Verified during final packaging | Initial `main` commit, clean worktree, Git object integrity and safe archive extraction checked before delivery. |
+| Android app | `cb66e26b08441a8e80688f72b3720bb5e30ea6fc` before changes | clean before changes; changes are uncommitted |
+| Rust server (authority) | `ae031b014f7dd3ad8c625abca7eb87ace9a6803d` | contains unrelated in-progress dynamic-playlist work; every file the audited contract relies on is byte-identical to that commit except `api/openapi/v1/openapi.json`, which was regenerated to `1.2.0` by that uncommitted work |
 
-The Android tasks were invoked using a local environment wrapper supplying JDK/SDK
-paths and the execution environment's network settings. That machine-specific
-wrapper and toolchain are **not** part of the repository. Equivalent portable tasks
-are the `./gradlew` commands documented in README.
+## 3. Upstream contract baseline
 
-### Software emulator recovery
+| Item | Value |
+|---|---|
+| Artifact | `melodee/api/openapi/v1/openapi.json` at commit `ae031b0` |
+| OpenAPI version | 3.1.0 |
+| Contract `info.version` | 1.1.0 |
+| Paths / operations / schemas | 179 / 204 / 251 |
+| SHA-256 | `a4a46e0c855aa854ffffd60f41ea087935d0608f35e9634eca42dc7124e9b96f` |
+| Bytes | 521,599 |
+| Vendored copy | `docs/api/openapi-v1.json` (verified byte-identical; see `docs/api/README.md`) |
+| Upstream status | `not-published`, `not-qualified` |
+| Recorded divergence | Uncommitted working-tree candidate `1.2.0`, sha256 `91baf404…`, 197 paths; delta is 24 added operations / 26 added schemas / `MqlField` changed, 0 removals. Not used by this client. |
 
-The first instrumentation attempt was terminated by Android for failing to complete
-process startup before its timeout; assertions had not started. The unaccelerated
-emulator also experienced repeated Bluetooth/telephony process restarts and System UI
-ANRs. The initial Melodee first-frame load triggered an ANR dialog in those conditions.
-Bluetooth and telephony packages were disabled in this disposable emulator, dialogs
-were dismissed, and clean rendering plus actual audio playback were then observed.
-No Melodee Java exception was found in the captured failure logs. The bounded retry
-then completed successfully: **OK (1 test)**, elapsed **106.6 seconds** in this slow
-software emulator. This recovery does not qualify Bluetooth, calls, normal-device
-startup latency or general ANR resilience.
+## 4. Baseline before changes
 
-The final small phone-controller change restarts the current item when Play is
-pressed after its ended state. That change was compiled after the device smoke run;
-the smoke test covers browse/start/next, not the ended-to-Play interaction.
+Commands run at `cb66e26` with a clean working tree:
 
-## Core behaviors covered
+| Command | Result | Note |
+|---|---|---|
+| `./gradlew :core:test :app:testDebugUnitTest` | `BUILD SUCCESSFUL in 17s` | All tasks `FROM-CACHE`; tests were **not re-executed**. Recorded as a build result only. |
+| `./gradlew :app:assembleDebug :app:lintDebug` | `BUILD SUCCESSFUL in 50s` | Lint report written; no errors. |
+| `git status --short` | clean | No pre-existing user changes were present. |
 
-Prefetch tests exercise album versus rolling-window selection, forward time/count
-targets, cached-only backward retention, contiguous priority, byte budgets,
-unknown/oversized media, actual supplied playback order and scoped cache identity.
-They prove planning decisions; they do not execute a real network prefetch or enforce
-a physical disk budget.
+No pre-existing validation **failures** were observed, but the cached test result is not
+equivalent to a pass and was re-established after the migration.
 
-Authentication tests exercise concurrent single-flight renewal, credential rotation,
-stale-token rejection, transient versus definitive failure, account changes,
-cancellation, storage errors and uncertain refresh outcomes. The durable pre-refresh
-marker prevents a restarted process from blindly reusing a possibly consumed refresh
-token. The tests use controlled transport/store implementations; production API and
-Keystore adapters are still required.
+## 5. Current validation commands and outcomes
 
-## Lint warning disposition
+Run from the repository root with `JAVA_HOME` pointing at JDK 21.
 
-The final baseline reports 12 warnings:
+| # | Command | Outcome |
+|---|---|---|
+| 1 | `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --rerun-tasks` | **PASS** — `BUILD SUCCESSFUL in 1m 42s`, 64 tasks executed (no cache); 53 core + 67 app unit tests, 0 failures; debug APK produced; lint 34 warnings, **0 errors**, `lintDebug` green |
+| 2 | `./gradlew :app:connectedDebugAndroidTest` | **PASS** — `BUILD SUCCESSFUL in 1m 30s`, 20 instrumentation tests on `Pixel_9_Pro_XL` (Android 17), 0 failures |
+| 3 | `python3 scripts/melodee_prod_smoke.py` without a server | **NOT RUN** — requires an authorised deployment (`MELODEE_BASE_URL`); no live access existed |
+| 4 | DHU / physical vehicle | **NOT RUN** — no head unit or vehicle environment |
+| 5 | Four-hour live playback soak | **NOT RUN** — requires an authorised deployment and real-time wall clock |
 
-- Six dependency-version advisories. The repository deliberately pins a compatible
-  tested baseline rather than claiming all dependencies are the latest.
-- Exported media service and artwork provider. Cross-process media browsing/artwork
-  access is intentional. Session admission checks trusted/own controllers; the image
-  provider is read-only and resolves only allowlisted demo album assets.
-- A redundant API 26 resource-directory qualifier, harmless with minimum API 29.
-- No monochrome adaptive icon. The supplied full-color logo is retained.
-- Two Kotlin-extension style suggestions.
+The counts below were regenerated from the JUnit XML of the final run, not transcribed from
+console output.
 
-Future live data requires its own caller/privacy review; the allowlisted public demo
-artwork is not a justification to expose private server files.
+## 6. Test inventory and results
 
-## Asset provenance and integrity
+### Totals (final run)
 
-- Supplied logo SHA-256: `c16fa70821e9cab8bd229d2c630952728ec807414e661374190ca621fe05f554`.
-- Exact winning concept retained in `design/reference/approved-concept.png`; its old
-  brand/download text is superseded by current requirements.
-- Six original 32-second Ogg previews were generated from mathematical synthesis by
-  `scripts/generate_demo_audio.py`; no private library audio was used.
-- Official Gradle wrapper scripts/JAR and distribution checksum are included.
-  Upstream license/notice files are retained under `third_party/gradle/`.
+| Suite | Tests | Failures | Errors | Skipped |
+|---|---|---|---|---|
+| `:core:test` | 53 | 0 | 0 | 0 |
+| `:app:testDebugUnitTest` | 67 | 0 | 0 | 0 |
+| `:app:connectedDebugAndroidTest` | 20 | 0 | 0 | 0 |
+| **Total** | **140** | **0** | **0** | **0** |
 
-## Not claimed by this starter
+Lint: **0 errors**, 34 warnings — 24 are pinned-version notices (`GradleDependency`,
+`NewerVersionAvailable`, `AndroidGradlePluginVersion`) that ADR-0010 requires an upgrade
+decision for, 7 `VectorRaster`, 1 `OldTargetApi` (targetSdk 36), 1 `MonochromeLauncherIcon`.
 
-The following have **not** been qualified: live Melodee login/refresh, real signed
-stream URL recovery, physical disk audio caching/eviction, network prefetch execution,
-cellular dead-zone continuity, real-library gapless audio, production codec coverage,
-Android Auto DHU or vehicle compatibility, assistant recognition, long-duration
-endurance, release signing or public distribution.
+### Pure Kotlin (`:core:test`)
 
-Room demo queue persistence, DataStore preferences and phone/service playback are
-implemented. Their existence does not complete the account-scoped live recovery
-requirements in PRD. Follow `IMPLEMENTATION.md` to complete and measure those phases.
+| Area | Cases |
+|---|---|
+| `SessionCoordinatorTest` | device credential used without renewal; expiry → CREDENTIAL_EXPIRED; rejected device credential is not renewed; late 401 reuses the installed newer credential; session rotates inside the margin; concurrent callers share one rotation; unknown outcome persisted and never replayed; restored `IN_FLIGHT` treated as unknown; definitive rejection signs out; retryable keeps a valid credential with backoff; stale returned deadline is unknown; storage-read failure; establish/logout replace the record; scopes and expiry exposed |
+| `DeviceAuthorizationPollerTest` | server interval respected; `slow_down` +5 s; denial and expiry; grant deadline; cancellation; transient-failure backoff/give-up; unusable approval rejected |
+| `CursorPagerTest` | cursor/nextCursor; `null` cursor is end-of-list; repeated cursor stops; superseded generation; retryable failure; duplicate-preserving append |
+| `PlayReportingTest` | threshold and fraction; completion classification; paused time not counted; seek not counted; below-threshold emits nothing; one idempotent event above threshold; distinct event identities |
+| `StreamRequestPolicyTest` | per-connection bearer and no browser headers; `If-Range` only with a known validator; changed validator detected; absent validator not treated as change |
+| `PrefetchPlannerTest` | album targeting, bounded forward window, retained-but-not-refetched history, byte ceiling |
 
-## Reproduce locally
+### Android unit tests (`:app:testDebugUnitTest`)
+
+| Area | Cases |
+|---|---|
+| `MelodeeApiTest` | public capability discovery; device code body; device token OAuth-code classification; releases cursor query with no `page=`; release membership order; GET search with `q/type/limit/cursor`; track detail asset; favorite PUT/DELETE; rating PUT body / DELETE clear; plays body; 401 vs 403 types; both error envelopes; no browser-shaped headers; stream URL with optional asset; artwork owner URL; native refresh contract; automation revocation endpoint; origin policy |
+| `LiveSessionManagerTest` | device sign-in end to end (scopes, expiry, account); unregistered client message; denial; failed principal lookup; 403 does not rotate/log out; rejected device credential re-authenticates; rotating session recovers one 401 and replays once; logout revokes; last server remembered |
+| `HttpTokenRefresherTest` | successful rotation deadlines; 401 rejection; 429 retryable; 5xx unknown; foreign-account rejection; device credential refused pre-network; pre-send failure retryable |
+| `PlayReporterTest` | durable before dispatch; transient failure retains for idempotent replay; 403 stops without dropping; survives a process-death restart; event id reused |
+| `StreamIdentityTest` | media URI round-trip with no secret; missing asset unplayable; identity changes with account/asset/digest/representation; digest validator; reserved-character ids |
+| `ArtworkAuthInterceptorTest` | same-origin artwork gets the credential; foreign host does not; non-artwork untouched; anonymous when no credential |
+| `PrefetchExecutorTest` | playback order, byte budget, bounded window, cancelled plan, oversized current track |
+| `RequestBudgetTest` | bounded home feed; one request per cursor page; one request for a whole album membership list; search + per-type continuations; one request for the published play policy; no JSON request to start playback |
+| `ArtworkHttpCacheContractTest` | `max-age` reuse with no network request; `no-store` never cached; stale entry revalidated with `If-None-Match`/304 and bytes reused; changed validator returns the new bytes |
+| `ContractGuardTest` | no legacy endpoint in runtime source or smoke scripts; migrated route graph present; no credential decoding; fixtures/scripts clean |
+
+### Instrumentation (`:app:connectedDebugAndroidTest`)
+
+| Area | Cases |
+|---|---|
+| `KeystoreSessionStoreTest` | encrypted round trip and atomic replacement; device scopes/expiry preserved; session deadlines preserved; `IN_FLIGHT` marker survives; clear deletes ciphertext; corrupt record fails closed; old record format fails closed |
+| `PlaybackDatabaseMigrationTest` | v1→v3 keeps the queue and adds the play outbox, drops the metadata mirror; v2→v3 drops the mirror |
+| `LiveMusicCatalogTest` | device sign-in then cursor catalog and media identity; playlist duplicate entries preserved; favorites and grouped search; favorite PUT/DELETE; queue snapshot round trip without transport URLs; credential scoped and non-renewable |
+| `LivePlaybackSmokeTest` | real service + `MediaBrowser`: live audio reaches active playback, queue and metadata |
+| `MediaLibrarySmokeTest` | browse root/albums/album children through the media library service and play an album queue, then advance to the next track |
+| `LiveLibraryUiTest` | connected library renders on the phone; logout returns to the sign-in gate with the server prefilled |
+| `ArtworkLoaderConfigurationTest` | the app installs its own process-wide loader with a bounded memory cache, a bounded disk cache and an artwork-specific directory separate from the audio cache |
+| `SimulatedPlaybackSoakTest` | 460 track transitions (>4 h of programmed audio) with constant queue size, no player error, authenticated stream connections, and the session still browsing afterwards |
+
+## 7. Simulated endurance evidence
+
+`SimulatedPlaybackSoakTest` reports:
+
+| Metric | Value |
+|---|---|
+| Result | `PASS` in 29.0 s |
+| Track transitions | 460 |
+| Programmed audio traversed | 460 × 32 s ≈ **4.09 hours** |
+| Queue entries before / after | 40 / 40 (2 canonical Tracks repeated; nothing recreated) |
+| Player errors observed | 0 |
+| Credential re-resolutions | every media connection resolves the current credential; authenticated stream requests were asserted |
+| Session after soak | same account still browses the catalog |
+| Phone UI | the soak binds `MediaBrowser` to `PlaybackService` with **no Activity launched**, so service startup and playback do not depend on the phone UI |
+
+**Limits:** this is a compressed simulation using 32-second fixture audio over loopback. It does
+not exercise real network transitions, hours of thermal load, audio-focus changes, lock-screen
+behaviour or a vehicle. Because the Android credential is a 30-day non-renewable device
+credential, a live soak cannot cross a rotation deadline; the rotating-session path is covered
+by deterministic unit tests instead.
+
+**Not performed:** live four-hour soak, DHU session, physical phone-in-car session, locked-screen
+rotation, calls/navigation prompts.
+
+## 8. Performance and request-budget evidence
+
+Measured with `RequestBudgetTest` (fixture response sizes; not live bytes):
+
+Measured from `RequestBudgetTest` `[request-budget]` output and
+`ArtworkHttpCacheContractTest` (fixture bytes, not live bytes):
+
+| Flow | Requests | Fixture response bytes |
+|---|---|---|
+| Home first paint (releases 8 + playlists 8 + recent 8) | 3 | 1,649 |
+| Two cursor pages of 25 releases | 2 | 9,942 |
+| Album detail with 3 memberships | 1 | 541 |
+| Search all + 2 type continuations | 3 | 591 |
+| Published play policy (`GET /api/v1/capabilities`) | 1 | 278 |
+| Starting playback (stream URL and identity) | 0 | 0 |
+| Artwork: first load / repeat load / disk hit | 1 / 0 / 0 | — |
+| Artwork: `no-store` | 1 per load | — |
+| Artwork: stale unchanged | 2 (second is a 304 with no body) | — |
+
+Legacy contrast (from the audited old client, for context only): opening an album required
+`GET /albums/{id}` + `GET /albums/{id}/songs` pages, and playing a track required
+`GET /songs/{id}` to mint a signed URL before the first byte. The migrated graph uses one
+request for the whole ordered album and zero JSON requests before bytes.
+
+No live transfer measurement exists (no authorised server).
+
+## 9. Repository checks
+
+| Check | Result |
+|---|---|
+| `docs/api/openapi-v1.json` byte-identical to upstream commit | **PASS** (`sha256 a4a46e0…`, 521,599 bytes) |
+| No legacy endpoint in runtime source or smoke script | **PASS** (`ContractGuardTest`) |
+| No credential/token/signed URL in runtime source, fixtures or docs | **PASS** (manual review; live device id and account are placeholders) |
+| `scripts/melodee_prod_smoke.py` syntax | **PASS** (`python3 -m py_compile`) |
+| Debug APK produced | **PASS** (`app/build/outputs/apk/debug/app-debug.apk`) |
+
+## 10. Remaining validation and blockers
+
+### Server-side blockers (narrow)
+
+1. **`melodee-android` is not a registered device client by default.** Until
+   `MELODEE_DEVICE_CLIENT_IDS` includes it, sign-in returns `invalid_client`. The app reports
+   this precisely. Proposed fix: add `melodee-android` to `DEFAULT_DEVICE_CLIENT_IDS` and the
+   server documentation.
+2. **No Android-usable renewable session issuance.** Session credentials are minted only by
+   browser cookie flows, invitation acceptance, magic-link confirmation, passkey sign-in,
+   Google sign-in, recovery and bootstrap. A native Android session would need either a
+   bootstrap/hand-off deep-link flow or a Google/passkey client registration for the app.
+   Consequence: the Android credential is non-renewable for 30 days by design.
+3. **No rotation-recovery/idempotency contract.** A lost refresh response remains an explicit
+   unknown outcome that requires reauthentication. This does not affect the device credential
+   (it never rotates) but limits the session path.
+
+### Remaining qualification work
+
+- Authorised live deployment and account; live device grant; live range/validator/429/5xx faults.
+- Android Auto Desktop Head Unit session and a physical vehicle run.
+- A real four-hour soak with network transitions, locked screen, calls/navigation prompts and
+  thermal variation.
+- Codec matrix (FLAC/AAC/MP3/Ogg), large lossless files, disk-full and low-storage behaviour.
+- Release signing, publication and dependency-update cadence.
+- Accessibility and performance audits against the final visual design.
+
+### Product reductions requiring acknowledgement
+
+Album and artist favorites/ratings were removed because the current server publishes only
+Track-level listener state. No request, fake success or silent no-op was retained. This reduces
+previously delivered UI scope and is recorded in [ADR-0014](docs/adr/0014-native-api-v1-device-authorization.md)
+and [MIGRATION-MATRIX.md §6](docs/api/MIGRATION-MATRIX.md).
+
+## 11. How to reproduce
 
 ```bash
-./gradlew :core:test :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
-# With a booted phone emulator or connected test phone:
+export JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk
+export ANDROID_SDK_ROOT=$HOME/Android/Sdk
+
+# 1. Fast, deterministic
+./gradlew :core:test :app:testDebugUnitTest --rerun-tasks
+
+# 2. Build and static analysis
+./gradlew :app:assembleDebug :app:lintDebug
+
+# 3. Instrumentation (needs a booted emulator/device)
+adb wait-for-device
 ./gradlew :app:connectedDebugAndroidTest
+
+# 4. Live smoke (needs an authorised deployment)
+MELODEE_BASE_URL=https://music.example.com python3 scripts/melodee_prod_smoke.py
+MELODEE_BASE_URL=https://music.example.com MELODEE_DEVICE_TOKEN='…' \
+  python3 scripts/melodee_prod_smoke.py --authenticated
 ```
 
-Open the app, play an album, open Now Playing, switch tracks, inspect/edit the queue,
-search for `Nightfall`, favorite a song and revisit Library. Verify Android Auto
-separately using the official DHU setup linked from README.
+Reports: `core/build/reports/tests/test/`, `app/build/reports/tests/testDebugUnitTest/`,
+`app/build/reports/androidTests/connected/debug/`, `app/build/reports/lint-results-debug.html`.

@@ -1,0 +1,14 @@
+{
+  "_note": "Shape of GET /api/v1/auth/capabilities. Values are illustrative deployment settings, not a live capture.",
+  "magicLink": { "enabled": false },
+  "recovery": { "enabled": false },
+  "passkey": {
+    "enabled": false,
+    "rpId": null,
+    "origin": null,
+    "protectedStorageWritable": false
+  },
+  "google": { "enabled": false, "browserReturnUrl": null },
+  "browserSessions": true,
+  "bootstrap": "complete"
+}

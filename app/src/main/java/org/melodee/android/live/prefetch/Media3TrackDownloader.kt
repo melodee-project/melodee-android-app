@@ -6,21 +6,28 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.melodee.android.catalog.LiveMediaItems
+import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.auth.LiveSessionManager
 import org.melodee.android.live.cache.AudioCache
+import org.melodee.android.live.catalog.streamIdentity
 import org.melodee.android.model.Track
 import org.melodee.core.auth.AccountScope
 import org.melodee.core.cache.CachedTrack
 
-/** Media3 CacheWriter implementation. The executor owns cancellation/generation checks. */
+/**
+ * CacheWriter implementation over the same cache and authenticated data source as
+ * playback, so a prefetched track is later a playback cache hit and two downloads of
+ * the same bytes are deduplicated by the shared cache key.
+ */
 @UnstableApi
 class Media3TrackDownloader(
     private val audioCache: AudioCache,
     private val session: LiveSessionManager,
+    private val allowInsecureLoopback: Boolean,
 ) : TrackDownloader {
     override suspend fun cached(track: Track): CachedTrack? {
-        val key = keyFor(track) ?: return null
+        val identity = identityFor(track) ?: return null
+        val key = identity.cacheKey()
         val bytes = audioCache.cachedBytes(key)
         if (bytes <= 0) return null
         val length = audioCache.contentLength(key)
@@ -28,10 +35,17 @@ class Media3TrackDownloader(
     }
 
     override suspend fun download(track: Track, maxBytes: Long, onBytes: (Long) -> Unit): Long {
-        val key = keyFor(track) ?: return 0
+        val identity = identityFor(track) ?: return 0
+        val key = identity.cacheKey()
+        if (audioCache.isCached(key, 0, audioCache.contentLength(key).coerceAtLeast(0)) &&
+            audioCache.contentLength(key) > 0
+        ) {
+            // Another caller (playback or a previous plan) already fetched it.
+            return audioCache.cachedBytes(key)
+        }
         val dataSource = audioCache.createPrefetchDataSource()
         val dataSpec = DataSpec.Builder()
-            .setUri(LiveMediaItems.trackUri(track).toUri())
+            .setUri(identity.mediaUri().toUri())
             .setKey(key)
             .build()
         var writer: CacheWriter? = null
@@ -48,15 +62,22 @@ class Media3TrackDownloader(
         try {
             withContext(Dispatchers.IO) { writer.cache() }
         } finally {
-            dataSource.close()
+            runCatching { dataSource.close() }
         }
         return if (cancelledForBudget) 0 else audioCache.cachedBytes(key)
     }
 
-    private suspend fun keyFor(track: Track): String? {
+    private suspend fun identityFor(track: Track): org.melodee.android.live.cache.StreamIdentity? {
         val account = session.currentAccount() ?: return null
-        val scope = AccountScope(account.serverId, account.accountId)
-        return audioCache.cacheKey(scope.serverId, scope.accountId, track.id, track.revision, track.bitrateKbps)
+        val origin = OriginPolicy.normalize(account.serverId, allowInsecureLoopback).getOrElse {
+            // An unusable server id simply means "do not prefetch".
+            return null
+        }
+        return streamIdentity(
+            track,
+            AccountScope(account.serverId, account.accountId),
+            origin.id,
+        )
     }
 
     private companion object {

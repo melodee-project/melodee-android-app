@@ -1,89 +1,233 @@
 package org.melodee.android.live.catalog
 
 import org.melodee.android.R
-import org.melodee.android.live.api.AlbumDto
+import org.melodee.android.live.api.ArtistDetailDto
 import org.melodee.android.live.api.ArtistDto
+import org.melodee.android.live.api.ListDto
 import org.melodee.android.live.api.OriginPolicy
+import org.melodee.android.live.api.MembershipDto
+import org.melodee.android.live.api.PlaylistDetailDto
 import org.melodee.android.live.api.PlaylistDto
-import org.melodee.android.live.api.SearchResponseDto
+import org.melodee.android.live.api.ReleaseDetailDto
+import org.melodee.android.live.api.ReleaseDto
 import org.melodee.android.live.api.ServerOrigin
-import org.melodee.android.live.api.SongDto
+import org.melodee.android.live.api.TrackDetailDto
+import org.melodee.android.live.api.TrackDto
+import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Artist
+import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
-import org.melodee.android.model.SearchResults
+import org.melodee.android.model.PlaylistEntry
 import org.melodee.android.model.Track
+import org.melodee.core.auth.AccountScope
 
-internal fun artwork(origin: ServerOrigin, imageUrl: String, thumbnailUrl: String): Artwork {
-    val remote = OriginPolicy.absoluteSameOrigin(origin, imageUrl.ifBlank { thumbnailUrl })
-        ?: OriginPolicy.absoluteSameOrigin(origin, thumbnailUrl)
-    return remote?.let(Artwork::Remote) ?: Artwork.Local(R.drawable.art_placeholder)
+internal const val ARTWORK_OWNER_RELEASE = "release"
+internal const val ARTWORK_OWNER_ARTIST = "artist"
+internal const val ARTWORK_OWNER_TRACK = "track"
+internal const val ARTWORK_OWNER_PLAYLIST = "playlist"
+
+/**
+ * Artwork is addressed by owner, not by a URL the client invents.
+ *
+ * `GET /api/v1/artworks/{owner_kind}/{owner_id}` is public for catalog artwork,
+ * serves the owner's current revision at the server's supported 500 px variant,
+ * returns a placeholder when the owner exists without artwork, and carries a strong
+ * `ETag` plus `Cache-Control: public, max-age=300`.
+ */
+internal fun ownerArtwork(origin: ServerOrigin, ownerKind: String, ownerId: String): Artwork.Remote? {
+    if (ownerId.isBlank()) return null
+    return runCatching {
+        Artwork.Remote(origin.api("api/v1/artworks/$ownerKind/${ownerId.encodedSegment()}").toString())
+    }.getOrNull()
 }
 
-internal fun revisionOf(updatedAt: String, createdAt: String, bitrate: Int): String {
-    val stable = updatedAt.takeUnless { it.isBlank() || it == "---" }
-        ?: createdAt.takeUnless { it.isBlank() || it == "---" }
-        ?: "unknown"
-    return "$stable|bitrate=$bitrate"
-}
+/** Path-segment encoding for a public id; ids are UUID/ULID shaped and stay readable. */
+internal fun String.encodedSegment(): String =
+    java.net.URLEncoder.encode(this, "UTF-8").replace("+", "%20")
 
-internal fun ArtistDto.toDomain(origin: ServerOrigin): Artist = Artist(
+internal fun artworkOrPlaceholder(artwork: Artwork.Remote?): Artwork =
+    artwork ?: Artwork.Local(R.drawable.art_placeholder)
+
+internal fun <T, R> ListDto<T>.mapPage(transform: (T) -> R): Page<R> =
+    Page(items.map(transform), nextCursor)
+
+internal fun ArtistDto.toArtist(origin: ServerOrigin): Artist = Artist(
     id = id,
     name = name.ifBlank { "Unknown artist" },
-    artwork = artwork(origin, imageUrl, thumbnailUrl),
-    albumCount = albumCount,
-    songCount = songCount,
-    biography = biography,
-    isStarred = userStarred,
-    rating = userRating,
+    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_ARTIST, id)),
+    releaseCount = 0,
+    trackCreditCount = 0,
 )
 
-internal fun AlbumDto.toDomain(origin: ServerOrigin, trackIds: List<String> = emptyList()): Album = Album(
+internal fun ArtistDetailDto.toArtist(origin: ServerOrigin): Artist = Artist(
     id = id,
-    title = name.ifBlank { "Unknown album" },
-    artist = artist.name.ifBlank { "Unknown artist" },
-    artistId = artist.id,
-    description = description,
-    releaseYear = releaseYear,
-    artwork = artwork(origin, imageUrl, thumbnailUrl),
-    songCount = songCount,
+    name = name.ifBlank { "Unknown artist" },
+    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_ARTIST, id)),
+    releaseCount = releaseCount.toInt(),
+    trackCreditCount = trackCreditCount.toInt(),
+)
+
+internal fun ReleaseDto.toAlbum(origin: ServerOrigin, trackIds: List<String> = emptyList()): Album = Album(
+    id = id,
+    title = title.ifBlank { "Unknown album" },
+    artist = mainArtist.name.ifBlank { "Unknown artist" },
+    artistId = mainArtist.id,
+    originalYear = originalYear,
+    kind = kind,
+    classification = classification,
+    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, id)),
+    trackCount = trackIds.size,
     trackIds = trackIds,
-    updatedAt = revisionOf(updatedAt, createdAt, 0),
-    isStarred = userStarred,
-    rating = userRating,
+    revision = revision,
 )
 
-internal fun SongDto.toDomain(origin: ServerOrigin): Track = Track(
+internal fun ReleaseDetailDto.toAlbum(origin: ServerOrigin): Album = Album(
     id = id,
-    title = title.ifBlank { "Unknown track" },
-    artist = artist.name.ifBlank { album.artist.name }.ifBlank { "Unknown artist" },
-    albumId = album.id,
-    albumTitle = album.name.ifBlank { "Unknown album" },
-    durationMs = durationMs.toLong().coerceAtLeast(0),
-    trackNumber = songNumber,
-    bitrateKbps = bitrate,
-    artwork = artwork(origin, imageUrl, thumbnailUrl),
-    revision = revisionOf(updatedAt, createdAt, bitrate),
-    updatedAt = updatedAt,
-    rating = userRating,
+    title = title.ifBlank { "Unknown album" },
+    artist = mainArtist.name.ifBlank { "Unknown artist" },
+    artistId = mainArtist.id,
+    originalYear = originalYear,
+    kind = kind,
+    classification = classification,
+    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, id)),
+    trackCount = tracks.size,
+    trackIds = tracks.map { it.track.id },
+    revision = revision,
 )
 
-internal fun PlaylistDto.toDomain(origin: ServerOrigin, trackIds: List<String> = emptyList()): Playlist = Playlist(
+/**
+ * Album membership order is the server's disc/position order; it is preserved
+ * exactly and never re-sorted locally.
+ */
+internal fun ReleaseDetailDto.toTracks(origin: ServerOrigin): List<Track> = tracks.map { it.toTrack(origin, this) }
+
+internal fun MembershipDto.toTrack(origin: ServerOrigin, release: ReleaseDetailDto): Track {
+    val resolvedTitle = displayTitle?.takeIf { it.isNotBlank() } ?: track.title
+    return Track(
+        id = track.id,
+        title = resolvedTitle.ifBlank { "Unknown song" },
+        artist = release.mainArtist.name.ifBlank { "Unknown artist" },
+        artistId = release.mainArtist.id,
+        albumId = release.id,
+        albumTitle = release.title.ifBlank { "Unknown album" },
+        durationMs = 0,
+        trackNumber = position,
+        discNumber = discNumber,
+        artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, release.id)),
+    )
+}
+
+/** A bare Track summary from a list response: identity, title, duration, favourite. */
+internal fun TrackDto.toTrack(origin: ServerOrigin): Track = Track(
     id = id,
-    title = name.ifBlank { "Untitled playlist" },
+    title = title.ifBlank { "Unknown song" },
+    artist = "",
+    albumId = "",
+    albumTitle = "",
+    durationMs = durationMs.coerceAtLeast(0),
+    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_TRACK, id)),
+    favorite = favorite,
+)
+
+/**
+ * Track detail enriches a summary with credits, memberships, genre, duration and the
+ * preferred immutable asset. The first credited artist and first membership are the
+ * best available display context for a track that came from a mixed list.
+ */
+internal fun TrackDetailDto.toTrack(origin: ServerOrigin, fallback: Track? = null): Track {
+    val credit = credits.firstOrNull()
+    val membership = memberships.firstOrNull()
+    return Track(
+        id = id,
+        title = title.ifBlank { fallback?.title ?: "Unknown song" },
+        artist = credit?.artistName?.takeIf { it.isNotBlank() }
+            ?: fallback?.artist?.takeIf { it.isNotBlank() }
+            ?: "Unknown artist",
+        artistId = credit?.artistId ?: fallback?.artistId.orEmpty(),
+        albumId = membership?.releaseId ?: fallback?.albumId.orEmpty(),
+        albumTitle = membership?.releaseTitle?.takeIf { it.isNotBlank() }
+            ?: fallback?.albumTitle.orEmpty(),
+        durationMs = durationMs.coerceAtLeast(fallback?.durationMs ?: 0),
+        trackNumber = membership?.position ?: fallback?.trackNumber ?: 0,
+        discNumber = membership?.discNumber ?: fallback?.discNumber ?: 0,
+        artwork = artworkOrPlaceholder(
+            ownerArtwork(
+                origin,
+                ARTWORK_OWNER_TRACK,
+                id,
+            ),
+        ),
+        editorialRevision = revision,
+        assetId = preferredAsset?.id.orEmpty(),
+        assetDigest = preferredAsset?.digest.orEmpty(),
+        assetFormat = preferredAsset?.format.orEmpty(),
+        favorite = favorite,
+        rating = fallback?.rating ?: 0,
+    )
+}
+
+internal fun PlaylistDto.toPlaylist(origin: ServerOrigin, trackIds: List<String> = emptyList()): Playlist = Playlist(
+    id = id,
+    title = title.ifBlank { "Untitled playlist" },
     description = description,
-    artwork = artwork(origin, imageUrl, thumbnailUrl),
-    songCount = songCount,
+    artwork = artworkOrPlaceholder(
+        artworkUrl?.let { sameOriginArtwork(origin, it) }
+            ?: ownerArtwork(origin, ARTWORK_OWNER_PLAYLIST, id),
+    ),
+    entryCount = entryCount.toInt(),
+    kind = kind,
+    visibility = visibility,
+    owned = owned,
+    revision = revision,
     trackIds = trackIds,
-    isPublic = isPublic,
-    ownerName = owner?.username.orEmpty(),
 )
 
-internal fun SearchResponseDto.toDomain(origin: ServerOrigin): SearchResults = SearchResults(
-    tracks = data.songs.map { it.toDomain(origin) },
-    albums = data.albums.map { it.toDomain(origin) },
-    artists = data.artists.map { it.toDomain(origin) },
-    playlists = data.playlists.map { it.toDomain(origin) },
-    totalCount = data.totalCount,
+internal fun PlaylistDetailDto.toPlaylist(origin: ServerOrigin): Playlist = Playlist(
+    id = id,
+    title = title.ifBlank { "Untitled playlist" },
+    description = description,
+    artwork = artworkOrPlaceholder(
+        artworkUrl?.let { sameOriginArtwork(origin, it) }
+            ?: ownerArtwork(origin, ARTWORK_OWNER_PLAYLIST, id),
+    ),
+    entryCount = entryCount.toInt(),
+    kind = kind,
+    visibility = visibility,
+    owned = owned,
+    revision = revision,
+    trackIds = entries.map { it.trackId } + (evaluated?.items?.map { it.id } ?: emptyList()),
 )
+
+internal fun PlaylistDetailDto.toEntries(): List<PlaylistEntry> = entries.map {
+    PlaylistEntry(
+        id = it.id,
+        trackId = it.trackId,
+        title = it.title,
+        position = it.position,
+        section = it.section,
+        available = it.available,
+    )
+}
+
+private fun sameOriginArtwork(origin: ServerOrigin, url: String): Artwork.Remote? {
+    val absolute = OriginPolicy.absoluteSameOrigin(origin, url) ?: return null
+    return Artwork.Remote(absolute)
+}
+
+/**
+ * The stable media identity for a track in an account.
+ *
+ * Blank asset information means "the server's current preferred asset"; the
+ * transport still validates every resumed range with `If-Range`.
+ */
+internal fun streamIdentity(track: Track, account: AccountScope, serverId: String): StreamIdentity =
+    StreamIdentity(
+        serverId = serverId,
+        accountId = account.accountId,
+        trackId = track.id,
+        assetId = track.assetId.ifBlank { "preferred" },
+        assetDigest = track.assetDigest,
+        format = track.assetFormat,
+    )

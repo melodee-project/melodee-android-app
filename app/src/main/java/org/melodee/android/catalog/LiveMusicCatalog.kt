@@ -6,89 +6,135 @@ import androidx.media3.common.MediaMetadata
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.melodee.android.BuildConfig
-import org.melodee.android.live.api.AlbumDto
+import org.melodee.android.R
 import org.melodee.android.live.api.ArtistDto
 import org.melodee.android.live.api.MelodeeApi
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.api.PlaylistDto
+import org.melodee.android.live.api.ReleaseDto
 import org.melodee.android.live.api.ServerOrigin
-import org.melodee.android.live.api.SongDto
+import org.melodee.android.live.api.TrackDto
 import org.melodee.android.live.auth.LiveSessionManager
 import org.melodee.android.live.auth.NotSignedInException
-import org.melodee.android.live.catalog.toDomain
-import org.melodee.android.live.data.LiveCatalogCache
+import org.melodee.android.live.catalog.ARTWORK_OWNER_ARTIST
+import org.melodee.android.live.catalog.ARTWORK_OWNER_PLAYLIST
+import org.melodee.android.live.catalog.ARTWORK_OWNER_TRACK
+import org.melodee.android.live.catalog.mapPage
+import org.melodee.android.live.catalog.ownerArtwork
+import org.melodee.android.live.catalog.streamIdentity
+import org.melodee.android.live.catalog.toAlbum
+import org.melodee.android.live.catalog.toEntries
+import org.melodee.android.live.catalog.toArtist
+import org.melodee.android.live.catalog.toPlaylist
+import org.melodee.android.live.catalog.toTrack
+import org.melodee.android.live.catalog.toTracks
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Artist
 import org.melodee.android.model.HomeFeed
+import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.SearchResults
 import org.melodee.android.model.Track
 import org.melodee.core.auth.AccountScope
 
 /**
- * Authenticated native-v1 catalog. Metadata is cached per server/account; signed
- * stream URLs are never stored. Browse IDs are namespaced so an external ID can never
- * be mistaken for a live ID.
+ * Authenticated native-v1 catalog.
+ *
+ * Pagination is server-cursor based end to end. Android Auto's page-number
+ * expectations are bridged by remembering one cursor chain per browsable node, so
+ * answering a page request never fetches the whole library and never re-fetches
+ * pages the host already asked for.
+ *
+ * All state is scoped to the current server/account and cleared when that changes.
  */
 class LiveMusicCatalog(
     private val api: MelodeeApi,
     private val session: LiveSessionManager,
-    private val cache: LiveCatalogCache,
     private val allowInsecureLoopback: Boolean,
 ) : MusicCatalog {
     private val lock = Mutex()
-    private var loadedFor: String? = null
-    private val albumsById = linkedMapOf<String, Album>()
-    private val artistsById = linkedMapOf<String, Artist>()
-    private val playlistsById = linkedMapOf<String, Playlist>()
-    private val tracksById = linkedMapOf<String, Track>()
-    private val albumTrackIds = mutableMapOf<String, List<String>>()
-    private val playlistTrackIds = mutableMapOf<String, List<String>>()
-    private val homeArtwork = resourceArtwork("drawable", "ic_auto_home")
-    private val libraryArtwork = resourceArtwork("drawable", "ic_auto_library")
-    private val albumsArtwork = resourceArtwork("drawable", "ic_auto_albums")
-    private val artistsArtwork = resourceArtwork("drawable", "ic_auto_artists")
-    private val songsArtwork = resourceArtwork("drawable", "ic_auto_songs")
-    private val playlistsArtwork = resourceArtwork("drawable", "ic_auto_playlists")
-    private val favoritesArtwork = resourceArtwork("drawable", "ic_auto_favorites")
+    private var scopeKey: String? = null
+    private var origin: ServerOrigin? = null
+    private var account: AccountScope? = null
 
-    private data class Context(val account: AccountScope, val origin: ServerOrigin)
+    private val tracksById = LinkedHashMap<String, Track>()
+    private val albumsById = LinkedHashMap<String, Album>()
+    private val artistsById = LinkedHashMap<String, Artist>()
+    private val playlistsById = LinkedHashMap<String, Playlist>()
+    private val albumTracks = HashMap<String, List<Track>>()
+    private val playlistTracks = HashMap<String, List<Track>>()
 
-    private suspend fun context(): Context {
-        val live = session.currentAccount() ?: throw NotSignedInException()
-        val origin = OriginPolicy.normalize(live.serverId, allowInsecureLoopback).getOrElse {
-            throw NotSignedInException()
-        }
-        val account = AccountScope(live.serverId, live.accountId)
-        loadCacheOnce(account, origin)
-        return Context(account, origin)
+    private val nodeChains = HashMap<String, CursorChain>()
+    private val searchChains = HashMap<String, SearchChain>()
+
+    private val homeArtwork = resourceArtwork(R.drawable.ic_auto_home)
+    private val libraryArtwork = resourceArtwork(R.drawable.ic_auto_library)
+    private val albumsArtwork = resourceArtwork(R.drawable.ic_auto_albums)
+    private val artistsArtwork = resourceArtwork(R.drawable.ic_auto_artists)
+    private val songsArtwork = resourceArtwork(R.drawable.ic_auto_songs)
+    private val playlistsArtwork = resourceArtwork(R.drawable.ic_auto_playlists)
+    private val favoritesArtwork = resourceArtwork(R.drawable.ic_auto_favorites)
+
+    private data class Ctx(val account: AccountScope, val origin: ServerOrigin)
+
+    private inner class CursorChain {
+        /** Cursor used to fetch page N+1; index 0 is the first page (null cursor). */
+        val cursors = mutableListOf<String?>(null)
+        val pages = HashMap<Int, List<MediaItem>>()
+        var exhausted = false
     }
 
-    private suspend fun loadCacheOnce(account: AccountScope, origin: ServerOrigin) = lock.withLock {
-        val key = LiveCatalogCache.accountKey(account)
-        if (loadedFor == key) return@withLock
-        albumsById.clear(); artistsById.clear(); playlistsById.clear(); tracksById.clear()
-        albumTrackIds.clear(); playlistTrackIds.clear()
-        cache.loadAlbums(account).forEach { dto ->
-            albumsById[dto.id] = dto.toDomain(origin)
-            val ids = cache.loadTrackIds(account, "album-tracks", dto.id)
-            if (ids.isNotEmpty()) albumTrackIds[dto.id] = ids
-        }
-        cache.loadPlaylists(account).forEach { dto ->
-            playlistsById[dto.id] = dto.toDomain(origin)
-            val ids = cache.loadTrackIds(account, "playlist-tracks", dto.id)
-            if (ids.isNotEmpty()) playlistTrackIds[dto.id] = ids
-        }
-        cache.loadSongs(account).forEach { tracksById[it.id] = it.toDomain(origin) }
-        loadedFor = key
+    private inner class SearchChain {
+        var combined: List<MediaItem> = emptyList()
+        var trackCursor: String? = null
+        var albumCursor: String? = null
+        var artistCursor: String? = null
+        var exhausted = false
     }
 
     override fun trackFromMediaItem(item: MediaItem): Track? = LiveMediaItems.trackFrom(item)
 
+    override fun clearCaches() {
+        synchronized(this) {
+            scopeKey = null
+            origin = null
+            account = null
+            tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
+            albumTracks.clear(); playlistTracks.clear()
+            nodeChains.clear(); searchChains.clear()
+        }
+    }
+
+    private suspend fun context(): Ctx = lock.withLock {
+        val live = session.currentAccount() ?: throw NotSignedInException()
+        val key = "${live.serverId}|${live.accountId}"
+        if (scopeKey != key) {
+            tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
+            albumTracks.clear(); playlistTracks.clear()
+            nodeChains.clear(); searchChains.clear()
+            scopeKey = key
+        }
+        val serverOrigin = OriginPolicy.normalize(live.serverId, allowInsecureLoopback).getOrElse {
+            throw NotSignedInException()
+        }
+        account = AccountScope(live.serverId, live.accountId)
+        origin = serverOrigin
+        Ctx(AccountScope(live.serverId, live.accountId), serverOrigin)
+    }
+
+    private fun currentScope(): AccountScope? = synchronized(this) { account }
+
+    private fun currentOrigin(): ServerOrigin? = synchronized(this) { origin }
+
+    // -- Media3 browse/play tree -------------------------------------------
+
     override suspend fun root(): MediaItem = node(ROOT, "Melodee")
 
     override suspend fun item(mediaId: String): MediaItem? {
+        // Media identities embed the server/account, so the scope must be resolved
+        // before any playable item is built.
+        val ctx = context()
         when (mediaId) {
             ROOT -> return node(ROOT, "Melodee")
             HOME -> return node(HOME, "Home", artwork = homeArtwork)
@@ -101,31 +147,27 @@ class LiveMusicCatalog(
         }
         if (mediaId.startsWith(TRACK_PREFIX)) {
             val id = mediaId.removePrefix(TRACK_PREFIX)
-            val track = tracksById[id] ?: runCatching { loadTrack(id) }.getOrNull() ?: return null
-            return mediaItem(track)
+            val track = knownTrack(id) ?: return null
+            return mediaItem(track, ctx)
         }
         if (mediaId.startsWith(ALBUM_PREFIX)) {
             val id = mediaId.removePrefix(ALBUM_PREFIX)
-            val album = albumsById[id] ?: runCatching { album(id) }.getOrNull() ?: return null
-            return albumNode(album)
+            return albumNode(album(id) ?: return null)
         }
         if (mediaId.startsWith(ARTIST_PREFIX)) {
             val id = mediaId.removePrefix(ARTIST_PREFIX)
-            val artist = artistsById[id] ?: runCatching { artists().firstOrNull { it.id == id } }.getOrNull()
-                ?: return null
-            return artistNode(artist)
+            return artistNode(artist(id) ?: return null)
         }
         if (mediaId.startsWith(PLAYLIST_PREFIX)) {
             val id = mediaId.removePrefix(PLAYLIST_PREFIX)
-            val playlist = playlistsById[id] ?: runCatching { playlist(id) }.getOrNull() ?: return null
-            return playlistNode(playlist)
+            return playlistNode(playlist(id) ?: return null)
         }
         return null
     }
 
     override suspend fun children(mediaId: String, page: Int, pageSize: Int): List<MediaItem> {
         val safePage = page.coerceAtLeast(1)
-        val safeSize = pageSize.coerceIn(1, 100)
+        val safeSize = pageSize.coerceIn(1, MusicCatalog.MAX_LIMIT)
         return when {
             mediaId == ROOT -> listOf(
                 node(HOME, "Home", artwork = homeArtwork),
@@ -133,293 +175,469 @@ class LiveMusicCatalog(
                 node(PLAYLISTS, "Playlists", artwork = playlistsArtwork),
                 node(FAVORITES, "Favorites", artwork = favoritesArtwork),
             )
+
             mediaId == HOME -> {
                 val feed = home()
                 feed.recentAlbums.take(6).map(::albumNode) +
                     feed.playlists.take(4).map(::playlistNode) +
-                    feed.recentTracks.take(8).map(::mediaItem)
+                    feed.recentTracks.take(8).map(::mediaItemFor)
             }
+
             mediaId == LIBRARY -> listOf(
                 node(ALBUMS, "Albums", artwork = albumsArtwork),
                 node(ARTISTS, "Artists", artwork = artistsArtwork),
                 node(SONGS, "Songs", artwork = songsArtwork),
                 node(FAVORITES, "Favorites", artwork = favoritesArtwork),
             )
-            mediaId == ALBUMS -> albums(safePage, safeSize).map(::albumNode)
-            mediaId == ARTISTS -> artists(safePage, safeSize).map(::artistNode)
-            mediaId == SONGS -> tracks(safePage, safeSize).map(::mediaItem)
-            mediaId == PLAYLISTS -> playlists(safePage, safeSize).map(::playlistNode)
-            mediaId == FAVORITES -> favorites(safePage, safeSize).map(::mediaItem)
-            mediaId.startsWith(ALBUM_PREFIX) -> albumTracks(mediaId.removePrefix(ALBUM_PREFIX))
-                .drop((safePage - 1) * safeSize).take(safeSize).map(::mediaItem)
-            mediaId.startsWith(PLAYLIST_PREFIX) -> playlistTracks(mediaId.removePrefix(PLAYLIST_PREFIX), safePage, safeSize)
-                .map(::mediaItem)
-            mediaId.startsWith(ARTIST_PREFIX) -> artistAlbums(mediaId.removePrefix(ARTIST_PREFIX), safePage, safeSize)
-                .map(::albumNode)
+
+            mediaId == ALBUMS -> cursorPage(mediaId, safePage, safeSize) { cursor, limit ->
+                albums(cursor, limit).let { pageResult ->
+                    pageResult.items.map(::albumNode) to pageResult.nextCursor
+                }
+            }
+
+            mediaId == ARTISTS -> cursorPage(mediaId, safePage, safeSize) { cursor, limit ->
+                artists(cursor, limit).let { pageResult ->
+                    pageResult.items.map(::artistNode) to pageResult.nextCursor
+                }
+            }
+
+            mediaId == SONGS -> cursorPage(mediaId, safePage, safeSize) { cursor, limit ->
+                tracks(cursor, limit).let { pageResult ->
+                    pageResult.items.map(::mediaItemFor) to pageResult.nextCursor
+                }
+            }
+
+            mediaId == PLAYLISTS -> cursorPage(mediaId, safePage, safeSize) { cursor, limit ->
+                playlists(cursor, limit).let { pageResult ->
+                    pageResult.items.map(::playlistNode) to pageResult.nextCursor
+                }
+            }
+
+            mediaId == FAVORITES -> cursorPage(mediaId, safePage, safeSize) { cursor, limit ->
+                favorites(cursor, limit).let { pageResult ->
+                    pageResult.items.map(::mediaItemFor) to pageResult.nextCursor
+                }
+            }
+
+            mediaId.startsWith(ALBUM_PREFIX) -> {
+                val items = albumTracks(mediaId.removePrefix(ALBUM_PREFIX)).map(::mediaItemFor)
+                slice(items, safePage, safeSize)
+            }
+
+            mediaId.startsWith(PLAYLIST_PREFIX) -> {
+                val items = playlistTracks(mediaId.removePrefix(PLAYLIST_PREFIX)).map(::mediaItemFor)
+                slice(items, safePage, safeSize)
+            }
+
+            mediaId.startsWith(ARTIST_PREFIX) -> cursorPage(mediaId, safePage, safeSize) { cursor, limit ->
+                artistReleases(mediaId.removePrefix(ARTIST_PREFIX), cursor, limit).let { pageResult ->
+                    pageResult.items.map(::albumNode) to pageResult.nextCursor
+                }
+            }
+
             else -> emptyList()
         }
     }
 
-    override suspend fun search(query: String, page: Int, pageSize: Int): List<MediaItem> {
-        val results = searchDomain(query, page, pageSize)
-        return results.tracks.map(::mediaItem) + results.albums.map(::albumNode) +
-            results.artists.map(::artistNode) + results.playlists.map(::playlistNode)
+    /**
+     * Bridges a page-number request onto a server cursor chain.
+     *
+     * The chain advances at most one server page per host page request, so a host
+     * asking for page 3 after pages 1-2 costs exactly one request.
+     */
+    private suspend fun cursorPage(
+        nodeId: String,
+        page: Int,
+        pageSize: Int,
+        load: suspend (cursor: String?, limit: Int) -> Pair<List<MediaItem>, String?>,
+    ): List<MediaItem> {
+        val chain = synchronized(this) { nodeChains.getOrPut(nodeId) { CursorChain() } }
+        synchronized(this) { chain.pages[page] }?.let { return it }
+        var guard = 0
+        while (guard++ < MAX_PAGE_FETCHES_PER_REQUEST) {
+            val index = synchronized(this) { chain.pages.size + 1 }
+            if (index > page) break
+            val cursor = synchronized(this) { chain.cursors.getOrNull(index - 1) }
+            if (cursor == null && index > 1) break
+            val (items, next) = load(cursor, pageSize)
+            synchronized(this) {
+                chain.pages[index] = items
+                if (next != null) chain.cursors.add(next) else chain.exhausted = true
+            }
+            if (items.isEmpty() || next == null) break
+        }
+        return synchronized(this) { chain.pages[page] }.orEmpty()
     }
 
-    override suspend fun searchCount(query: String): Int = searchDomain(query, 1, 1).total
+    private fun slice(items: List<MediaItem>, page: Int, pageSize: Int): List<MediaItem> {
+        val from = (page - 1) * pageSize
+        if (from >= items.size) return emptyList()
+        return items.subList(from, minOf(items.size, from + pageSize))
+    }
 
-    override suspend fun mediaItems(trackIds: List<String>): List<MediaItem> =
-        trackIds.mapNotNull { id ->
-            val track = tracksById[id] ?: runCatching { loadTrack(id) }.getOrNull() ?: return@mapNotNull null
-            mediaItem(track)
+    override suspend fun search(query: String, page: Int, pageSize: Int): List<MediaItem> {
+        val safeSize = pageSize.coerceIn(1, MusicCatalog.MAX_LIMIT)
+        val key = query.trim()
+        if (key.isEmpty()) return emptyList()
+        val chain = synchronized(this) { searchChains.getOrPut(key) { SearchChain() } }
+        synchronized(this) {
+            if (page <= 1) {
+                searchChains[key] = SearchChain()
+            }
         }
+        val active = synchronized(this) { searchChains.getValue(key) }
+        if (page <= 1) {
+            val results = searchDomain(key, "all", safeSize, null)
+            val items = results.toMediaItems()
+            synchronized(this) {
+                active.combined = items
+                active.trackCursor = results.nextTrackCursor
+                active.albumCursor = results.nextAlbumCursor
+                active.artistCursor = results.nextArtistCursor
+                active.exhausted = results.nextTrackCursor == null &&
+                    results.nextAlbumCursor == null &&
+                    results.nextArtistCursor == null
+            }
+            return items
+        }
+        // Page > 1: advance each type once with its own continuation cursor.
+        synchronized(this) { if (active.exhausted) return emptyList() }
+        val appended = mutableListOf<MediaItem>()
+        val trackCursor = synchronized(this) { active.trackCursor }
+        if (trackCursor != null) {
+            val next = searchDomain(key, "tracks", safeSize, trackCursor)
+            appended += next.tracks.map(::mediaItemFor)
+            synchronized(this) { active.trackCursor = next.nextTrackCursor }
+        }
+        val albumCursor = synchronized(this) { active.albumCursor }
+        if (albumCursor != null) {
+            val next = searchDomain(key, "releases", safeSize, albumCursor)
+            appended += next.albums.map(::albumNode)
+            synchronized(this) { active.albumCursor = next.nextAlbumCursor }
+        }
+        val artistCursor = synchronized(this) { active.artistCursor }
+        if (artistCursor != null) {
+            val next = searchDomain(key, "artists", safeSize, artistCursor)
+            appended += next.artists.map(::artistNode)
+            synchronized(this) { active.artistCursor = next.nextArtistCursor }
+        }
+        synchronized(this) {
+            active.combined = active.combined + appended
+            if (active.trackCursor == null && active.albumCursor == null && active.artistCursor == null) {
+                active.exhausted = true
+            }
+        }
+        return appended
+    }
+
+    override suspend fun searchCount(query: String): Int =
+        search(query, 1, MusicCatalog.DEFAULT_LIMIT).size
+
+    private fun SearchResults.toMediaItems(): List<MediaItem> =
+        tracks.map(::mediaItemFor) + albums.map(::albumNode) + artists.map(::artistNode)
+
+    override suspend fun mediaItems(trackIds: List<String>): List<MediaItem> {
+        if (trackIds.isEmpty()) return emptyList()
+        val ctx = context()
+        val result = ArrayList<MediaItem>(trackIds.size)
+        for (id in trackIds) {
+            val known = knownTrack(id)
+            if (known != null) {
+                result += mediaItem(known, ctx)
+                continue
+            }
+            val resolved = runCatching { fetchTrackDetail(id) }.getOrNull() ?: continue
+            result += mediaItem(resolved, ctx)
+        }
+        return result
+    }
+
+    override suspend fun mediaItemsFor(tracks: List<Track>): List<MediaItem> {
+        if (tracks.isEmpty()) return emptyList()
+        val ctx = context()
+        return tracks.map { mediaItem(it, ctx) }
+    }
 
     override suspend fun expandSelection(mediaId: String): List<String>? = when {
         mediaId.startsWith(TRACK_PREFIX) -> {
-            val track = tracksById[mediaId.removePrefix(TRACK_PREFIX)]
-                ?: runCatching { loadTrack(mediaId.removePrefix(TRACK_PREFIX)) }.getOrNull()
-            track?.let { albumTracks(it.albumId).map(Track::id) }
+            val id = mediaId.removePrefix(TRACK_PREFIX)
+            val detail = knownTrack(id) ?: runCatching { fetchTrackDetail(id) }.getOrNull()
+            val releaseId = detail?.albumId?.takeIf { it.isNotBlank() }
+            releaseId?.let { albumTracks(it).map(Track::id) }
         }
-        mediaId.startsWith(ALBUM_PREFIX) -> albumTracks(mediaId.removePrefix(ALBUM_PREFIX)).map(Track::id)
-        mediaId.startsWith(PLAYLIST_PREFIX) -> playlistTracks(mediaId.removePrefix(PLAYLIST_PREFIX), 1, 100).map(Track::id)
-        mediaId.startsWith(ARTIST_PREFIX) -> artistTracks(mediaId.removePrefix(ARTIST_PREFIX), 1, 100).map(Track::id)
-        mediaId == FAVORITES -> favorites(1, 100).map(Track::id)
+
+        mediaId.startsWith(ALBUM_PREFIX) ->
+            albumTracks(mediaId.removePrefix(ALBUM_PREFIX)).map(Track::id)
+
+        mediaId.startsWith(PLAYLIST_PREFIX) ->
+            playlistTracks(mediaId.removePrefix(PLAYLIST_PREFIX)).map(Track::id)
+
+        mediaId == FAVORITES -> favorites(null, MusicCatalog.MAX_LIMIT).items.map(Track::id)
+
+        // An artist has no single ordered track list in the native API. Playback
+        // expands from a chosen release instead of silently fetching every release.
+        mediaId.startsWith(ARTIST_PREFIX) -> null
+
         else -> null
     }
 
+    // -- Phone catalog -----------------------------------------------------
+
     override suspend fun home(): HomeFeed {
-        val recentAlbums = runCatching { albums(1, 8) }.getOrDefault(emptyList())
-        val recentTracks = runCatching { recentlyPlayed() }.getOrDefault(emptyList())
-        val playlists = runCatching { playlists(1, 8) }.getOrDefault(emptyList())
-        return HomeFeed(recentAlbums, recentTracks, playlists)
+        val ctx = context()
+        val albums = runCatching { albums(null, 8) }.getOrDefault(Page.empty()).items
+        val playlists = runCatching { playlists(null, 8) }.getOrDefault(Page.empty()).items
+        val recent = runCatching {
+            session.authorized { _, token -> api.recent(ctx.origin, token, 8) }
+        }.getOrNull()
+        val recentTracks = recent?.items.orEmpty().map { item ->
+            Track(
+                id = item.trackId,
+                title = item.title.ifBlank { "Unknown song" },
+                artist = "",
+                albumId = "",
+                albumTitle = "",
+                durationMs = 0,
+                artwork = ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, item.trackId)
+                    ?: Artwork.Local(R.drawable.art_placeholder),
+            ).also { rememberTrack(it) }
+        }
+        return HomeFeed(albums, recentTracks, playlists)
     }
 
-    override suspend fun albums(page: Int, pageSize: Int): List<Album> {
-        val context = context()
-        return try {
-            val pageDto = session.authorized { origin, token -> api.albums(origin, token, page, pageSize) }
-            pageDto.data.forEach { dto -> cache.saveAlbum(context.account, dto) }
-            pageDto.data.map { dto ->
-                val domain = dto.toDomain(context.origin, albumTrackIds[dto.id].orEmpty())
-                albumsById[dto.id] = domain
-                domain
-            }.ifEmpty { cachedAlbums(page, pageSize) }
-        } catch (error: Exception) {
-            if (error is NotSignedInException || error is org.melodee.android.live.auth.ReauthenticationRequiredException) throw error
-            cachedAlbums(page, pageSize).ifEmpty { throw error }
+    override suspend fun albums(cursor: String?, limit: Int): Page<Album> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.releases(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        }
+        return page.mapPage { dto: ReleaseDto ->
+            dto.toAlbum(ctx.origin).also { rememberAlbum(it) }
         }
     }
 
     override suspend fun album(id: String): Album? {
-        albumsById[id]?.let { return it }
-        val context = context()
-        return try {
-            val dto = session.authorized { origin, token -> api.album(origin, token, id) }
-            cache.saveAlbum(context.account, dto)
-            dto.toDomain(context.origin, albumTrackIds[id].orEmpty()).also { albumsById[id] = it }
-        } catch (error: Exception) {
-            cache.loadAlbum(context.account, id)?.toDomain(context.origin, albumTrackIds[id].orEmpty())
-                ?.also { albumsById[id] = it }
+        knownAlbum(id)?.let { return it }
+        val ctx = context()
+        val detail = session.authorized { _, token -> api.release(ctx.origin, token, id) }
+        val album = detail.toAlbum(ctx.origin)
+        rememberAlbum(album)
+        val tracks = detail.toTracks(ctx.origin)
+        tracks.forEach(::rememberTrack)
+        synchronized(this) {
+            albumTracks[id] = tracks
+            albumsById[id] = album.copy(trackIds = tracks.map(Track::id), trackCount = tracks.size)
         }
+        return synchronized(this) { albumsById[id] }
     }
 
     override suspend fun albumTracks(id: String): List<Track> {
-        albumTrackIds[id]?.let { ids -> ids.mapNotNull(tracksById::get).takeIf { it.size == ids.size }?.let { return it } }
-        val context = context()
-        val all = mutableListOf<SongDto>()
-        var page = 1
-        try {
-            while (page <= MAX_ALBUM_PAGES) {
-                val pageDto = session.authorized { origin, token -> api.albumSongs(origin, token, id, page, 100) }
-                all += pageDto.data
-                if (!pageDto.meta.hasNext || pageDto.data.isEmpty()) break
-                page++
-            }
-            if (all.isEmpty()) return emptyList()
-            cache.saveSongs(context.account, all)
-            val tracks = all.map { it.toDomain(context.origin) }
-            tracks.forEach { tracksById[it.id] = it }
-            albumTrackIds[id] = tracks.map(Track::id)
-            cache.saveTrackIds(context.account, "album-tracks", id, albumTrackIds.getValue(id))
-            albumsById[id]?.let { albumsById[id] = it.copy(trackIds = albumTrackIds.getValue(id)) }
-            return tracks
-        } catch (error: Exception) {
-            val cached = cache.loadSongs(context.account).filter { it.album.id == id }.map { it.toDomain(context.origin) }
-            if (cached.isNotEmpty()) {
-                cached.forEach { tracksById[it.id] = it }
-                albumTrackIds[id] = cached.map(Track::id)
-                return cached
-            }
-            throw error
+        synchronized(this) { albumTracks[id] }?.let { return it }
+        val ctx = context()
+        val detail = session.authorized { _, token -> api.release(ctx.origin, token, id) }
+        val album = detail.toAlbum(ctx.origin)
+        rememberAlbum(album)
+        val tracks = detail.toTracks(ctx.origin)
+        tracks.forEach(::rememberTrack)
+        synchronized(this) {
+            albumTracks[id] = tracks
+            albumsById[id] = album.copy(trackIds = tracks.map(Track::id), trackCount = tracks.size)
         }
+        return tracks
     }
 
-    override suspend fun artists(page: Int, pageSize: Int): List<Artist> {
-        val context = context()
-        return try {
-            val pageDto = session.authorized { origin, token -> api.artists(origin, token, page, pageSize) }
-            pageDto.data.map { it.toDomain(context.origin).also { artist -> artistsById[artist.id] = artist } }
-                .ifEmpty { cachedArtists(page, pageSize) }
-        } catch (error: Exception) {
-            cachedArtists(page, pageSize).ifEmpty { throw error }
+    override suspend fun artists(cursor: String?, limit: Int): Page<Artist> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.artists(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
         }
+        return page.mapPage { dto: ArtistDto -> dto.toArtist(ctx.origin).also(::rememberArtist) }
     }
 
     override suspend fun artist(id: String): Artist? {
-        artistsById[id]?.let { return it }
-        val context = context()
-        return try {
-            val dto = session.authorized { origin, token -> api.artist(origin, token, id) }
-            dto.toDomain(context.origin).also { artistsById[id] = it }
-        } catch (error: Exception) {
-            throw error
-        }
+        knownArtist(id)?.takeIf { it.releaseCount > 0 }?.let { return it }
+        val ctx = context()
+        val detail = session.authorized { _, token -> api.artist(ctx.origin, token, id) }
+        return detail.toArtist(ctx.origin).also(::rememberArtist)
     }
 
-    override suspend fun artistAlbums(id: String, page: Int, pageSize: Int): List<Album> {
-        val context = context()
-        val pageDto = session.authorized { origin, token -> api.artistAlbums(origin, token, id, page, pageSize) }
-        return pageDto.data.map { dto ->
-            dto.toDomain(context.origin, albumTrackIds[dto.id].orEmpty()).also { albumsById[dto.id] = it }
+    override suspend fun artistReleases(id: String, cursor: String?, limit: Int): Page<Album> {
+        val ctx = context()
+        val detail = session.authorized { _, token ->
+            api.artist(ctx.origin, token, id, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
         }
+        rememberArtist(detail.toArtist(ctx.origin))
+        return detail.releases.mapPage { dto: ReleaseDto -> dto.toAlbum(ctx.origin).also(::rememberAlbum) }
     }
 
-    override suspend fun artistTracks(id: String, page: Int, pageSize: Int): List<Track> {
-        val context = context()
-        val pageDto = session.authorized { origin, token -> api.artistSongs(origin, token, id, page, pageSize) }
-        return pageDto.data.map { dto ->
-            dto.toDomain(context.origin).also { track -> tracksById[track.id] = track }
+    override suspend fun playlists(cursor: String?, limit: Int): Page<Playlist> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.playlists(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
         }
-    }
-
-    override suspend fun playlists(page: Int, pageSize: Int): List<Playlist> {
-        val context = context()
-        return try {
-            val pageDto = session.authorized { origin, token -> api.playlists(origin, token, page, pageSize) }
-            pageDto.data.forEach { cache.savePlaylist(context.account, it) }
-            pageDto.data.map { dto ->
-                dto.toDomain(context.origin, playlistTrackIds[dto.id].orEmpty()).also { playlistsById[dto.id] = it }
-            }.ifEmpty { cachedPlaylists(page, pageSize) }
-        } catch (error: Exception) {
-            cachedPlaylists(page, pageSize).ifEmpty { throw error }
-        }
+        return page.mapPage { dto: PlaylistDto -> dto.toPlaylist(ctx.origin).also(::rememberPlaylist) }
     }
 
     override suspend fun playlist(id: String): Playlist? {
-        playlistsById[id]?.let { return it }
-        val context = context()
-        return try {
-            val dto = session.authorized { origin, token -> api.playlist(origin, token, id) }
-            cache.savePlaylist(context.account, dto)
-            dto.toDomain(context.origin, playlistTrackIds[id].orEmpty()).also { playlistsById[id] = it }
-        } catch (error: Exception) {
-            null
+        knownPlaylist(id)?.let { return it }
+        val ctx = context()
+        val detail = session.authorized { _, token -> api.playlist(ctx.origin, token, id) }
+        val playlist = detail.toPlaylist(ctx.origin)
+        rememberPlaylist(playlist)
+        return playlist
+    }
+
+    /**
+     * Static/concert playlists return their ordered entries in the detail response;
+     * dynamic playlists are evaluated by the server with its own cursor. Entry order
+     * and duplicate occurrences are preserved exactly.
+     */
+    override suspend fun playlistTracks(id: String): List<Track> {
+        synchronized(this) { playlistTracks[id] }?.let { return it }
+        val ctx = context()
+        val detail = session.authorized { _, token -> api.playlist(ctx.origin, token, id) }
+        val playlist = detail.toPlaylist(ctx.origin)
+        rememberPlaylist(playlist)
+        val tracks: List<Track> = if (detail.kind == "dynamic") {
+            val items = detail.evaluated?.items.orEmpty()
+            items.map { it.toTrack(ctx.origin).also(::rememberTrack) }
+        } else {
+            val entries = detail.toEntries().filter { it.available }
+            val resolved = entries.mapNotNull { entry ->
+                knownTrack(entry.trackId)?.copy(title = entry.title)
+                    ?: Track(
+                        id = entry.trackId,
+                        title = entry.title.ifBlank { "Unknown song" },
+                        artist = "",
+                        albumId = "",
+                        albumTitle = "",
+                        durationMs = 0,
+                        trackNumber = entry.position,
+                        artwork = ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, entry.trackId)
+                            ?: Artwork.Local(R.drawable.art_placeholder),
+                    ).also(::rememberTrack)
+            }
+            resolved
+        }
+        synchronized(this) { playlistTracks[id] = tracks }
+        return tracks
+    }
+
+    override suspend fun tracks(cursor: String?, limit: Int, query: String?): Page<Track> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.tracks(
+                ctx.origin,
+                token,
+                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                cursor,
+                query = query,
+                sort = "title",
+                direction = "asc",
+            )
+        }
+        return page.mapPage { dto: TrackDto -> dto.toTrack(ctx.origin).also(::rememberTrack) }
+    }
+
+    override suspend fun favorites(cursor: String?, limit: Int): Page<Track> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.favorites(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        }
+        return page.mapPage { dto: TrackDto ->
+            dto.toTrack(ctx.origin).copy(favorite = true).also(::rememberTrack)
         }
     }
 
-    override suspend fun playlistTracks(id: String, page: Int, pageSize: Int): List<Track> {
-        playlistTrackIds[id]?.let { ids ->
-            ids.mapNotNull(tracksById::get).takeIf { it.size == ids.size }?.let { return it }
+    override suspend fun searchDomain(query: String, type: String, limit: Int, cursor: String?): SearchResults {
+        if (query.isBlank()) return SearchResults()
+        val ctx = context()
+        val response = session.authorized { _, token ->
+            api.search(ctx.origin, token, query.trim(), type, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
         }
-        val context = context()
-        return try {
-            val pageDto = session.authorized { origin, token -> api.playlistSongs(origin, token, id, page, pageSize) }
-            val tracks = pageDto.data.map { it.toDomain(context.origin) }
-            tracks.forEach { tracksById[it.id] = it }
-            playlistTrackIds[id] = tracks.map(Track::id)
-            cache.saveTrackIds(context.account, "playlist-tracks", id, playlistTrackIds.getValue(id))
-            tracks
-        } catch (error: Exception) {
-            val ids = cache.loadTrackIds(context.account, "playlist-tracks", id)
-            val cached = cache.loadSongs(context.account).filter { it.id in ids }.map { it.toDomain(context.origin) }
-            cached.drop((page - 1).coerceAtLeast(0) * pageSize).take(pageSize).ifEmpty { throw error }
-        }
-    }
-
-    override suspend fun tracks(page: Int, pageSize: Int): List<Track> {
-        val context = context()
-        return try {
-            val pageDto = session.authorized { origin, token -> api.songs(origin, token, page, pageSize) }
-            pageDto.data.map { dto -> dto.toDomain(context.origin).also { tracksById[it.id] = it } }
-        } catch (error: Exception) {
-            cache.loadSongs(context.account).map { it.toDomain(context.origin) }
-                .drop((page.coerceAtLeast(1) - 1) * pageSize).take(pageSize)
-                .ifEmpty { throw error }
-        }
-    }
-
-    override suspend fun favorites(page: Int, pageSize: Int): List<Track> {
-        val context = context()
-        val pageDto = session.authorized { origin, token -> api.likedSongs(origin, token, page, pageSize) }
-        return pageDto.data.map { dto -> dto.toDomain(context.origin).also { tracksById[it.id] = it } }
+        return SearchResults(
+            tracks = response.tracks.map { it.toTrack(ctx.origin).also(::rememberTrack) },
+            albums = response.releases.map { it.toAlbum(ctx.origin).also(::rememberAlbum) },
+            artists = response.artists.map { it.toArtist(ctx.origin).also(::rememberArtist) },
+            nextTrackCursor = response.nextCursors.tracks,
+            nextAlbumCursor = response.nextCursors.releases,
+            nextArtistCursor = response.nextCursors.artists,
+        )
     }
 
     override suspend fun setFavorite(trackId: String, favorite: Boolean) {
-        session.authorized { origin, token -> api.setSongStarred(origin, token, trackId, favorite) }
-    }
-
-    override suspend fun setAlbumFavorite(albumId: String, favorite: Boolean) {
-        session.authorized { origin, token -> api.setAlbumStarred(origin, token, albumId, favorite) }
-        albumsById[albumId]?.let { albumsById[albumId] = it.copy(isStarred = favorite) }
-    }
-
-    override suspend fun setArtistFavorite(artistId: String, favorite: Boolean) {
-        session.authorized { origin, token -> api.setArtistStarred(origin, token, artistId, favorite) }
-        artistsById[artistId]?.let { artistsById[artistId] = it.copy(isStarred = favorite) }
+        val ctx = context()
+        val updated = session.authorized { _, token ->
+            if (favorite) api.setFavorite(ctx.origin, token, trackId)
+            else api.clearFavorite(ctx.origin, token, trackId)
+        }
+        synchronized(this) {
+            tracksById[trackId]?.let { tracksById[trackId] = it.copy(favorite = updated.favorite) }
+            albumTracks.replaceAll { _, list ->
+                list.map { if (it.id == trackId) it.copy(favorite = updated.favorite) else it }
+            }
+        }
     }
 
     override suspend fun setTrackRating(trackId: String, rating: Int) {
         require(rating in 0..5)
-        session.authorized { origin, token -> api.setSongRating(origin, token, trackId, rating) }
-        tracksById[trackId]?.let { tracksById[trackId] = it.copy(rating = rating) }
+        val ctx = context()
+        session.authorized { _, token ->
+            if (rating == 0) api.clearRating(ctx.origin, token, trackId)
+            else api.setRating(ctx.origin, token, trackId, rating)
+        }
+        synchronized(this) {
+            tracksById[trackId]?.let { tracksById[trackId] = it.copy(rating = rating) }
+            albumTracks.replaceAll { _, list ->
+                list.map { if (it.id == trackId) it.copy(rating = rating) else it }
+            }
+        }
     }
 
-    override suspend fun setAlbumRating(albumId: String, rating: Int) {
-        require(rating in 0..5)
-        session.authorized { origin, token -> api.setAlbumRating(origin, token, albumId, rating) }
-        albumsById[albumId]?.let { albumsById[albumId] = it.copy(rating = rating) }
+    // -- Internals ---------------------------------------------------------
+
+    private suspend fun fetchTrackDetail(id: String): Track? {
+        val ctx = context()
+        val detail = session.authorized { _, token -> api.track(ctx.origin, token, id) }
+        val fallback = synchronized(this) { tracksById[id] }
+        val track = detail.toTrack(ctx.origin, fallback)
+        rememberTrack(track)
+        return track
     }
 
-    override suspend fun setArtistRating(artistId: String, rating: Int) {
-        require(rating in 0..5)
-        session.authorized { origin, token -> api.setArtistRating(origin, token, artistId, rating) }
-        artistsById[artistId]?.let { artistsById[artistId] = it.copy(rating = rating) }
+    private fun knownTrack(id: String): Track? = synchronized(this) { tracksById[id] }
+    private fun knownAlbum(id: String): Album? = synchronized(this) { albumsById[id] }
+    private fun knownArtist(id: String): Artist? = synchronized(this) { artistsById[id] }
+    private fun knownPlaylist(id: String): Playlist? = synchronized(this) { playlistsById[id] }
+
+    private fun rememberTrack(track: Track) {
+        synchronized(this) { tracksById[track.id] = track }
     }
 
-    override suspend fun searchDomain(query: String, page: Int, pageSize: Int): SearchResults {
-        val context = context()
-        val response = session.authorized { origin, token -> api.search(origin, token, query, pageSize, page) }
-        val results = response.toDomain(context.origin)
-        results.tracks.forEach { tracksById[it.id] = it }
-        results.albums.forEach { albumsById[it.id] = it }
-        results.artists.forEach { artistsById[it.id] = it }
-        results.playlists.forEach { playlistsById[it.id] = it }
-        return results
+    private fun rememberAlbum(album: Album) {
+        synchronized(this) { albumsById[album.id] = album }
     }
 
-    private suspend fun recentlyPlayed(): List<Track> {
-        val context = context()
-        val pageDto = session.authorized { origin, token -> api.recentlyPlayed(origin, token) }
-        return pageDto.data.map { dto -> dto.toDomain(context.origin).also { tracksById[it.id] = it } }
+    private fun rememberArtist(artist: Artist) {
+        synchronized(this) { artistsById[artist.id] = artist }
     }
 
-    private suspend fun loadTrack(id: String): Track? {
-        val context = context()
-        val dto = session.authorized { origin, token -> api.song(origin, token, id) }
-        cache.saveSongs(context.account, listOf(dto))
-        return dto.toDomain(context.origin).also { tracksById[it.id] = it }
+    private fun rememberPlaylist(playlist: Playlist) {
+        synchronized(this) { playlistsById[playlist.id] = playlist }
     }
 
-    private suspend fun cachedAlbums(page: Int, pageSize: Int): List<Album> =
-        albumsById.values.toList().drop((page - 1).coerceAtLeast(0) * pageSize).take(pageSize)
+    private fun mediaItem(track: Track, ctx: Ctx): MediaItem =
+        LiveMediaItems.mediaItem(track, streamIdentity(track, ctx.account, ctx.origin.id))
 
-    private suspend fun cachedArtists(page: Int, pageSize: Int): List<Artist> =
-        artistsById.values.toList().drop((page - 1).coerceAtLeast(0) * pageSize).take(pageSize)
-
-    private suspend fun cachedPlaylists(page: Int, pageSize: Int): List<Playlist> =
-        playlistsById.values.toList().drop((page - 1).coerceAtLeast(0) * pageSize).take(pageSize)
-
-    private fun mediaItem(track: Track): MediaItem = LiveMediaItems.mediaItem(track)
+    /** Convenience for call sites that already ran [context] indirectly. */
+    private fun mediaItemFor(track: Track): MediaItem {
+        val scope = currentScope()
+        val server = currentOrigin()
+        require(scope != null && server != null) {
+            "A catalog context must be resolved before building playable items"
+        }
+        return LiveMediaItems.mediaItem(track, streamIdentity(track, scope, server.id))
+    }
 
     private fun albumNode(album: Album): MediaItem = node(
         ALBUM_PREFIX + album.id, album.title, album.artist,
@@ -427,17 +645,20 @@ class LiveMusicCatalog(
     )
 
     private fun artistNode(artist: Artist): MediaItem = node(
-        ARTIST_PREFIX + artist.id, artist.name, "${artist.albumCount} albums",
+        ARTIST_PREFIX + artist.id, artist.name,
+        if (artist.releaseCount > 0) "${artist.releaseCount} albums" else "Artist",
         (artist.artwork as? Artwork.Remote)?.url,
     )
 
     private fun playlistNode(playlist: Playlist): MediaItem = node(
-        PLAYLIST_PREFIX + playlist.id, playlist.title, playlist.description,
+        PLAYLIST_PREFIX + playlist.id, playlist.title,
+        playlist.description ?: "${playlist.entryCount} songs",
         (playlist.artwork as? Artwork.Remote)?.url,
     )
 
-    private fun resourceArtwork(type: String, name: String): String =
-        "android.resource://${BuildConfig.APPLICATION_ID}/$type/$name"
+    /** Numeric resource form keeps the drawables visible to resource shrinking/lint. */
+    private fun resourceArtwork(@androidx.annotation.DrawableRes id: Int): String =
+        "android.resource://${BuildConfig.APPLICATION_ID}/$id"
 
     private fun node(id: String, title: String, subtitle: String? = null, artwork: String? = null): MediaItem =
         MediaItem.Builder()
@@ -453,7 +674,7 @@ class LiveMusicCatalog(
                     .build(),
             ).build()
 
-    private companion object {
+    companion object {
         const val ROOT = "live:root"
         const val HOME = "live:home"
         const val LIBRARY = "live:library"
@@ -466,6 +687,6 @@ class LiveMusicCatalog(
         const val ALBUM_PREFIX = "live:album:"
         const val ARTIST_PREFIX = "live:artist:"
         const val PLAYLIST_PREFIX = "live:playlist:"
-        const val MAX_ALBUM_PAGES = 10
-            }
+        private const val MAX_PAGE_FETCHES_PER_REQUEST = 20
+    }
 }

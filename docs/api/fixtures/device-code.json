@@ -1,0 +1,14 @@
+{
+  "_note": "POST /api/v1/auth/device/code request and response. verificationUri is the server Auth UI approval page.",
+  "request": {
+    "clientId": "melodee-android",
+    "scopes": ["catalog.read", "catalog.favorite.write", "listener.read", "listener.write", "playback.report"]
+  },
+  "response": {
+    "deviceCode": "<opaque-device-code>",
+    "userCode": "WXYZ-2345",
+    "verificationUri": "https://{melodee-origin}/auth/device",
+    "expiresIn": 600,
+    "interval": 5
+  }
+}

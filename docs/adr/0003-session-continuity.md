@@ -14,7 +14,7 @@ One coordinator owns credential lifecycle for the account/session. It works inde
 
 Persist the full rotated pair atomically with account-generation checks. Never store the user's password. Transient network/server failures preserve credentials and queue state. Access-token expiry alone does not stop already authorized cached playback. Confirmed refresh revocation/expiry requires reauthentication.
 
-Access tokens and signed stream URLs have separate lifecycles. An IP-bound stream URL can need renewal while the access token is still valid. Stable media/cache identity must survive either renewal.
+Authentication credentials and media transport authorization have separate lifecycles. The current API streams bytes from an authenticated endpoint, so the practical rule is that each new connection resolves the current credential rather than reusing a captured one; a cached track needs no transport authorization at all. Stable media/cache identity must survive any credential change. [ADR-0014](0014-native-api-v1-device-authorization.md) supersedes the historical signed-URL mechanism while preserving this decision.
 
 ## Consequences
 

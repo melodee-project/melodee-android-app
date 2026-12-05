@@ -2,7 +2,6 @@ package org.melodee.android.live.api
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -12,225 +11,438 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
+
+/*
+ * DTOs mirror `melodee/api/openapi/v1/openapi.json` (contract 1.1.0) and the
+ * handlers/DTO structs in `api/src/http/api/`. Field names are camelCase as the
+ * server serialises them; every optional field defaults so an additive server
+ * change cannot break a whole listing.
+ *
+ * There is deliberately no Album/Song/Starred/SetRating DTO here: those legacy
+ * routes do not exist in the current server. Releases, Tracks, memberships,
+ * favourites, ratings, history and cursor pages replace them.
+ */
 
 @OptIn(ExperimentalSerializationApi::class)
-private fun Decoder.element(): JsonElement? =
-    (this as? JsonDecoder)?.decodeJsonElement()
+private fun Decoder.element(): JsonElement? = (this as? JsonDecoder)?.decodeJsonElement()
 
 private fun JsonElement?.asText(): String? = (this as? JsonPrimitive)?.contentOrNull
 
-/**
- * The Melodee contract renders several numeric fields as either JSON numbers or
- * strings. Accept both instead of failing a whole catalog response for a
- * formatting quirk.
- */
-object FlexibleIntSerializer : KSerializer<Int> {
-    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("MelodeeFlexibleInt", PrimitiveKind.INT)
-    override fun deserialize(decoder: Decoder): Int {
-        val element = decoder.element() ?: return decoder.decodeInt()
-        return element.asText()?.toDoubleOrNull()?.toInt() ?: 0
-    }
-    override fun serialize(encoder: Encoder, value: Int) = encoder.encodeInt(value)
-}
-
+/** Accept a JSON number or a numeric string for defensive tolerance. */
 object FlexibleLongSerializer : KSerializer<Long> {
-    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("MelodeeFlexibleLong", PrimitiveKind.LONG)
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("MelodeeFlexibleLong", PrimitiveKind.LONG)
+
     override fun deserialize(decoder: Decoder): Long {
         val element = decoder.element() ?: return decoder.decodeLong()
         return element.asText()?.toDoubleOrNull()?.toLong() ?: 0L
     }
+
     override fun serialize(encoder: Encoder, value: Long) = encoder.encodeLong(value)
 }
 
-object FlexibleDoubleSerializer : KSerializer<Double> {
-    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("MelodeeFlexibleDouble", PrimitiveKind.DOUBLE)
-    override fun deserialize(decoder: Decoder): Double {
-        val element = decoder.element() ?: return decoder.decodeDouble()
-        return element.asText()?.toDoubleOrNull() ?: 0.0
+object FlexibleIntSerializer : KSerializer<Int> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("MelodeeFlexibleInt", PrimitiveKind.INT)
+
+    override fun deserialize(decoder: Decoder): Int {
+        val element = decoder.element() ?: return decoder.decodeInt()
+        return element.asText()?.toDoubleOrNull()?.toInt() ?: 0
     }
-    override fun serialize(encoder: Encoder, value: Double) = encoder.encodeDouble(value)
+
+    override fun serialize(encoder: Encoder, value: Int) = encoder.encodeInt(value)
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/**
+ * Current server error envelope: `{"error":{"code","message","fields"}}`.
+ *
+ * Older captures used a flat `{"code","message","correlationId"}` body. Both are
+ * parsed so an operator running a mixed deployment gets a machine code instead of
+ * a generic "request failed".
+ */
+@Serializable
+data class ErrorEnvelopeDto(val error: ErrorDetailDto? = null)
+
+@Serializable
+data class ErrorDetailDto(
+    val code: String = "unknown",
+    val message: String = "Request failed",
+    val fields: List<ErrorFieldDto> = emptyList(),
+) {
+    override fun toString(): String = "ErrorDetailDto(code=$code)"
 }
 
 @Serializable
-data class LoginRequestDto(
-    val userName: String,
-    val password: String,
+data class ErrorFieldDto(val field: String = "", val message: String = "")
+
+@Serializable
+data class LegacyApiErrorDto(
+    val code: String = "unknown",
+    val message: String = "Request failed",
+    val correlationId: String? = null,
+) {
+    override fun toString(): String = "LegacyApiErrorDto(code=$code)"
+}
+
+// ---------------------------------------------------------------------------
+// Public authentication capability discovery
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class MethodCapabilityDto(val enabled: Boolean = false)
+
+@Serializable
+data class PasskeyCapabilityDto(
+    val enabled: Boolean = false,
+    val rpId: String? = null,
+    val origin: String? = null,
+    val protectedStorageWritable: Boolean = false,
 )
 
 @Serializable
-data class RefreshTokenRequestDto(
-    val refreshToken: String,
-    val deviceId: String? = null,
+data class GoogleCapabilityDto(
+    val enabled: Boolean = false,
+    val browserReturnUrl: String? = null,
+)
+
+/**
+ * `GET /api/v1/auth/capabilities` — public, pre-login discovery.
+ *
+ * It reports which interactive methods a deployment configured. Device
+ * authorization is not advertised here, so the Android client must not treat a
+ * missing flag as "device grant disabled"; the grant is registered by client id.
+ */
+@Serializable
+data class AuthCapabilitiesDto(
+    val magicLink: MethodCapabilityDto = MethodCapabilityDto(),
+    val recovery: MethodCapabilityDto = MethodCapabilityDto(),
+    val passkey: PasskeyCapabilityDto = PasskeyCapabilityDto(),
+    val google: GoogleCapabilityDto = GoogleCapabilityDto(),
+    val browserSessions: Boolean = true,
+    val bootstrap: String = "unknown",
+)
+
+// ---------------------------------------------------------------------------
+// Device authorization grant
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class DeviceCodeRequestDto(val clientId: String, val scopes: List<String>)
+
+@Serializable
+data class DeviceCodeDto(
+    val deviceCode: String = "",
+    val userCode: String = "",
+    val verificationUri: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val expiresIn: Long = 0,
+    @Serializable(with = FlexibleIntSerializer::class) val interval: Int = 5,
 )
 
 @Serializable
-data class SearchRequestDto(
-    val query: String,
-    @Serializable(with = FlexibleIntSerializer::class) val pageSize: Int = 10,
-    @Serializable(with = FlexibleIntSerializer::class) val artistPage: Int = 1,
-    @Serializable(with = FlexibleIntSerializer::class) val albumPage: Int = 1,
-    @Serializable(with = FlexibleIntSerializer::class) val songPage: Int = 1,
-)
+data class DeviceTokenRequestDto(val clientId: String, val deviceCode: String)
 
 @Serializable
-data class UserDto(
+data class DeviceTokenDto(
+    val accessToken: String = "",
+    val tokenType: String = "Bearer",
+    @Serializable(with = FlexibleLongSerializer::class) val expiresIn: Long = 0,
+    val scopes: List<String> = emptyList(),
+) {
+    override fun toString(): String = "DeviceTokenDto(scopes=$scopes, credentials=<redacted>)"
+}
+
+// ---------------------------------------------------------------------------
+// Principal and server capabilities
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class PrincipalDto(
+    val accountId: String = "",
+    val displayName: String = "",
+    val status: String = "unknown",
+    val capabilities: List<String> = emptyList(),
+    val automationScopes: List<String>? = null,
+    val authenticatedAtMillis: Long? = null,
+) {
+    override fun toString(): String = "PrincipalDto(accountId=$accountId, status=$status, scopes=$automationScopes)"
+}
+
+@Serializable
+data class ServerCapabilitiesDto(
+    val apiVersion: String = "",
+    val serverVersion: String = "",
+    val authentication: List<String> = emptyList(),
+    @Serializable(with = FlexibleIntSerializer::class) val maxPageSize: Int = 25,
+    val rangeStreaming: Boolean = true,
+    val streamValidator: String = "sha256",
+    @Serializable(with = FlexibleIntSerializer::class) val playPolicyRevision: Int = 1,
+    @Serializable(with = FlexibleLongSerializer::class) val playMinimumPlayedMs: Long = 30_000,
+    @Serializable(with = FlexibleIntSerializer::class) val playMinimumFractionBasisPoints: Int = 5_000,
+)
+
+// ---------------------------------------------------------------------------
+// Catalog
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class ArtistDto(val id: String = "", val name: String = "")
+
+@Serializable
+data class ArtistAliasDto(val name: String = "", val scope: String = "")
+
+@Serializable
+data class ArtistDetailDto(
     val id: String = "",
-    val username: String = "",
-    val email: String = "",
-    val isAdmin: Boolean = false,
-    val isEditor: Boolean = false,
-    val roles: List<String> = emptyList(),
-    @Serializable(with = FlexibleIntSerializer::class) val songsPlayed: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val songsLiked: Int = 0,
-    val createdAt: String = "",
-    val updatedAt: String = "",
-)
-
-@Serializable
-data class ArtistDto(
-    val id: String = "",
-    val thumbnailUrl: String = "",
-    val imageUrl: String = "",
     val name: String = "",
-    val userStarred: Boolean = false,
-    @Serializable(with = FlexibleIntSerializer::class) val userRating: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val albumCount: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val songCount: Int = 0,
-    val createdAt: String = "",
-    val updatedAt: String = "",
-    val biography: String? = null,
-    val genres: List<String>? = null,
+    val kind: String = "",
+    val sortName: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    val aliases: List<ArtistAliasDto> = emptyList(),
+    val releases: ListDto<ReleaseDto> = ListDto(),
+    @Serializable(with = FlexibleLongSerializer::class) val releaseCount: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val trackCreditCount: Long = 0,
 )
 
 @Serializable
-data class AlbumDto(
+data class ReleaseDto(
     val id: String = "",
-    val artist: ArtistDto = ArtistDto(),
-    val thumbnailUrl: String = "",
-    val imageUrl: String = "",
-    val name: String = "",
-    @Serializable(with = FlexibleIntSerializer::class) val releaseYear: Int = 0,
-    val userStarred: Boolean = false,
-    @Serializable(with = FlexibleIntSerializer::class) val userRating: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val songCount: Int = 0,
-    @Serializable(with = FlexibleDoubleSerializer::class) val durationMs: Double = 0.0,
-    val durationFormatted: String = "",
-    val createdAt: String = "",
-    val updatedAt: String = "",
-    val description: String? = null,
-    val genre: String? = null,
-)
-
-@Serializable
-data class SongDto(
-    val id: String = "",
-    val artist: ArtistDto = ArtistDto(),
-    val album: AlbumDto = AlbumDto(),
-    val streamUrl: String = "",
-    val thumbnailUrl: String = "",
-    val imageUrl: String = "",
     val title: String = "",
-    @Serializable(with = FlexibleDoubleSerializer::class) val durationMs: Double = 0.0,
-    val durationFormatted: String = "",
-    val userStarred: Boolean = false,
-    @Serializable(with = FlexibleIntSerializer::class) val userRating: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val songNumber: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val bitrate: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val playCount: Int = 0,
-    val createdAt: String = "",
-    val updatedAt: String = "",
-    val genre: String? = null,
+    val kind: String = "real",
+    val classification: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val originalYear: Int = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    val mainArtist: ArtistDto = ArtistDto(),
+)
+
+@Serializable
+data class TrackDto(
+    val id: String = "",
+    val title: String = "",
+    /** `0` when the server omitted the field (no verified preferred-asset duration). */
+    @Serializable(with = FlexibleLongSerializer::class) val durationMs: Long = 0,
+    val favorite: Boolean = false,
+)
+
+@Serializable
+data class TrackRefDto(val id: String = "", val title: String = "")
+
+@Serializable
+data class MembershipDto(
+    val id: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val discNumber: Int = 1,
+    @Serializable(with = FlexibleIntSerializer::class) val position: Int = 0,
+    val isAddition: Boolean = false,
+    val displayTitle: String? = null,
+    val track: TrackRefDto = TrackRefDto(),
+)
+
+@Serializable
+data class ReleaseDetailDto(
+    val id: String = "",
+    val title: String = "",
+    val kind: String = "real",
+    val classification: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val originalYear: Int = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    val mainArtist: ArtistDto = ArtistDto(),
+    val tracks: List<MembershipDto> = emptyList(),
+)
+
+@Serializable
+data class PreferredAssetDto(
+    val id: String = "",
+    val format: String = "",
+    /** Immutable content digest: the strong cache/cache-validator identity. */
+    val digest: String = "",
+    val playable: Boolean = false,
+    val streamUrl: String = "",
+)
+
+@Serializable
+data class TrackCreditDto(
+    val artistId: String = "",
+    val artistName: String = "",
+    val role: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val position: Int = 0,
+    val billingText: String? = null,
+)
+
+@Serializable
+data class TrackMembershipDto(
+    val id: String = "",
+    val releaseId: String = "",
+    val releaseTitle: String = "",
+    val releaseKind: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val discNumber: Int = 1,
+    @Serializable(with = FlexibleIntSerializer::class) val position: Int = 0,
+    val isAddition: Boolean = false,
+    val displayTitle: String? = null,
+)
+
+@Serializable
+data class TrackDetailDto(
+    val id: String = "",
+    val title: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val durationMs: Long = 0,
+    val favorite: Boolean = false,
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    val preferredAsset: PreferredAssetDto? = null,
+    val genres: List<String> = emptyList(),
+    val credits: List<TrackCreditDto> = emptyList(),
+    val memberships: List<TrackMembershipDto> = emptyList(),
+    @Serializable(with = FlexibleLongSerializer::class) val membershipTotal: Long = 0,
+    val membershipsTruncated: Boolean = false,
+)
+
+@Serializable
+data class ListDto<T>(val items: List<T> = emptyList(), val nextCursor: String? = null)
+
+@Serializable
+data class SearchResponseDto(
+    val artists: List<ArtistDto> = emptyList(),
+    val releases: List<ReleaseDto> = emptyList(),
+    val tracks: List<TrackDto> = emptyList(),
+    val nextCursors: SearchCursorsDto = SearchCursorsDto(),
+)
+
+@Serializable
+data class SearchCursorsDto(
+    val artists: String? = null,
+    val releases: String? = null,
+    val tracks: String? = null,
+)
+
+// ---------------------------------------------------------------------------
+// Listener state
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class TrackListenerStateDto(
+    val favorite: Boolean = false,
+    val rating: Int? = null,
+    val disliked: Boolean = false,
+)
+
+@Serializable
+data class FavoriteDto(val trackId: String = "", val favorite: Boolean = false)
+
+@Serializable
+data class RatingBodyDto(val rating: Int)
+
+// ---------------------------------------------------------------------------
+// History and playback reporting
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class RecentTrackDto(
+    val trackId: String = "",
+    val title: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val lastPlayedAtMillis: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val playCount: Long = 0,
+)
+
+@Serializable
+data class RecentPageDto(val items: List<RecentTrackDto> = emptyList())
+
+@Serializable
+data class HistoryEventDto(
+    val id: String = "",
+    val trackId: String = "",
+    val title: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val occurredAtMillis: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val playedMillis: Long = 0,
+    val source: String = "",
+)
+
+@Serializable
+data class HistoryPageDto(
+    val items: List<HistoryEventDto> = emptyList(),
+    val nextCursor: String? = null,
+)
+
+@Serializable
+data class PlayRequestDto(
+    val eventId: String,
+    val trackId: String,
+    val playedMs: Long,
+    val completion: String,
+    val occurredAtMillis: Long? = null,
+)
+
+@Serializable
+data class PlayResponseDto(
+    val eventId: String = "",
+    val trackId: String = "",
+    val qualification: String = "unknown_coverage",
+    val reason: String? = null,
+    val recorded: Boolean = false,
+    @Serializable(with = FlexibleIntSerializer::class) val policyRevision: Int = 1,
+)
+
+// ---------------------------------------------------------------------------
+// Playlists
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class ConcertDto(
+    val artistId: String? = null,
+    val date: String? = null,
+    val venue: String? = null,
+    val city: String? = null,
 )
 
 @Serializable
 data class PlaylistDto(
     val id: String = "",
-    val thumbnailUrl: String = "",
-    val imageUrl: String = "",
-    val name: String = "",
-    val description: String = "",
-    @Serializable(with = FlexibleDoubleSerializer::class) val durationMs: Double = 0.0,
-    val durationFormatted: String = "",
-    @Serializable(with = FlexibleIntSerializer::class) val songCount: Int = 0,
-    val isPublic: Boolean = false,
-    val owner: UserDto? = null,
-    val createdAt: String = "",
-    val updatedAt: String = "",
+    val ownerId: String = "",
+    val title: String = "",
+    val description: String? = null,
+    val kind: String = "static",
+    val visibility: String = "private",
+    val mqlQuery: String? = null,
+    val concert: ConcertDto? = null,
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val entryCount: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val updatedAtMillis: Long = 0,
+    val owned: Boolean = false,
+    val artworkUrl: String? = null,
 )
 
 @Serializable
-data class PaginationMetaDto(
-    @Serializable(with = FlexibleIntSerializer::class) val totalCount: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val pageSize: Int = 0,
-    @Serializable(with = FlexibleIntSerializer::class) val currentPage: Int = 1,
-    @Serializable(with = FlexibleIntSerializer::class) val totalPages: Int = 1,
-    val hasPrevious: Boolean = false,
-    val hasNext: Boolean = false,
+data class PlaylistEntryDto(
+    val id: String = "",
+    val trackId: String = "",
+    val title: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val position: Int = 0,
+    val section: String? = null,
+    val note: String? = null,
+    val available: Boolean = false,
 )
 
 @Serializable
-data class PagedDto<T>(
-    val meta: PaginationMetaDto = PaginationMetaDto(),
-    val data: List<T> = emptyList(),
+data class EvaluatedDto(val items: List<TrackDto> = emptyList(), val nextCursor: String? = null)
+
+@Serializable
+data class PlaylistDetailDto(
+    val id: String = "",
+    val ownerId: String = "",
+    val title: String = "",
+    val description: String? = null,
+    val kind: String = "static",
+    val visibility: String = "private",
+    val mqlQuery: String? = null,
+    val concert: ConcertDto? = null,
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val entryCount: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val updatedAtMillis: Long = 0,
+    val owned: Boolean = false,
+    val artworkUrl: String? = null,
+    val entries: List<PlaylistEntryDto> = emptyList(),
+    val evaluated: EvaluatedDto? = null,
 )
-
-@Serializable
-data class SearchResultDto(
-    @Serializable(with = FlexibleIntSerializer::class) val totalCount: Int = 0,
-    val artists: List<ArtistDto> = emptyList(),
-    @Serializable(with = FlexibleIntSerializer::class) val totalArtists: Int = 0,
-    val albums: List<AlbumDto> = emptyList(),
-    @Serializable(with = FlexibleIntSerializer::class) val totalAlbums: Int = 0,
-    val songs: List<SongDto> = emptyList(),
-    @Serializable(with = FlexibleIntSerializer::class) val totalSongs: Int = 0,
-    val playlists: List<PlaylistDto> = emptyList(),
-    @Serializable(with = FlexibleIntSerializer::class) val totalPlaylists: Int = 0,
-)
-
-@Serializable
-data class SearchResponseDto(
-    val meta: PaginationMetaDto = PaginationMetaDto(),
-    val data: SearchResultDto = SearchResultDto(),
-)
-
-@Serializable
-data class AuthenticationDto(
-    val user: UserDto = UserDto(),
-    val serverVersion: String = "",
-    val token: String = "",
-    val expiresAt: String = "",
-    val refreshToken: String? = null,
-    val refreshTokenExpiresAt: String? = null,
-) {
-    override fun toString(): String =
-        "AuthenticationDto(userId=${user.id}, serverVersion=$serverVersion, credentials=<redacted>)"
-}
-
-@Serializable
-data class ApiErrorDto(
-    val code: String = "unknown",
-    val message: String = "Request failed",
-    val correlationId: String? = null,
-) {
-    override fun toString(): String = "ApiErrorDto(code=$code, correlationId=$correlationId)"
-}
-
-open class ApiException(
-    val statusCode: Int,
-    val code: String,
-    override val message: String,
-    val correlationId: String? = null,
-) : Exception(message)
-
-class UnauthorizedApiException(
-    statusCode: Int,
-    code: String,
-    message: String,
-    correlationId: String? = null,
-) : ApiException(statusCode, code, message, correlationId)
-
-class ApiProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)

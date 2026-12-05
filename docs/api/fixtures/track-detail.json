@@ -1,0 +1,32 @@
+{
+  "_note": "GET /api/v1/tracks/{id}. preferredAsset is omitted when no asset is assigned.",
+  "id": "<track-public-id>",
+  "title": "Solar Wind",
+  "durationMs": 198000,
+  "favorite": false,
+  "revision": 7,
+  "preferredAsset": {
+    "id": "<asset-public-id>",
+    "format": "flac",
+    "digest": "<sha256-hex>",
+    "playable": true,
+    "streamUrl": "/api/v1/tracks/<track-public-id>/stream?asset=<asset-public-id>"
+  },
+  "genres": ["Ambient"],
+  "credits": [
+    { "artistId": "<artist-public-id>", "artistName": "Aurora", "role": "performer", "position": 1 }
+  ],
+  "memberships": [
+    {
+      "id": "<membership-public-id>",
+      "releaseId": "<release-public-id>",
+      "releaseTitle": "Northern Lights",
+      "releaseKind": "real",
+      "discNumber": 1,
+      "position": 1,
+      "isAddition": false
+    }
+  ],
+  "membershipTotal": 1,
+  "membershipsTruncated": false
+}

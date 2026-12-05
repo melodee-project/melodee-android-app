@@ -8,7 +8,7 @@
 
 This repository is an authenticated native Android client for **Melodee**. Its Android application has a Compose UI, a Media3 playback service, a live native API catalog and a mandatory sign-in gate. Bundled audio previews are automated-test fixtures only; the app never presents a demo/offline library to a signed-in user.
 
-The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-11-26 the native API client, Keystore-backed session storage, account-scoped catalog/queue persistence, signed stream resolution, shared audio cache, prefetch executor and live Android Auto browsing/search are implemented and tested against deterministic fixtures. Authorised live-server contract qualification, real token/IP/range faults, DHU/physical-vehicle testing and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
+The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-05 the client is migrated to the audited native API v1 contract (`melodee` commit `ae031b0`, OpenAPI 1.1.0): device-authorization sign-in, cursor-paged catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. An authorised live deployment (including a registered `melodee-android` device client), real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
 
 ## 2. Build and project identity
 
@@ -132,9 +132,14 @@ Temporary loss of connectivity permits continued use of authorized cached media 
 
 ### One coordinator
 
-Every authenticated API caller uses the same session coordinator, including live catalog queries, prefetch, playback source resolution and listening-event submission. The `:core` module exposes `SessionCoordinator`, a token-generation/account-epoch model and a durable refresh-attempt store contract; the `:app` module supplies the Keystore store and HTTP adapter.
+Every authenticated API caller uses the same session coordinator, including live catalog queries, prefetch, playback source resolution and listening-event submission. The `:core` module exposes `SessionCoordinator`, an explicit credential-kind model, an account-epoch/generation model and a durable rotation-marker store contract; the `:app` module supplies the Keystore store and HTTP adapters.
 
-Token state includes an account/session generation, access token, refresh token and trusted expiry information. Use server-provided expiry or validated JWT timing with clock-skew allowance; do not hard-code a 15-minute lifetime into scheduling. Refresh with a configurable margin before useful authenticated work and while active playback/prefetch needs continued authorization. Use an elapsed clock for retry intervals and conservative wall-clock handling for absolute expiry.
+The current server publishes two deliberately different native credential families, and the coordinator models them explicitly rather than assuming one:
+
+- **Device authorization** (`melodee-android` public client, browser approval in the server's Auth UI) issues a scoped automation credential with a 30-day absolute lifetime. It is **not eligible** for `POST /api/v1/auth/refresh`; the client refuses locally and never invents renewal. Expiry or a confirmed rejection produces an accurate reauthentication state.
+- **Interactive sessions** (browser, invitation, magic link, passkey, Google, bootstrap) issue an opaque rotating credential where the same value is bearer and refresh material. Rotation uses `POST /api/v1/auth/refresh` `{"refreshToken":"<current credential>"}` and returns `rotateAtMillis` and `sessionExpiresAtMillis`.
+
+Use only server-provided deadlines. Never decode an opaque credential or estimate an expiry from a token structure. Rotation uses a configurable safety margin and an elapsed clock for retry intervals, with conservative wall-clock handling for absolute expiry. Android obtains a device credential today; the rotating-session path is implemented and unit-tested but has no Android issuance route.
 
 ### Single-flight semantics
 
@@ -153,28 +158,29 @@ A mutex by itself is insufficient if all waiting callers blindly perform a secon
 
 | Class | Behavior |
 |---|---|
-| Access expiry | Renew silently; do not pause already authorized cached playback. |
+| Access expiry (session) | Rotate silently; do not pause already authorized cached playback. |
+| Access expiry (device) | No renewal exists; report reauthentication and let the user approve the device again. |
 | Known pre-send network failure | Retry with backoff when useful; keep credentials. |
 | Server unavailable/rate limited | Backoff, honor retry information and preserve state. |
-| Refresh credential definitively revoked | Mark reauthentication required; prevent further protected retrieval. |
+| Credential definitively revoked/expired | Mark reauthentication required; prevent further protected retrieval. Never treat `403` as this case. |
 | Rotation response lost / uncertain dispatch | Mark ambiguous; do not automatically replay a potentially consumed token. |
 | Account switch during operation | Cancel/discard by generation and cleanup old account state. |
 
-Strict refresh rotation creates a distributed transaction: a server may commit rotation while the client loses the response or crashes before persistence. No purely client-side mutex can make that transaction atomic. The live API audit must establish a server-supported idempotency/recovery or narrowly bounded rotation-recovery mechanism. Any such server change requires its own security decision. Never weaken replay checks or invent successful recovery.
+Strict refresh rotation creates a distributed transaction: a server may commit rotation while the client loses the response or crashes before persistence. No purely client-side mutex can make that transaction atomic, and presenting a rotated value on any route revokes the session family. The audited contract publishes no rotation-recovery/idempotency endpoint, so a lost rotation response is an explicit unknown-outcome state: the client stops using that credential and asks for reauthentication instead of replaying it. Any server-side recovery mechanism requires its own security decision; replay checks are never weakened and recovery is never invented.
 
 ### Secure storage
 
 Use Android Keystore-protected encryption for credentials in app-private storage. Keystore holds cryptographic keys, not arbitrary token records. Replace the credential pair atomically; define what happens when a key becomes inaccessible or a restore lacks the original key. Exclude credentials/audio from backup where appropriate. Never retain the account password or log tokens, Authorization headers or signed URLs. A demo fixture must never be used to imply that real credentials are securely stored.
 
-### Signed media URLs
+### Authenticated byte streaming
 
-Access tokens authorize API calls; signed stream URLs authorize byte retrieval. These have different expiry and potential binding rules. A stream resolver obtains fresh transport data just before a network open and after classified rejection. Changing Wi-Fi/cellular addresses may require a fresh URL even with a valid access token. Preserve `Range` intent and playback position when retrying.
+The current API has no signed stream URL. `GET /api/v1/tracks/{track_id}/stream` serves bytes to a bearer credential directly, with a strong content-addressed `ETag`, single-range `Range` support, `If-Range`, `If-None-Match`/`304` and `416` for an unsatisfiable range. The transport resolver obtains the **current credential on every connection** (never once per player), preserves `Range` intent, and sends `If-Range` only when a strong validator for that representation is known.
 
-Fully cached playback must read cache before requiring live URL renewal, under the active-session authorization policy. Cache identity remains stable across URL replacement. Do not generically attach bearer headers to arbitrary artwork/CDN origins or redirects. The live adapter validates allowed origin transitions and URI schemes.
+Cache identity is `server/account/track/asset/digest/representation`, so a changed preferred asset or representation cannot reuse or splice another's bytes. A differing response validator or a `416` purges that representation and raises a distinct asset-changed error instead of appending bytes. Fully cached playback reads cache before resolving any credential. Bearer headers are attached only to same-origin API and private-artwork requests, never to arbitrary hosts or redirects, and redirects are not followed.
 
 ## 8. Melodee API integration contract
 
-Use the native API. Large Melodee libraries may contain tens of thousands of releases and tens of millions of tracks; never fetch the full library. Browse with bounded server `page`/`pageSize` requests (the client currently uses 50 for albums/artists/playlists/favorites and 100 for tracks/playlist windows), expose incremental “Show more” controls, and keep search paged per content type. Queue construction must use a bounded initial window and load further pages on demand rather than materializing a huge playlist.
+Use the native API. Large Melodee libraries may contain tens of thousands of releases and tens of millions of tracks; never fetch the full library. Every list is a bounded cursor page: `{items,nextCursor}` with `limit` 1–100 (default 25), where `nextCursor` is the only end-of-list signal. Cursors are opaque, account-scoped and bound to the query/filter/sort fingerprint; search returns per-type continuation cursors. Expose incremental “Show more” controls, preserve playlist entry identity (the same Track may occupy two positions), and never present the number of loaded items as a catalog total. Queue construction uses a bounded initial window and loads further pages on demand rather than materializing a huge playlist.
 
 Do not infer an OAuth/OIDC flow, HLS endpoint or server queue feature merely because another client library supports it. Audit the exact target server revision and record sanitized request/response fixtures for:
 
@@ -182,10 +188,10 @@ Do not infer an OAuth/OIDC flow, HLS endpoint or server queue feature merely bec
 - Login, refresh rotation, logout/revocation, expiry, clock skew and error classification.
 - Catalog IDs, albums/discs/tracks, playlist order/duplicates, search and favorites.
 - Pagination, filtering, nullability and safe mutation semantics.
-- Stream URL resolution, expiry, client-address binding and redirects.
+- Direct stream authorization, range/validator behaviour, cache policy and redirects.
 - Full and ranged GET, HEAD, response codes, length/type, seeking and cancellation.
 - Artwork types/sizes, cache validators and missing-image behavior.
-- Listening history/scrobbling and deduplication/idempotency support.
+- Listening history and `POST /api/v1/plays` qualification/idempotency.
 
 Retrofit + OkHttp + kotlinx.serialization are the planned network stack. Add dependencies when implementing tested adapters, not merely to satisfy an architectural checklist. A shared auth coordinator is authoritative; an OkHttp Authenticator is only an adapter and must not recursively invoke itself, deadlock its dispatcher or retry unsafe mutations without a replay policy.
 
@@ -195,7 +201,7 @@ Direct progressive streaming is the initial path. Evaluate original formats and 
 
 Media3 `MediaLibraryService` exposes browsable/playable nodes and one session. Android Auto renders its host experience; phone Compose screens are not projected to the head unit. Brand colors/artwork and content hierarchy can influence presentation within host rules. Treat car mockups as UX references, not pixel-perfect custom-layout commitments.
 
-The authenticated Android Auto hierarchy exposes Home, Library, Playlists and Favorites. Bound each level using host hints and grouping. Server pagination remains useful internally, but Android Auto/AAOS browsing does not support relying on `page`/`pageSize` for incremental display. Alphabetical groups and meaningful shortcuts prevent enormous responses. Search supports catalog matching and deterministic playable resolution.
+The authenticated Android Auto hierarchy exposes Home, Library, Playlists and Favorites. Bound each level using host hints and grouping. The host asks for page numbers while the server exposes opaque cursors, so the catalog keeps one cursor chain per browsable node and advances it at most one server page per host page request; a request for page 3 never downloads the library. Search supports catalog matching and deterministic playable resolution.
 
 Media3 search callbacks and request metadata handle search-to-play requests. Do not implement legacy `onPlayFromSearch` as if it were a `MediaLibraryService` callback. Unknown IDs return an appropriate library error; arbitrary external URIs must not be played simply because an untrusted controller submitted them.
 

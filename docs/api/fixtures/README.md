@@ -1,28 +1,37 @@
-# Sanitised native API fixtures
+# Fixtures — current native API v1 contract
 
-These are selected JSON bodies from the upstream `melodee-rs` golden compatibility corpus,
-copied with the same placeholders used by the upstream provenance metadata. They are test
-fixtures, not live captures from this Android project.
+These files describe the **current** Melodee native API shapes used by the Android
+client. They are sanitised, contract-derived request/response captures: every identity,
+digest, cursor and credential is a placeholder (`<…>`, `{melodee-origin}`). They contain
+no real host, account, token, signed URL or private path.
 
-| File | Upstream golden path |
+They are fixtures, not evidence of a live deployment. The authoritative artifact is
+[`../openapi-v1.json`](../openapi-v1.json) with provenance in [`../README.md`](../README.md);
+per-feature mapping is in [`../MIGRATION-MATRIX.md`](../MIGRATION-MATRIX.md).
+
+| File | Route |
 |---|---|
-| `auth-login-success.json` | `native-auth/auth-login-success.json` |
-| `auth-refresh-replayed.json` | `native-auth/auth-refresh-rotation-replay-rotated-token.json` |
-| `albums-page.json` | `native-catalog/catalog-albums-list.json` |
-| `album-songs.json` | `native-catalog/catalog-album-songs.json` |
-| `search-response.json` | `native-catalog/catalog-search-post-dune.json` |
-| `playlist-songs.json` | `native-catalog/catalog-playlist-songs.json` |
-| `stream-range-initial.metadata.json` | `native-stream/stream-get-range-initial.metadata.json` |
-| `stream-range-unsatisfiable.metadata.json` | `native-stream/stream-get-range-unsatisfiable.metadata.json` |
+| `auth-capabilities.json` | `GET /api/v1/auth/capabilities` (public) |
+| `device-code.json` | `POST /api/v1/auth/device/code` |
+| `device-token.json` | `POST /api/v1/auth/device/token` (pending, slow-down, denial, expiry, invalid client, approval) |
+| `principal.json` | `GET /api/v1/auth/principal` |
+| `server-capabilities.json` | `GET /api/v1/capabilities` (authenticated) |
+| `releases-page.json` | `GET /api/v1/releases` |
+| `release-detail.json` | `GET /api/v1/releases/{id}` |
+| `tracks-page.json` | `GET /api/v1/tracks` |
+| `track-detail.json` | `GET /api/v1/tracks/{id}` |
+| `search-response.json` | `GET /api/v1/search` |
+| `favorites-page.json` | `GET /api/v1/favorites` |
+| `plays.json` | `POST /api/v1/plays` (request, 201 recorded, 200 replay) |
+| `stream-metadata.json` | `GET /api/v1/tracks/{id}/stream` statuses, ranges and validators |
+| `error-envelope.json` | current and legacy error envelopes |
 
-## Placeholders and safety
+## Using these fixtures
 
-- `{melodee-origin}` is replaced by a test server origin at runtime.
-- `<hmac-auth-token>` and `<volatile>` are sanitised values from upstream.
-- User/account values are synthetic (`phase0-fixture` / `example.test`).
-- No real passwords, access tokens, refresh tokens, private hosts or signed URLs are present.
-- The fixture identities are synthetic UUIDs from the upstream deterministic catalog.
-
-Do not add production captures, credentials, signed URLs or private hostnames here. The
-instrumentation/unit tests use their own deterministic MockWebServer responses; these files are
-for contract review and future fixture-backed tests.
+- Tests may use them to assert request shapes and error classification.
+- Do not copy a fixture into production configuration; placeholders are not real ids.
+- Do not add a captured credential, cookie, signature or private hostname. If a real
+  response is ever used as evidence, sanitise it first and record the provenance.
+- The old `authenticate`/`refresh-token`/`albums`/`songs`/starred/setrating fixtures were
+  deleted because those routes do not exist on the current server. A contract guard test
+  fails the build if any of them reappears in runtime source.

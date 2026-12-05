@@ -58,16 +58,16 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 
 | ID | Area | Required outcome |
 |---|---|---|
-| P-01 | Connection | User enters an HTTPS server origin, authenticates, sees actionable validation errors and remains signed in while refresh credentials remain valid. |
+| P-01 | Connection | User enters an HTTPS server origin, approves the device in the server's own browser sign-in flow, sees actionable validation errors and remains signed in for the credential's real lifetime. |
 | P-02 | Home | Continue listening, recent music and supported discovery sections appear without crowding. |
 | P-03 | Search | Search artists, albums, tracks and playlists with cancellation, empty and unavailable states. |
-| P-04 | Library | Browse artists, albums, tracks, favorites and playlists with sensible sorting and server pagination. |
+| P-04 | Library | Browse artists, albums ("releases"), songs ("tracks"), liked songs and playlists with sensible sorting and server cursor pagination. |
 | P-05 | Details | Album, artist and playlist pages support playback and queue actions. |
-| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering and favorite where the API supports it. |
+| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, favorite and rate a **song** where the API supports it. The current server publishes only Track-level listener state; album/artist favorites and ratings are not offered. |
 | P-07 | Background | Phone, lock screen, system media controls and Android Auto operate one playback session. |
 | P-08 | Album caching | Prefetch upcoming album content in playback order without delaying first audio. |
 | P-09 | Queue caching | Protect a rolling window; recompute immediately after skip, shuffle or edits. |
-| P-10 | Auth | Proactive and reactive renewal share one concurrency-safe coordinator. |
+| P-10 | Auth | One concurrency-safe coordinator owns every credential. Renewal applies where the server supports it; a non-renewable device credential surfaces an accurate expiry/reauthentication state instead of a simulated renewal. |
 | P-11 | Recovery | Preserve queue and position on network, server or stream-URL failures; resume when permitted. |
 | P-12 | Auto | Browse, search, voice requests, metadata, media buttons and queue behavior work on the vehicle host. |
 | P-13 | Settings | Playback, streaming data policy, temporary cache, appearance, server and connected-experience preferences are clear and accessible. |
@@ -140,8 +140,8 @@ Numeric performance budgets are set after measuring the first integrated build, 
 |---|---|---|
 | R-01 | Play a fully cached authorized album, remove connectivity | All remaining cached tracks play across boundaries without server calls. |
 | R-02 | Play 500-song playlist | Cache stays bounded; only planned nearby content is fetched. |
-| R-03 | Wi-Fi → cellular with signed URL invalidation | Fresh transport authorization restores missing bytes without resetting the queue. |
-| R-04 | Token expires during song or cached transition | No pause, forced login or queue recreation. |
+| R-03 | Wi-Fi → cellular with transport authorization invalidated | Fresh per-connection authorization restores missing bytes without resetting the queue. |
+| R-04 | Credential rotates or expires during a song or cached transition | No pause, queue recreation or forced phone interaction while the credential is valid; a non-renewable credential produces an accurate, user-visible reauthentication request rather than a fabricated renewal. |
 | R-05 | Concurrent API failures on old credentials | One refresh; requests reuse the installed generation. |
 | R-06 | Coverage loss during refresh | No retry storm or credential deletion; ambiguous rotation is handled explicitly. |
 | R-07 | Android Auto connects with phone UI closed | Host can find the media service and use valid persisted session state. |

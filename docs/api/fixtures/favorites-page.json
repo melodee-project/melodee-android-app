@@ -1,0 +1,7 @@
+{
+  "_note": "GET /api/v1/favorites?limit&cursor. Oldest favorite first; account scoped.",
+  "items": [
+    { "id": "<track-public-id>", "title": "Aurora", "durationMs": 205000, "favorite": true }
+  ],
+  "nextCursor": null
+}

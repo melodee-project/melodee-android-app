@@ -9,7 +9,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 
-/** Legacy row retained by the v1 schema; live queues are stored per account in queue_snapshot. */
+/** Legacy row retained by the schema; live queues live in queue_snapshot. */
 @Entity(tableName = "playback_bookmark")
 data class PlaybackBookmark(
     @PrimaryKey val id: Int = 1,
@@ -31,33 +31,6 @@ interface PlaybackDao {
     suspend fun save(bookmark: PlaybackBookmark)
 
     @Query("DELETE FROM playback_bookmark")
-    suspend fun clear()
-}
-
-@Entity(tableName = "cached_catalog", primaryKeys = ["accountKey", "kind", "id"])
-data class CachedCatalogEntity(
-    val accountKey: String,
-    val kind: String,
-    val id: String,
-    val payload: String,
-    val updatedAt: Long,
-)
-
-@Dao
-interface CatalogCacheDao {
-    @Query("SELECT * FROM cached_catalog WHERE accountKey = :accountKey AND kind = :kind ORDER BY updatedAt DESC LIMIT :limit")
-    suspend fun loadKind(accountKey: String, kind: String, limit: Int): List<CachedCatalogEntity>
-
-    @Query("SELECT * FROM cached_catalog WHERE accountKey = :accountKey AND kind = :kind AND id = :id")
-    suspend fun load(accountKey: String, kind: String, id: String): CachedCatalogEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun save(entry: CachedCatalogEntity)
-
-    @Query("DELETE FROM cached_catalog WHERE accountKey = :accountKey")
-    suspend fun deleteAccount(accountKey: String)
-
-    @Query("DELETE FROM cached_catalog")
     suspend fun clear()
 }
 
@@ -83,14 +56,53 @@ data class QueueSnapshotEntity(
     val updatedAt: Long,
 )
 
+/**
+ * Durable outbox for reported plays.
+ *
+ * The event id is generated before dispatch, so retrying after a lost response is
+ * an idempotent server replay rather than a second play. Rows are account scoped and
+ * deleted only after the server acknowledged the event.
+ */
+@Entity(tableName = "play_outbox")
+data class PendingPlayEntity(
+    @PrimaryKey val eventId: String,
+    val accountKey: String,
+    val trackId: String,
+    val playedMs: Long,
+    val completion: String,
+    val occurredAtMillis: Long,
+    val attempts: Int = 0,
+    val lastAttemptAtMillis: Long = 0,
+)
+
+@Dao
+interface PendingPlayDao {
+    @Query("SELECT * FROM play_outbox WHERE accountKey = :accountKey ORDER BY occurredAtMillis ASC LIMIT :limit")
+    suspend fun pending(accountKey: String, limit: Int = 50): List<PendingPlayEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(play: PendingPlayEntity)
+
+    @Query("UPDATE play_outbox SET attempts = attempts + 1, lastAttemptAtMillis = :now WHERE eventId = :eventId")
+    suspend fun markAttempt(eventId: String, now: Long)
+
+    @Query("DELETE FROM play_outbox WHERE eventId = :eventId")
+    suspend fun delete(eventId: String)
+
+    @Query("DELETE FROM play_outbox WHERE accountKey = :accountKey")
+    suspend fun deleteAccount(accountKey: String)
+
+    @Query("DELETE FROM play_outbox")
+    suspend fun clear()
+}
+
 @Database(
-    entities = [PlaybackBookmark::class, CachedCatalogEntity::class, QueueSnapshotEntity::class],
-    version = 2,
+    entities = [PlaybackBookmark::class, QueueSnapshotEntity::class, PendingPlayEntity::class],
+    version = 3,
     exportSchema = true,
 )
 abstract class PlaybackDatabase : RoomDatabase() {
     abstract fun playbackDao(): PlaybackDao
-    abstract fun catalogCacheDao(): CatalogCacheDao
     abstract fun queueSnapshotDao(): QueueSnapshotDao
+    abstract fun pendingPlayDao(): PendingPlayDao
 }
-

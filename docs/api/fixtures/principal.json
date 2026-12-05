@@ -1,0 +1,9 @@
+{
+  "_note": "GET /api/v1/auth/principal for a device (automation) credential.",
+  "accountId": "<account-public-id>",
+  "displayName": "Listener",
+  "status": "active",
+  "capabilities": [],
+  "automationScopes": ["catalog.read", "catalog.favorite.write", "listener.read", "listener.write", "playback.report"],
+  "authenticatedAtMillis": null
+}

@@ -14,9 +14,10 @@ ADRs record decisions, their rationale and consequences. **Accepted** records re
 | [0008](0008-demo-and-live-boundaries.md) | Honest runnable demo and explicit live integration boundary | Superseded by [0013](0013-authenticated-only-startup.md) |
 | [0009](0009-rotation-ambiguity.md) | Treat uncertain refresh rotation explicitly | Accepted client behavior; server recovery decision open |
 | [0010](0010-modern-build-toolchain.md) | Modern AGP 9.5.3 / Gradle 9.6.1 toolchain and built-in Kotlin | Accepted — current build baseline |
-| [0011](0011-live-native-api-integration.md) | Live native API, secure sessions and bounded streaming cache | Accepted for local implementation; live/vehicle qualification pending |
+| [0011](0011-live-native-api-integration.md) | Live native API, secure sessions and bounded streaming cache | Superseded by [0014](0014-native-api-v1-device-authorization.md) for endpoints, credential model, pagination and streaming |
 | [0012](0012-google-sign-in-plan.md) | Google sign-in plan and temporary placeholder | Proposed; server Google auth disabled |
 | [0013](0013-authenticated-only-startup.md) | Authenticated-only startup and no in-app demo catalog | Accepted — current product behavior |
+| [0014](0014-native-api-v1-device-authorization.md) | Native API v1 migration and the Android device-authorization credential model | Accepted for local implementation; live/vehicle qualification pending |
 
 ## Template
 
