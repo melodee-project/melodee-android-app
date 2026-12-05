@@ -87,7 +87,7 @@ class MelodeeStreamDataSource(
             throw IOException("Sign in to stream this track", error)
         } ?: throw IOException("Sign in to stream this track")
 
-        val url: HttpUrl = api.streamUrl(origin, identity.trackId, identity.assetId)
+        val url: HttpUrl = api.streamUrl(origin, identity.trackId, identity.assetId.ifBlank { null })
         val cacheKey = identity.cacheKey()
         val plan = StreamRequestPolicy.plan(
             bearer = bearer,

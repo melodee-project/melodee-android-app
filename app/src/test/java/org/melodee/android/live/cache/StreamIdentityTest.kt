@@ -36,8 +36,13 @@ class StreamIdentityTest {
     }
 
     @Test
-    fun `a missing asset cannot be parsed as playable`() {
-        assertNull(StreamIdentity.parse("melodee://track/abc?sid=https%3A%2F%2Fmusic.example&aid=a"))
+    fun `a missing asset means the current preferred asset`() {
+        val preferred = identity(assetId = "")
+        val uri = preferred.mediaUri()
+        assertFalse(uri.contains("asset="))
+        assertEquals(preferred, StreamIdentity.parse(uri))
+        assertTrue(StreamIdentity.isMediaUri(uri))
+        assertNull(StreamIdentity.parse("melodee://track/abc?sid=https%3A%2F%2Fmusic.example"))
         assertNull(StreamIdentity.parse("https://music.example/api/v1/tracks/abc/stream"))
         assertFalse(StreamIdentity.isMediaUri("https://music.example/api/v1/tracks/abc/stream"))
     }

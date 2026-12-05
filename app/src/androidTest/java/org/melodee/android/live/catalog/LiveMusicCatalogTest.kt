@@ -103,7 +103,9 @@ class LiveMusicCatalogTest {
         assertTrue(items.first().mediaId.startsWith("live:track:"))
         val uri = items.first().localConfiguration!!.uri.toString()
         assertTrue(uri.startsWith("melodee://track/"))
-        assertTrue(uri.contains("asset=preferred"))
+        // Membership summaries do not carry an asset revision; the transport asks
+        // for the server's current preferred asset instead of inventing one.
+        assertFalse(uri.contains("asset="))
         // The server origin is part of the identity but percent-encoded; the media URI
         // itself is never an HTTP transport URL.
         assertFalse(uri.startsWith("http"))

@@ -11,7 +11,10 @@ import org.melodee.core.cache.TrackKey
  * The Melodee server selects a Track's preferred immutable asset and identifies it
  * by `preferredAsset.id` plus a content digest (`"sha256:<digest>"` ETag). Both are
  * part of the identity because a preferred-asset change or a different
- * representation must never reuse or splice another's cached bytes.
+ * representation must never reuse or splice another's cached bytes. When a list
+ * response has not resolved the asset, [assetId] is blank and the transport asks
+ * for the server's current preferred asset; resumed ranges remain guarded by the
+ * digest validator.
  *
  * The identity contains no token, transport URL or signed parameter, so it is safe
  * to persist in a queue snapshot and to use as a cache key. The server and account
@@ -30,7 +33,9 @@ data class StreamIdentity(
 ) {
     init {
         require(serverId.isNotBlank() && accountId.isNotBlank() && trackId.isNotBlank())
-        require(assetId.isNotBlank())
+        // A blank asset id means "the server's current preferred asset". It is a
+        // legitimate identity: the server selects the published representation and
+        // the ETag/disgest validator still protects resumed ranges.
     }
 
     val representation: String get() = if (format.isBlank()) "original" else format
@@ -51,7 +56,7 @@ data class StreamIdentity(
         append(SCHEME).append("://").append(HOST).append('/').append(encode(trackId))
         append('?').append("sid=").append(encode(serverId))
         append('&').append("aid=").append(encode(accountId))
-        append('&').append("asset=").append(encode(assetId))
+        if (assetId.isNotBlank()) append('&').append("asset=").append(encode(assetId))
         if (assetDigest.isNotBlank()) append('&').append("digest=").append(encode(assetDigest))
         if (format.isNotBlank()) append('&').append("format=").append(encode(format))
     }
@@ -69,7 +74,7 @@ data class StreamIdentity(
             val query = parseQuery(parsed.rawQuery)
             val serverId = query["sid"]?.takeIf { it.isNotBlank() } ?: return null
             val accountId = query["aid"]?.takeIf { it.isNotBlank() } ?: return null
-            val assetId = query["asset"]?.takeIf { it.isNotBlank() } ?: return null
+            val assetId = query["asset"].orEmpty()
             return StreamIdentity(
                 serverId = serverId,
                 accountId = accountId,

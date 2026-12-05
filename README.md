@@ -18,9 +18,11 @@ cache.
 > OpenAPI 1.1.0). Device-authorization sign-in, cursor-paged catalog/search, direct
 > authenticated streaming, bounded prefetch, artwork caching, idempotent play reporting and
 > account-scoped queue persistence are implemented and verified against deterministic fixture
-> servers on an emulator. **Not yet qualified:** an authorised live deployment, Android Auto
-> Desktop Head Unit, a physical vehicle, a multi-hour soak, dead zones and release signing.
-> See [VALIDATION.md](VALIDATION.md).
+> servers on an emulator. A 2026-12-05 physical-phone run against the local development stack
+> verified live device sign-in, catalog/artwork browsing, playback, queue restoration and
+> server-qualified play reporting. **Not yet qualified:** an authorised production deployment,
+> Android Auto Desktop Head Unit, a physical vehicle, a multi-hour soak, dead zones and release
+> signing. See [VALIDATION.md](VALIDATION.md) §12.
 
 ## Open and run in Android Studio
 

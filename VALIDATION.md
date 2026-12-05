@@ -214,8 +214,8 @@ No live transfer measurement exists (no authorised server).
 
 ### Remaining qualification work
 
-- Authorised live deployment and account; live device grant; live range/validator/429/5xx faults.
-- Android Auto Desktop Head Unit session and a physical vehicle run.
+- Authorised **production** deployment and account; the dev-stack live grant was executed on 2026-12-05, but production range/validator/429/5xx faults remain.
+- Android Auto Desktop Head Unit and physical vehicle run remain blocked: the DHU 2.0 car certificate is expired (Auto error 14); the phone-side media hierarchy was exercised by instrumentation.
 - A real four-hour soak with network transitions, locked screen, calls/navigation prompts and
   thermal variation.
 - Codec matrix (FLAC/AAC/MP3/Ogg), large lossless files, disk-full and low-storage behaviour.
@@ -253,3 +253,136 @@ MELODEE_BASE_URL=https://music.example.com MELODEE_DEVICE_TOKEN='…' \
 
 Reports: `core/build/reports/tests/test/`, `app/build/reports/tests/testDebugUnitTest/`,
 `app/build/reports/androidTests/connected/debug/`, `app/build/reports/lint-results-debug.html`.
+
+## 12. Live physical-device run — 2026-12-05
+
+This section records a **live** run against the local development deployment. It is not a
+production or vehicle qualification. Fixture instrumentation remains separate evidence.
+
+### 12.1 Environment
+
+| Item | Value |
+|---|---|
+| Device | Samsung **SM-S901U1** (`R5CT7231YFN`), USB |
+| OS | Android **16** (API 36), build as shipped on the test phone |
+| Server | `melodee-dev` stack at `https://melodee.localhost:8443`; API reports `1.2.0`; contract remains the vendored 1.1.0 |
+| Network path | `adb reverse tcp:8443 tcp:8443`; phone resolves `melodee.localhost` to loopback |
+| Build | debug APK from this working tree, including a **temporary debug-only** overlay that trusted the dev CA for `melodee.localhost` and permitted loopback cleartext for MockWebServer tests. The overlay was removed from source after the run; a copy remains under the ignored `app/build/test-env/debug-overlay/`. Release behavior is unchanged. |
+| Client registration | API container recreated with `MELODEE_DEVICE_CLIENT_IDS=melodee-cli,meloamp,melodee-android`. The checked-in `compose.dev.yaml` still sets only `MELODEE_DEVICE_CLIENT_ID: melodee-cli`; a normal `./scripts/dev up` drops the Android registration again. |
+| Account | `steven` (account 1), already present on the dev stack |
+
+A verified email contact and a four-entry static playlist (`Road Test Mix`, including one
+duplicated track) were created through the real API solely to cover sign-in and playlist
+rendering. Both were retired after the run; the test playlist and contact remain soft-retired
+rows with `retired_at` set.
+
+### 12.2 Live flows exercised
+
+| Area | Observation |
+|---|---|
+| Device sign-in | Real device code -> host approval with an interactive session -> `melodee-android` token with `catalog.read`, `catalog.favorite.write`, `listener.read`, `listener.write`, `playback.report` |
+| Session persistence | App signed in before a phone reboot; after reboot the account, queue snapshot and current item restored without re-authentication |
+| Home | Featured release, artwork, `Your playlists`, `Recently played`; list and artwork requests completed |
+| Library | Albums, Artists, Playlists, Songs, Liked songs; Songs and Albums cursor paging with `Show more` appended the next page |
+| Artist | Artist image and metadata (`1 albums · 4 songs`), release list |
+| Release | Full artwork, title/artist, **4 songs**, ordered membership, play album |
+| Search | Debounced one-request search for `Waxing`, grouped Songs/Albums/Artists results, no-match state |
+| Playlist | List tile and detail loaded after retry (`Road Test Mix`, description, 4 songs); duplicate occurrence preserved in the queue at positions 1 and 3 |
+| Favorites/rating | Heart toggled and persisted (`track_favorite`); 4-star rating persisted (`track_rating`) |
+| Now Playing | Artwork, progress, seek bar, favorite, 1–5 star rating, queue, shuffle/repeat controls |
+| Queue | Reorder, remove, clear, duplicate preservation; queue restored after reboot |
+| Mini-player | Persistent across tabs; starts/pauses; opens Now Playing |
+| Background/system | Playback continued with the launcher foreground; media keys paused/resumed; lock-screen and notification media controls rendered |
+| Settings | Account, device access, restore/pause preferences, Android Auto explanation, About/version |
+| Playback | Authenticated range stream, first track and subsequent queue transitions; no ExoPlayer source error after the fix below |
+| Scrobbling | See 12.3 |
+
+### 12.3 Scrobbling evidence
+
+The server's `listening_event` rows for the run:
+
+| Event | Track | Played | Completion | Qualification | Occurred | Received |
+|---|---|---|---|---|---|---|
+| 11 | 1 | 395,287 ms | `completed` | `qualified` | 23:03:32 | 23:10:09 |
+| 12 | 3 | 411,507 ms | `completed` | `qualified` | 23:10:09 | 23:17:01 |
+| 13 | 5 | 418,898 ms | `completed` | `qualified` | 23:17:01 | 23:31:10 |
+
+Event 13 was qualified locally while the app was later killed for the Auto investigation and
+was delivered only after the next launch/reboot. That is direct evidence that the durable
+outbox survives process death and flushes idempotently; it is not a duplicate play.
+
+### 12.4 Measured performance (local dev server)
+
+| Flow | Observation |
+|---|---|
+| Cold start | `am start -W`: `LaunchState: COLD`, `TotalTime: 548 ms`, `WaitTime: 550 ms` |
+| Home/catalog requests | `/releases` 2–7 ms, `/playlists` 2–5 ms, `/history/recent` 2 ms, `/capabilities` 7 ms |
+| Startup request count | 10 lightweight API requests on this COLD start, because the Library tabs are eagerly preloaded as well as Home. No request exceeded 7 ms, but eager tab loading is a measurable optimization opportunity on a slower network. |
+| Release detail | One `/releases/{id}` request, 7 ms; cached reopen made **0** requests and still showed 4 songs |
+| Search | Six characters typed at 120 ms intervals produced **one** `/search` request, 6 ms |
+| Songs paging | One `/tracks` request, 3 ms; `Show more` appended the next page |
+| Playback start | Media session reached `PLAYING` 291 ms after a cached-track tap; uncached requests use the fixed authenticated stream path |
+| Artwork | Artist/release/track owner routes returned 200 in 0–2 ms; repeat release open made no artwork request (Coil cache) |
+
+These are loopback/dev-stack latencies. They do not represent cellular, congested Wi-Fi or a
+production deployment.
+
+### 12.5 Live defects found and fixed
+
+1. **Every membership-derived playback started with `asset=preferred`.** The server correctly
+   rejected the invented asset id with HTTP 400 and ExoPlayer reported `Source error`. Fix:
+   a blank asset id now means "current preferred asset"; the media URI omits `asset=` and the
+   stream URL passes `null`. `StreamIdentityTest` and `LiveMusicCatalogTest` were updated.
+   Live playback then streamed and advanced through the queue.
+2. **Album detail showed `0 songs` when opened from a browse-cached release summary.** The
+   summary legitimately had no membership count; the detail screen used that stale value even
+   though the four tracks were present. Fix: `PlayerViewModel.openAlbum` adopts the fetched
+   membership count/order. Live detail now shows `4 songs`.
+3. **The temporary debug CA overlay initially blocked the instrumentation MockWebServer.**
+   The temporary debug network-security config denied loopback cleartext, so ten
+   device-sign-in tests failed with "Could not reach the Melodee server". Fix: the debug-only
+   overlay permitted loopback cleartext; the 20-test suite passed on the phone. This was test
+   scaffolding, not a product regression; the overlay was removed after the run.
+
+### 12.6 Android Auto attempt and blocker
+
+- The phone shipped only `AndroidAutoStub` and had no Google account. Play Store setup is
+  **not** required for DHU as such; the missing piece is a functional Auto/DHU pairing.
+- A Google-signed Auto package was installed for the test (signer `a60b`, matching the stub's
+  rotation certificate): Auto 18.2.664604 and then 12.9.643814.
+- Auto developer mode was enabled and the head unit server listened on port 5277; DHU 2.0
+  (Google SDK package, build 2022-03-30) connected over `adb forward`.
+- Auto 18.2 closed the projection transport; Auto 12.9 returned the explicit error
+  `PROTOCOL_AUTH_FAILED_BY_CAR_CERT_EXPIRED` / **error 14** ("Your car's software didn't pass
+  Android Auto security checks"). The DHU binary's 2022 car certificate has expired, and the
+  phone clock cannot be set both within that certificate and the dev server's certificate
+  window (dev cert `notBefore` 2026-12-02; the DHU certificate is already expired at
+  2026-12-02/03).
+- The phone was restored to the original Auto stub and automatic date/time. Reinstalling the
+  app and re-approving the device restored the live session.
+- Therefore **no DHU or vehicle qualification was completed**. `MediaLibrarySmokeTest`,
+  `LivePlaybackSmokeTest` and `LiveMusicCatalogTest` passed on the same physical phone,
+  exercising the media-library hierarchy, queue and service that Android Auto consumes, but
+  they are not a rendered car-host run.
+
+### 12.7 Gates executed on 2026-12-05
+
+| Command | Result |
+|---|---|
+| `:core:test` | **PASS** — 53 tests, 0 failures |
+| `:app:testDebugUnitTest` | **PASS** — 67 tests, 0 failures |
+| `:app:assembleDebug` | **PASS** — debug APK produced |
+| `:app:lintDebug` | **PASS** — 0 errors, 34 warnings on the clean tree (33 with the temporary debug overlay) |
+| `ANDROID_SERIAL=R5CT7231YFN ./gradlew :app:connectedDebugAndroidTest` | **PASS** — 20 tests on SM-S901U1/API 36, 0 failures |
+
+Instrumentation uninstalls the app at the end of the run; the debug APK was reinstalled and
+the live device grant repeated afterwards to leave the phone usable.
+
+### 12.8 Limits of this run
+
+- Dev deployment and loopback latency, not an authorised production server.
+- No production/Cell/Wi-Fi loss, 401/403 burst, range/validator fault or large-FLAC run.
+- No DHU or physical vehicle; Auto remains unqualified.
+- No real-time four-hour soak (the only long-run evidence is the deterministic simulated soak).
+- The debug CA/loopback overlay was local test scaffolding, is not release configuration, and
+  was removed from the source tree after the run.

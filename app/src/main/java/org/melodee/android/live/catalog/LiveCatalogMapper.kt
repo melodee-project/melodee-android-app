@@ -227,7 +227,7 @@ internal fun streamIdentity(track: Track, account: AccountScope, serverId: Strin
         serverId = serverId,
         accountId = account.accountId,
         trackId = track.id,
-        assetId = track.assetId.ifBlank { "preferred" },
+        assetId = track.assetId,
         assetDigest = track.assetDigest,
         format = track.assetFormat,
     )

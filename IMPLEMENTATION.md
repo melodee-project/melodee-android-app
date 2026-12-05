@@ -16,13 +16,13 @@ there is no offline catalog, demo library or user-managed download.
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly | Release signing, publishing, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
 | Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail, player/queue, device-approval sign-in gate | Accessibility/performance audit and final visual review |
-| Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live range/expiry faults, codec qualification, endurance |
-| Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU and real-vehicle qualification |
+| Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05); live range/expiry faults, codec qualification and endurance remain |
+| Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU blocked by the expired DHU 2.0 car certificate; no vehicle qualification |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache | Real disk-full/large-FLAC/throughput/eviction measurements |
-| Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Server must register `melodee-android`; live grant not exercised |
+| Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Live grant exercised on the local dev stack; every deployment must still register `melodee-android` |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
-| Play reporting | Durable idempotent outbox, local qualification, server re-qualification | Live qualified-play observation |
-| Artwork | Bounded Coil memory/disk caches, ETag/304/no-store handling, credential scoped to same-origin artwork | Live artwork cache measurement |
+| Play reporting | Durable idempotent outbox, local qualification, server re-qualification | Live completed/qualified play observed; delayed outbox flush across a reboot observed |
+| Artwork | Bounded Coil memory/disk caches, ETag/304/no-store handling, credential scoped to same-origin artwork | Live artist/release artwork loads observed; repeat-open produced no artwork request |
 | Docs | Migration matrix, audited contract provenance, condensed contract, fixtures, ADRs, validation | Update with evidence after every phase |
 
 This is the current implementation boundary; [VALIDATION.md](VALIDATION.md) is
@@ -55,13 +55,13 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 |---|---|---|
 | 0 Baseline | Complete | Repository revisions and pre-change validation recorded in [VALIDATION.md](VALIDATION.md). |
 | 1 Contract audit | Complete for the committed contract | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests. Twelve documentation discrepancies are recorded in [docs/api/README.md](docs/api/README.md). |
-| 2 Auth and networking | Device authorization implemented; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Deployment must register the client id**; no live grant executed. |
+| 2 Auth and networking | Device authorization implemented; live grant exercised; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. A real device grant was completed on the local dev stack (2026-12-05). Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Every deployment must register the client id.** |
 | 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Album and artist favorites/ratings removed (no endpoint). |
-| 4 Playback and streams | Implemented; fixture playback verified on an emulator | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. Live deployment, codec matrix and endurance not qualified. |
+| 4 Playback and streams | Implemented; live playback verified on a physical phone | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. A live 400 caused by sending `asset=preferred` was found and fixed; codec matrix and endurance remain unqualified. |
 | 5 Prefetch | Planner + executor implemented | Shared cache and data source, hard byte ceiling, current-first, bounded forward window, no backward backfill. Real throughput/disk measurements remain. |
-| 6 Android Auto | Live hierarchy and cursor bridge implemented | Same service/session; page-number bridging without whole-library fetch. DHU and vehicle runs not executed. |
-| 7 Play reporting | Implemented | Durable outbox with pre-generated `eventId`, local qualification, server re-qualification, bounded retries. Live observation not executed. |
-| 8 Artwork | Implemented | Owner artwork route, bounded Coil memory/disk caches, ETag/304/no-store, credential scoped to same-origin artwork. Live cache measurement not executed. |
+| 6 Android Auto | Live hierarchy and cursor bridge implemented | Same service/session; page-number bridging without whole-library fetch. DHU 2.0 connected but its 2022 car certificate is expired (Auto error 14), so no DHU or vehicle run could be completed; the media-library hierarchy was exercised on the phone by instrumentation. |
+| 7 Play reporting | Implemented and live-observed | Durable outbox with pre-generated `eventId`, local qualification, server re-qualification, bounded retries. Three completed plays were server-qualified on 2026-12-05; one event was queued while the app was killed and flushed after the next launch. |
+| 8 Artwork | Implemented and live-observed | Owner artwork route, bounded Coil memory/disk caches, ETag/304/no-store, credential scoped to same-origin artwork. Artist, release, playlist and track-owner routes loaded on the live dev stack; repeat album open made no new artwork request. |
 | 9 Qualification and release | Not complete | Live server/account, DHU/vehicle, four-hour soak, release signing and publication all outstanding. |
 
 ## 2. Delivery rules

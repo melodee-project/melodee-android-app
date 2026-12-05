@@ -546,7 +546,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val album = activeCatalog.album(id) ?: throw IllegalStateException("Album not found")
                 val tracks = activeCatalog.albumTracks(id)
                 mutableLibrary.value = mutableLibrary.value.copy(
-                    selectedAlbum = album, selectedAlbumTracks = tracks,
+                    // A release summary cached from a browse page may not know its
+                    // membership count; the complete detail is authoritative.
+                    selectedAlbum = album.copy(
+                        trackCount = tracks.size,
+                        trackIds = tracks.map(Track::id),
+                    ),
+                    selectedAlbumTracks = tracks,
                     selectionLoading = false, selectionError = null,
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
