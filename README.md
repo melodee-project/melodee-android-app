@@ -26,7 +26,9 @@ cache.
 > server-qualified play reporting. Android Auto was also exercised through DHU 2.0 on a
 > Pixel 9 Pro XL with a real Auto 18.1 install, including browse, search, queue and transport.
 > **Not yet qualified:** an authorised production deployment, a physical vehicle, a multi-hour
-> soak, dead zones and release signing. See [VALIDATION.md](VALIDATION.md) §12–§13 and §16.
+> soak, dead zones and Play Store publication. A signed sideload APK is published on the
+> [releases page](https://github.com/melodee-project/melodee-android-app/releases); see
+> [VALIDATION.md](VALIDATION.md) §12–§13 and §16–§17.
 
 ## Install a published release
 
@@ -103,7 +105,9 @@ From the repository root with an Android SDK and JDK 21 configured:
 ```
 
 On Windows, use `gradlew.bat` in place of `./gradlew`. The debug APK is generated under
-`app/build/outputs/apk/debug/`.
+`app/build/outputs/apk/debug/`. A local `:app:assembleRelease` without the signing
+environment variables produces an unsigned APK; use [docs/RELEASING.md](docs/RELEASING.md)
+or the Release workflow when you need an installable signed build.
 
 ## What is included
 

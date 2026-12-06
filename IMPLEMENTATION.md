@@ -1,6 +1,6 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-05 • **App:** 0.1
+**Date:** 2026-12-06 • **App:** 0.1
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
@@ -13,7 +13,7 @@ there is no offline catalog, demo library or user-managed download.
 
 | Area | Delivered | Production qualification remaining |
 |---|---|---|
-| Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly | Release signing, publishing, dependency update cadence |
+| Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
 | Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list | Accessibility/performance audit and final visual review |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05); live range/expiry faults, codec qualification and endurance remain |
@@ -45,6 +45,14 @@ on JDK 21 for every push to `main` and every pull request; the emulator job runs
 that Google withdrew and failed before any Gradle task ran. Evidence and the still-missing
 green remote run: [VALIDATION.md](VALIDATION.md) §15.
 
+[.github/workflows/release.yml](.github/workflows/release.yml) publishes a signed sideload
+APK for `v*` tags and manual dispatches. It runs the same test/lint gates, assembles the
+minified release with a keystore injected from repository secrets, verifies the signature,
+package id, SDK levels and non-debuggable flag, writes `SHA256SUMS`, and creates or updates
+the GitHub Release. The v0.1.0 artifact and install evidence are in
+[VALIDATION.md](VALIDATION.md) §17; the maintainer procedure is
+[docs/RELEASING.md](docs/RELEASING.md).
+
 ### Audit provenance
 
 | Item | Value |
@@ -72,7 +80,7 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 | 6 Android Auto | Live hierarchy and cursor bridge implemented; DHU verified on Pixel 9 Pro XL | Same service/session; page-number bridging without whole-library fetch. A real Auto 18.1 install on a Pixel 9 Pro XL projected to DHU 2.0 and was browsed, searched and played. An Auto queue-expansion race was found and fixed; physical-vehicle qualification remains. |
 | 7 Play reporting | Implemented and live-observed | Durable outbox with pre-generated `eventId`, local qualification, server re-qualification, bounded retries. Three completed plays were server-qualified on 2026-12-05; one event was queued while the app was killed and flushed after the next launch. |
 | 8 Artwork | Implemented and live-observed | Owner artwork route, bounded Coil memory/disk caches, ETag/304/no-store, credential scoped to same-origin artwork. Artist, release, playlist and track-owner routes loaded on the live dev stack; repeat album open made no new artwork request. |
-| 9 Qualification and release | Not complete | Live server/account, DHU/vehicle, four-hour soak, release signing and publication all outstanding. |
+| 9 Qualification and release | In progress | Signed sideload v0.1.0 is published and installs on an emulator (VALIDATION §17). Independent review, live release-build exercise, 4-hour soak, physical vehicle/Android Auto re-check, Play App Signing/store rollout and dependency cadence remain. |
 
 ## 2. Delivery rules
 
@@ -160,7 +168,9 @@ diagnostic bundle that contains no secrets.
 ## 12. Phase 9 — Independent qualification and release
 
 Independent review against PRD/SPEC/ADRs, dependency audit, clean-checkout build, extended
-endurance, fault matrix, storage/account isolation and release signing.
+endurance, fault matrix, storage/account isolation and release signing/publication. The
+sideload signing key, tag workflow and v0.1.0 release are in place; Play App Signing, store
+listing and staged rollout are not.
 
 ## 13. Evidence format
 

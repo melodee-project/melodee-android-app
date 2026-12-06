@@ -1,6 +1,6 @@
 # Melodee Android — Validation
 
-**Last validated:** 2026-12-05
+**Last validated:** 2026-12-06
 **Authoritative for:** checks actually executed. A feature description elsewhere is not evidence.
 
 ## 0. Evidence honesty
@@ -219,7 +219,9 @@ No live transfer measurement exists (no authorised server).
 - A real four-hour soak with network transitions, locked screen, calls/navigation prompts and
   thermal variation.
 - Codec matrix (FLAC/AAC/MP3/Ogg), large lossless files, disk-full and low-storage behaviour.
-- Release signing, publication and dependency-update cadence.
+- Dependency-update cadence and Play Store publication/rollout. A signed **sideload** APK is
+  published from tags (v0.1.0), but store signing, listing and staged rollout are not done.
+  See §17.
 - Accessibility and performance audits against the final visual design.
 
 ### Product reductions requiring acknowledgement
@@ -250,6 +252,16 @@ MELODEE_BASE_URL=https://music.example.com python3 scripts/melodee_prod_smoke.py
 MELODEE_BASE_URL=https://music.example.com MELODEE_DEVICE_TOKEN='…' \
   python3 scripts/melodee_prod_smoke.py --authenticated
 ```
+
+# 5. Signed sideload release (requires the repository signing secrets; see docs/RELEASING.md)
+MELODEE_KEYSTORE_FILE=/path/to/melodee-release.jks \
+MELODEE_KEYSTORE_PASSWORD="$MELODEE_KEYSTORE_PASSWORD" \
+MELODEE_KEY_ALIAS=melodee \
+MELODEE_KEY_PASSWORD="$MELODEE_KEYSTORE_PASSWORD" \
+  ./gradlew :app:assembleRelease -Pmelodee.versionName=0.1.0 -Pmelodee.versionCode=100
+
+# Or publish through the workflow:
+git tag v0.1.1 && git push origin v0.1.1
 
 Reports: `core/build/reports/tests/test/`, `app/build/reports/tests/testDebugUnitTest/`,
 `app/build/reports/androidTests/connected/debug/`, `app/build/reports/lint-results-debug.html`.
@@ -670,3 +682,88 @@ debug build signed against the local development CA and pointed at `https://melo
   entity detail and Now Playing screens.
 - The API contract is marked `feat(api)!` upstream; the Android client was updated in the
   same change window and does not claim compatibility with pre-1.3.0 detail payloads.
+
+## 17. Signed sideload release — 2026-12-06
+
+### 17.1 Scope
+
+The first installable release, **v0.1.0**, was built and published at commit `d59486c`
+(`feat(release): publish signed APK from version tags`). The workflow is
+[`.github/workflows/release.yml`](.github/workflows/release.yml); the maintainer
+procedure and secret names are in [docs/RELEASING.md](docs/RELEASING.md).
+
+This is a **sideload** release for Android 10+ phones. It is not Play Store publication,
+does not use Play App Signing and was not installed on the physical Pixel named in §16.
+The signing key is a project release key held in GitHub Actions secrets, with a backup
+outside the repository. No key material, password or base64 keystore was committed.
+
+### 17.2 Build and signing integration
+
+- `app/build.gradle.kts` reads optional `melodee.versionName` / `melodee.versionCode` Gradle
+  properties and optional `MELODEE_KEYSTORE_FILE`, `MELODEE_KEYSTORE_PASSWORD`,
+  `MELODEE_KEY_ALIAS` and `MELODEE_KEY_PASSWORD` environment variables. Without them the
+  release build remains unsigned, preserving the existing verification workflow.
+- A `v*` tag or manual dispatch runs `:core:test`, `:app:testDebugUnitTest`,
+  `:app:lintDebug` and `:app:assembleRelease`, then asserts with `apksigner` and `aapt2` that
+  the APK is signed, is `org.melodee.android` with the expected version, has minimum SDK 29
+  and target SDK 36, and is not debuggable. It writes `SHA256SUMS` and release notes, then
+  creates or updates the GitHub Release.
+- Version code is derived from the semantic version (`0.1.0` → `100`), so later releases
+  increase monotonically without relying on workflow run numbers.
+
+### 17.3 Local signed-build evidence
+
+Run with Temurin JDK 21 and the local signing keystore in the environment:
+
+```bash
+./gradlew --no-daemon :app:assembleRelease \
+  -Pmelodee.versionName=0.1.0 -Pmelodee.versionCode=100
+```
+
+| Check | Result |
+|---|---|
+| Gradle | **PASS** — `BUILD SUCCESSFUL in 2m 8s`; 55 tasks, 25 executed |
+| Artifact | `app/build/outputs/apk/release/app-release.apk`, 5,423,033 bytes |
+| `apksigner verify --print-certs` | **Verifies**; APK Signature Scheme v2; certificate SHA-256 `cc6fa4155e4807b8420dc37a0a18072d3c0e6e84a79f89b19acad092674c8096` |
+| `aapt2 dump badging` | `org.melodee.android`, versionCode `100`, versionName `0.1.0`, minSdk 29, targetSdk 36, not debuggable |
+| `:core:test` | 53/53 pass, 0 failures (local XML; the release-workflow invocation reused this result from the Gradle cache) |
+| `:app:testDebugUnitTest` | 72/72 pass, 0 failures |
+| `:app:lintDebug` | 0 errors, 34 warnings |
+| `actionlint .github/workflows/release.yml` | exit 0 |
+
+The signed APK was installed on the `sdk_gphone16k_x86_64` emulator (API 37) with
+`adb install -r`. Installation returned `Success`; `MainActivity` displayed in 685 ms; the
+process remained alive and the sign-in screen rendered. No `FATAL EXCEPTION` was logged by
+`org.melodee.android`; a concurrent crash came from `com.google.android.apps.wellbeing` and
+was unrelated.
+
+### 17.4 Published GitHub Release
+
+| Item | Value |
+|---|---|
+| Workflow run | [47714181834](https://github.com/melodee-project/melodee-android-app/actions/runs/47714181834) — **success**, 5m 20s |
+| Tag / commit | `v0.1.0` / `d59486c2a8d898f1931859f2f8461fce7d996ecc` |
+| Release | [v0.1.0](https://github.com/melodee-project/melodee-android-app/releases/tag/v0.1.0) |
+| Gates | `:core:test` **FROM-CACHE**, `:app:testDebugUnitTest` executed, `:app:lintDebug` executed, `:app:assembleRelease` executed; `BUILD SUCCESSFUL in 4m 48s` |
+| APK asset | `melodee-0.1.0.apk`, 5,423,033 bytes, SHA-256 `625624cd16dc64eae755975e6bc5b9d9c11e526484d1c83e6bf5da2b84857bdb` |
+| `SHA256SUMS` | Downloaded and verified: `melodee-0.1.0.apk: OK` |
+| Signature | `apksigner` verifies the downloaded asset; certificate SHA-256 matches `cc6f…8096` |
+| Install of the downloaded asset | `adb install -r` → `Success`; `org.melodee.android` running as pid 8129 and `MainActivity` top-resumed |
+
+The published APK and the local APK have different SHA-256 values despite the same signing
+certificate; the build is not claimed to be bit-reproducible. The published `SHA256SUMS` is
+authoritative for the downloadable artifact.
+
+### 17.5 Limits
+
+- The artifact was installed on an **emulator**, not on a physical phone through the phone
+  browser. The browser-download and install-unknown-apps path still needs one manual phone
+  run; `adb install` is the only install path evidenced here.
+- R8/minified release behaviour was smoke-tested to the sign-in screen only. Live sign-in,
+  catalog, playback, queue restoration and Android Auto were exercised on the **debug**
+  build in §12–§16, not on this minified artifact. A live release-build pass remains.
+- Play App Signing, store listing, staged rollout, AAB publication and key rotation are not
+  implemented. The sideload key must be backed up; losing it forces an uninstall (and data
+  loss) before any future APK can be installed.
+- The release workflow depends on four repository secrets and will fail closed if any is
+  missing.
