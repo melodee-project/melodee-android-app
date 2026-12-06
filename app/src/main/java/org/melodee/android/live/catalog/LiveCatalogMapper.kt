@@ -67,6 +67,10 @@ internal fun ArtistDetailDto.toArtist(origin: ServerOrigin): Artist = Artist(
     artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_ARTIST, id)),
     releaseCount = releaseCount.toInt(),
     trackCreditCount = trackCreditCount.toInt(),
+    favorite = listenerState?.favorite ?: false,
+    rating = listenerState?.rating ?: 0,
+    disliked = listenerState?.disliked ?: false,
+    pinned = listenerState?.pinned ?: false,
 )
 
 internal fun ReleaseDto.toAlbum(origin: ServerOrigin, trackIds: List<String> = emptyList()): Album = Album(
@@ -95,6 +99,10 @@ internal fun ReleaseDetailDto.toAlbum(origin: ServerOrigin): Album = Album(
     trackCount = tracks.size,
     trackIds = tracks.map { it.track.id },
     revision = revision,
+    favorite = listenerState?.favorite ?: false,
+    rating = listenerState?.rating ?: 0,
+    disliked = listenerState?.disliked ?: false,
+    pinned = listenerState?.pinned ?: false,
 )
 
 /**
@@ -163,8 +171,10 @@ internal fun TrackDetailDto.toTrack(origin: ServerOrigin, fallback: Track? = nul
         assetId = preferredAsset?.id.orEmpty(),
         assetDigest = preferredAsset?.digest.orEmpty(),
         assetFormat = preferredAsset?.format.orEmpty(),
-        favorite = favorite,
-        rating = fallback?.rating ?: 0,
+        favorite = listenerState?.favorite ?: favorite,
+        rating = listenerState?.rating ?: fallback?.rating ?: 0,
+        disliked = listenerState?.disliked ?: false,
+        pinned = listenerState?.pinned ?: false,
     )
 }
 

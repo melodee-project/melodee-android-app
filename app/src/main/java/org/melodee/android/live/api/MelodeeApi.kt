@@ -416,6 +416,120 @@ class MelodeeApi(
         )
     }
 
+    suspend fun setArtistDislike(origin: ServerOrigin, accessToken: String, artistId: String) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/dislike"),
+            ).put(ByteArray(0).toRequestBody(null)).build(),
+        )
+    }
+
+    suspend fun clearArtistDislike(origin: ServerOrigin, accessToken: String, artistId: String) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/dislike"),
+            ).delete().build(),
+        )
+    }
+
+    suspend fun setArtistPin(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+    ): ArtistPinDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/pin"),
+        ).put(ByteArray(0).toRequestBody(null)).build(),
+        ArtistPinDto.serializer(),
+    )
+
+    suspend fun clearArtistPin(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+    ): ArtistPinDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/pin"),
+        ).delete().build(),
+        ArtistPinDto.serializer(),
+    )
+
+    suspend fun setReleaseDislike(origin: ServerOrigin, accessToken: String, releaseId: String) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/dislike"),
+            ).put(ByteArray(0).toRequestBody(null)).build(),
+        )
+    }
+
+    suspend fun clearReleaseDislike(origin: ServerOrigin, accessToken: String, releaseId: String) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/dislike"),
+            ).delete().build(),
+        )
+    }
+
+    suspend fun setReleasePin(
+        origin: ServerOrigin,
+        accessToken: String,
+        releaseId: String,
+    ): ReleasePinDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/pin"),
+        ).put(ByteArray(0).toRequestBody(null)).build(),
+        ReleasePinDto.serializer(),
+    )
+
+    suspend fun clearReleasePin(
+        origin: ServerOrigin,
+        accessToken: String,
+        releaseId: String,
+    ): ReleasePinDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/pin"),
+        ).delete().build(),
+        ReleasePinDto.serializer(),
+    )
+
+    suspend fun setTrackDislike(origin: ServerOrigin, accessToken: String, trackId: String) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/dislike"),
+            ).put(ByteArray(0).toRequestBody(null)).build(),
+        )
+    }
+
+    suspend fun clearTrackDislike(origin: ServerOrigin, accessToken: String, trackId: String) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/dislike"),
+            ).delete().build(),
+        )
+    }
+
+    suspend fun setTrackPin(
+        origin: ServerOrigin,
+        accessToken: String,
+        trackId: String,
+    ): TrackPinDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/pin"),
+        ).put(ByteArray(0).toRequestBody(null)).build(),
+        TrackPinDto.serializer(),
+    )
+
+    suspend fun clearTrackPin(
+        origin: ServerOrigin,
+        accessToken: String,
+        trackId: String,
+    ): TrackPinDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/tracks/${trackId.encoded()}/pin"),
+        ).delete().build(),
+        TrackPinDto.serializer(),
+    )
+
     suspend fun releaseFavorite(
         origin: ServerOrigin,
         accessToken: String,
@@ -544,10 +658,10 @@ class MelodeeApi(
 
     // -- Listener state -----------------------------------------------------
 
-    suspend fun listenerState(origin: ServerOrigin, accessToken: String, trackId: String): TrackListenerStateDto =
+    suspend fun listenerState(origin: ServerOrigin, accessToken: String, trackId: String): ListenerStateDto =
         jsonResponse(
             authorizedGet(origin, accessToken, "api/v1/tracks/${trackId.encoded()}/listener-state"),
-            TrackListenerStateDto.serializer(),
+            ListenerStateDto.serializer(),
         )
 
     suspend fun setFavorite(origin: ServerOrigin, accessToken: String, trackId: String): FavoriteDto =

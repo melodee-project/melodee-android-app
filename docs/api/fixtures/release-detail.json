@@ -6,14 +6,20 @@
   "classification": "studio",
   "originalYear": 2021,
   "revision": 3,
-  "mainArtist": { "id": "<artist-public-id>", "name": "Aurora" },
+  "mainArtist": {
+    "id": "<artist-public-id>",
+    "name": "Aurora"
+  },
   "tracks": [
     {
       "id": "<membership-public-id>",
       "discNumber": 1,
       "position": 1,
       "isAddition": false,
-      "track": { "id": "<track-public-id>", "title": "Solar Wind" }
+      "track": {
+        "id": "<track-public-id>",
+        "title": "Solar Wind"
+      }
     },
     {
       "id": "<membership-public-id>",
@@ -21,7 +27,16 @@
       "position": 2,
       "isAddition": false,
       "displayTitle": "Aurora (edit)",
-      "track": { "id": "<track-public-id>", "title": "Aurora" }
+      "track": {
+        "id": "<track-public-id>",
+        "title": "Aurora"
+      }
     }
-  ]
+  ],
+  "listenerState": {
+    "favorite": true,
+    "rating": 3,
+    "disliked": false,
+    "pinned": true
+  }
 }

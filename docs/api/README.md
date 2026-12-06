@@ -19,13 +19,13 @@ provenance of the audit the Android client was migrated against.
 |---|---|
 | Source repository | `melodee-project/melodee` (single consolidated repository) |
 | Source path | `api/openapi/v1/openapi.json` |
-| Audited commit | `2ab4d6d2451119ac3f8501043f2884d1db5165db` ("feat(api): add artist and release listener state") |
+| Audited commit | `9495ab1a218eccb4416b7417503bf3099a3b9edd` ("feat(api)!: embed listener state in catalog detail responses (contract 1.3.0)") |
 | Capture origin | The committed artifact in that commit, not a running server |
 | OpenAPI version | **3.1.0** |
-| Contract `info.version` | **1.2.0** |
-| Paths / operations / schemas | 205 / 242 / 287 |
-| Vendored file SHA-256 | `2ea399297139dfa87202aeb69c6584506ad1f6a67269f789fbe592eb350c846e` |
-| Vendored file size | 638,198 bytes |
+| Contract `info.version` | **1.3.0** |
+| Paths / operations / schemas | 212 / 257 / 304 |
+| Vendored file SHA-256 | `b88136758de534d5d3d4de785922d3d7bc7f7cf65e1014e3c505b8fa396c0f5e` |
+| Vendored file size | 672,767 bytes |
 | Publication status | `not-published` (upstream `PROVENANCE.json`) |
 | Production qualification | `not-qualified` (upstream `PROVENANCE.json`) |
 
@@ -75,29 +75,38 @@ implemented behaviour.
 | Public shares | View cursor documented as integer | Handler requires an opaque string cursor (not used by Android) |
 | 429 handling | Only device approve/deny documented | Auth budgets return 429 **without** `Retry-After` |
 
-## Contract refresh — 1.2.0 (2026-12-06)
+## Contract refresh — 1.3.0 (2026-12-06)
 
-The audited artifact is now the committed `2ab4d6d` contract. Compared with the
-previous `1.1.0` baseline it is **additive**: 26 new paths, 38 new operations and
-36 new schemas, with no operation removed.
+The audited artifact is the committed `9495ab1` contract. It is **additive at the wire
+level** and adds seven paths (212 vs 205), fifteen operations (257 vs 242) and seventeen
+schemas (304 vs 287), with no operation removed.
 
-The Android-relevant addition is canonical **Artist and Release listener state**:
+The Android-relevant change is that catalog detail responses now include the caller's
+account-scoped state directly:
 
-- `GET/PUT/DELETE /api/v1/artists/{artist_id}/favorite`
-- `PUT/DELETE /api/v1/artists/{artist_id}/rating`
-- `GET/PUT/DELETE /api/v1/releases/{release_id}/favorite`
-- `PUT/DELETE /api/v1/releases/{release_id}/rating`
+- `ArtistDetail.listenerState`
+- `ReleaseDetail.listenerState`
+- `TrackDetail.listenerState`
+
+Each is `{favorite, rating, disliked, pinned}` (`rating` is `null` when unrated). The
+same contract also exposes per-entity listener-state, dislike and pin resources:
+
+- `GET/PUT/DELETE /api/v1/{artists,releases}/{id}/favorite`
+- `PUT/DELETE /api/v1/{artists,releases,tracks}/{id}/rating`
+- `PUT/DELETE /api/v1/{artists,releases,tracks}/{id}/dislike`
+- `GET/PUT/DELETE /api/v1/{artists,releases,tracks}/{id}/pin`
+- `GET /api/v1/{artists,releases,tracks}/{id}/listener-state`
 - `GET /api/v1/favorites/artists`
-- `GET /api/v1/ratings/{artists,releases,tracks}` with inclusive `minRating`/`maxRating`
+- `GET /api/v1/ratings/{artists,releases,tracks}`
 
-The same commit also adds unrelated dynamic-playlist, playlist-definition and
-community-sharing operations. The Android client does not call those operations.
+The client uses the embedded detail state; it does not scan the rated lists to render a
+detail screen. The per-entity listener-state resources remain available for refresh.
 
 Refresh procedure (from the audited commit):
 
 ```bash
 cd /path/to/melodee
-git show 2ab4d6d:api/openapi/v1/openapi.json > /tmp/openapi-v1.json
+git show 9495ab1:api/openapi/v1/openapi.json > /tmp/openapi-v1.json
 cp /tmp/openapi-v1.json <android>/docs/api/openapi-v1.json
 sha256sum <android>/docs/api/openapi-v1.json
 python3 -c 'import json;d=json.load(open("<android>/docs/api/openapi-v1.json"));print(d["openapi"],d["info"]["version"],len(d["paths"]))'

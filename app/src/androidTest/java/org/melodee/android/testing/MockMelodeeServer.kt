@@ -69,9 +69,15 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
                 method == "DELETE" && path == "/api/v1/tracks/track-1/favorite" ->
                     json("""{"trackId":"track-1","favorite":false}""")
                 method == "GET" && path == "/api/v1/tracks/track-1/listener-state" ->
-                    json("""{"favorite":false,"rating":null,"disliked":false}""")
+                    json("""{"favorite":false,"rating":null,"disliked":false,"pinned":false}""")
                 method == "PUT" && path == "/api/v1/tracks/track-1/rating" -> MockResponse().setResponseCode(204)
                 method == "DELETE" && path == "/api/v1/tracks/track-1/rating" -> MockResponse().setResponseCode(204)
+                method == "PUT" && path == "/api/v1/tracks/track-1/dislike" -> MockResponse().setResponseCode(204)
+                method == "DELETE" && path == "/api/v1/tracks/track-1/dislike" -> MockResponse().setResponseCode(204)
+                method == "PUT" && path == "/api/v1/tracks/track-1/pin" ->
+                    json("""{"trackId":"track-1","pinned":true}""")
+                method == "DELETE" && path == "/api/v1/tracks/track-1/pin" ->
+                    json("""{"trackId":"track-1","pinned":false}""")
 
                 method == "GET" && path == "/api/v1/artists/artist-1/favorite" ->
                     json("""{"artistId":"artist-1","favorite":false}""")
@@ -81,6 +87,12 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
                     json("""{"artistId":"artist-1","favorite":false}""")
                 method == "PUT" && path == "/api/v1/artists/artist-1/rating" -> MockResponse().setResponseCode(204)
                 method == "DELETE" && path == "/api/v1/artists/artist-1/rating" -> MockResponse().setResponseCode(204)
+                method == "PUT" && path == "/api/v1/artists/artist-1/dislike" -> MockResponse().setResponseCode(204)
+                method == "DELETE" && path == "/api/v1/artists/artist-1/dislike" -> MockResponse().setResponseCode(204)
+                method == "PUT" && path == "/api/v1/artists/artist-1/pin" ->
+                    json("""{"artistId":"artist-1","pinned":true}""")
+                method == "DELETE" && path == "/api/v1/artists/artist-1/pin" ->
+                    json("""{"artistId":"artist-1","pinned":false}""")
                 method == "GET" && path == "/api/v1/favorites/artists" ->
                     json("""{"items":[{"id":"artist-1","name":"Aurora"}],"nextCursor":null}""")
                 method == "GET" && path == "/api/v1/ratings/artists" ->
@@ -94,6 +106,12 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
                     json("""{"releaseId":"release-1","favorite":false}""")
                 method == "PUT" && path == "/api/v1/releases/release-1/rating" -> MockResponse().setResponseCode(204)
                 method == "DELETE" && path == "/api/v1/releases/release-1/rating" -> MockResponse().setResponseCode(204)
+                method == "PUT" && path == "/api/v1/releases/release-1/dislike" -> MockResponse().setResponseCode(204)
+                method == "DELETE" && path == "/api/v1/releases/release-1/dislike" -> MockResponse().setResponseCode(204)
+                method == "PUT" && path == "/api/v1/releases/release-1/pin" ->
+                    json("""{"releaseId":"release-1","pinned":true}""")
+                method == "DELETE" && path == "/api/v1/releases/release-1/pin" ->
+                    json("""{"releaseId":"release-1","pinned":false}""")
                 method == "GET" && path == "/api/v1/ratings/releases" ->
                     json("""{"items":[{"id":"release-1","title":"Northern Lights","mainArtist":"Aurora","rating":3,"ratedAtMillis":1}],"nextCursor":null}""")
 
@@ -176,6 +194,7 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
         private fun releaseDetailJson() = """
             {"id":"release-1","title":"Northern Lights","kind":"real","classification":"studio",
              "originalYear":2021,"revision":1,"mainArtist":{"id":"artist-1","name":"Aurora"},
+             "listenerState":{"favorite":false,"rating":3,"disliked":false,"pinned":false},
              "tracks":[
                {"id":"m-1","discNumber":1,"position":1,"isAddition":false,
                 "track":{"id":"track-1","title":"Solar Wind"}},
@@ -189,6 +208,7 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
 
         private fun artistDetailJson() = """
             {"id":"artist-1","name":"Aurora","kind":"group","revision":1,"aliases":[],
+             "listenerState":{"favorite":false,"rating":4,"disliked":false,"pinned":false},
              "releases":{"items":[
                {"id":"release-1","title":"Northern Lights","kind":"real","classification":"studio",
                 "originalYear":2021,"revision":1,"mainArtist":{"id":"artist-1","name":"Aurora"}}],
@@ -211,7 +231,8 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
              "credits":[{"artistId":"artist-1","artistName":"Aurora","role":"performer","position":1}],
              "memberships":[{"id":"m-$id","releaseId":"release-1","releaseTitle":"Northern Lights",
                              "releaseKind":"real","discNumber":1,"position":1,"isAddition":false}],
-             "membershipTotal":1,"membershipsTruncated":false}
+             "membershipTotal":1,"membershipsTruncated":false,
+             "listenerState":{"favorite":false,"rating":4,"disliked":false,"pinned":false}}
         """
 
         private fun searchJson() = """

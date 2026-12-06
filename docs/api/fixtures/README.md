@@ -17,9 +17,10 @@ per-feature mapping is in [`../MIGRATION-MATRIX.md`](../MIGRATION-MATRIX.md).
 | `principal.json` | `GET /api/v1/auth/principal` |
 | `server-capabilities.json` | `GET /api/v1/capabilities` (authenticated) |
 | `releases-page.json` | `GET /api/v1/releases` |
-| `release-detail.json` | `GET /api/v1/releases/{id}` |
+| `artist-detail.json` | `GET /api/v1/artists/{id}` (embedded `listenerState`) |
+| `release-detail.json` | `GET /api/v1/releases/{id}` (embedded `listenerState`) |
 | `tracks-page.json` | `GET /api/v1/tracks` |
-| `track-detail.json` | `GET /api/v1/tracks/{id}` |
+| `track-detail.json` | `GET /api/v1/tracks/{id}` (embedded `listenerState`) |
 | `search-response.json` | `GET /api/v1/search` |
 | `favorites-page.json` | `GET /api/v1/favorites` |
 | `favorite-artists-page.json` | `GET /api/v1/favorites/artists` |

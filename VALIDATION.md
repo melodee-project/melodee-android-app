@@ -37,21 +37,21 @@
 | Repository | Revision | Working tree |
 |---|---|---|
 | Android app | `cb66e26b08441a8e80688f72b3720bb5e30ea6fc` before changes | clean before changes; changes are uncommitted |
-| Rust server (authority) | `2ab4d6d2451119ac3f8501043f2884d1db5165db` | clean; committed `1.2.0` contract with Artist/Release listener state |
+| Rust server (authority) | `9495ab1a218eccb4416b7417503bf3099a3b9edd` | clean; committed `1.3.0` contract with listener state embedded in Artist/Release/Track detail |
 
 ## 3. Upstream contract baseline
 
 | Item | Value |
 |---|---|
-| Artifact | `melodee/api/openapi/v1/openapi.json` at commit `2ab4d6d` |
+| Artifact | `melodee/api/openapi/v1/openapi.json` at commit `9495ab1` |
 | OpenAPI version | 3.1.0 |
-| Contract `info.version` | 1.2.0 |
-| Paths / operations / schemas | 205 / 242 / 287 |
-| SHA-256 | `2ea399297139dfa87202aeb69c6584506ad1f6a67269f789fbe592eb350c846e` |
-| Bytes | 638,198 |
+| Contract `info.version` | 1.3.0 |
+| Paths / operations / schemas | 212 / 257 / 304 |
+| SHA-256 | `b88136758de534d5d3d4de785922d3d7bc7f7cf65e1014e3c505b8fa396c0f5e` |
+| Bytes | 672,767 |
 | Vendored copy | `docs/api/openapi-v1.json` (verified byte-identical; see `docs/api/README.md`) |
 | Upstream status | `not-published`, `not-qualified` |
-| Recorded prior baseline | `1.1.0` at `ae031b0`, sha256 `a4a46e0…`, 179 paths; superseded additively by 1.2.0 (26 new paths, 38 new operations, 36 new schemas, 0 removals). |
+| Recorded prior baseline | `1.2.0` at `2ab4d6d`, sha256 `2ea3992…`, 205 paths; superseded at wire level by 1.3.0 (7 new paths, 15 new operations, 17 new schemas, 0 removals). |
 
 ## 4. Baseline before changes
 
@@ -189,7 +189,7 @@ No live transfer measurement exists (no authorised server).
 
 | Check | Result |
 |---|---|
-| `docs/api/openapi-v1.json` byte-identical to upstream commit | **PASS** (`sha256 2ea3992…`, 638,198 bytes) |
+| `docs/api/openapi-v1.json` byte-identical to upstream commit | **PASS** (`sha256 b881367…`, 672,767 bytes) |
 | No legacy endpoint in runtime source or smoke script | **PASS** (`ContractGuardTest`) |
 | No credential/token/signed URL in runtime source, fixtures or docs | **PASS** (manual review; live device id and account are placeholders) |
 | `scripts/melodee_prod_smoke.py` syntax | **PASS** (`python3 -m py_compile`) |
@@ -225,7 +225,7 @@ No live transfer measurement exists (no authorised server).
 ### Product reductions requiring acknowledgement
 
 Album and artist favorites/ratings were restored on 2026-12-06 against the committed
-`1.2.0` entity-listener API (ADR-0039 upstream). They are first-class account facts, not
+`1.3.0` entity-listener/detail API (ADR-0039/0041/0042 upstream). They are first-class account facts, not
 Track aggregates. Entity dislikes remain unavailable; Track dislike is unchanged. See
 [VALIDATION.md §16](VALIDATION.md) and [MIGRATION-MATRIX.md §2](docs/api/MIGRATION-MATRIX.md).
 
@@ -265,7 +265,7 @@ production or vehicle qualification. Fixture instrumentation remains separate ev
 |---|---|
 | Device | Samsung **SM-S901U1** (`R5CT7231YFN`), USB |
 | OS | Android **16** (API 36), build as shipped on the test phone |
-| Server | `melodee-dev` stack at `https://melodee.localhost:8443`; API reports `1.2.0`; contract now matches the vendored 1.2.0 |
+| Server | `melodee-dev` stack at `https://melodee.localhost:8443`; API reports `1.3.0`; contract matches the vendored 1.3.0 |
 | Network path | `adb reverse tcp:8443 tcp:8443`; phone resolves `melodee.localhost` to loopback |
 | Build | debug APK from this working tree, including a **temporary debug-only** overlay that trusted the dev CA for `melodee.localhost` and permitted loopback cleartext for MockWebServer tests. The overlay was removed from source after the run; a copy remains under the ignored `app/build/test-env/debug-overlay/`. Release behavior is unchanged. |
 | Client registration | API container recreated with `MELODEE_DEVICE_CLIENT_IDS=melodee-cli,meloamp,melodee-android`. The checked-in `compose.dev.yaml` still sets only `MELODEE_DEVICE_CLIENT_ID: melodee-cli`; a normal `./scripts/dev up` drops the Android registration again. |
@@ -471,7 +471,8 @@ grant repeated. The temporary `pixel-e2e@melodee.localhost` contact was retired.
 
 > **Superseded for entity state by §16 (2026-12-06).** This section records the
 > Track-only contract that existed on 2026-12-05. Artist and Release favorites and
-> ratings were added by server commit `2ab4d6d` (OpenAPI 1.2.0).
+> ratings were added by server commit `2ab4d6d`, then embedded in detail by `9495ab1`
+> (OpenAPI 1.3.0).
 
 ### 14.1 Scope at the time of this run
 
@@ -590,72 +591,82 @@ host, not a build failure.
   dependencies. The 30-minute job timeout was not measured against a cold cache.
 
 
-## 16. Artist and Release listener state — 2026-12-06
+## 16. Embedded listener state and entity dislikes/pins — 2026-12-06
 
-### 16.1 Updated contract
+### 16.1 Contract 1.3.0
 
-Server commit `2ab4d6d` adds canonical entity listener state. The vendored OpenAPI is now
-`1.2.0` (205 paths / 242 operations / 287 schemas, sha256 `2ea3992…`). The Android-relevant
-routes are:
+Server commit `9495ab1` (`feat(api)!: embed listener state in catalog detail responses`)
+is now the audited contract: **1.3.0**, 212 paths / 257 operations / 304 schemas,
+sha256 `b881367…`, 672,767 bytes.
 
-- `GET/PUT/DELETE /api/v1/artists/{id}/favorite`
-- `PUT/DELETE /api/v1/artists/{id}/rating`
-- `GET/PUT/DELETE /api/v1/releases/{id}/favorite`
-- `PUT/DELETE /api/v1/releases/{id}/rating`
-- `GET /api/v1/favorites/artists`
-- `GET /api/v1/ratings/{artists,releases,tracks}` with `minRating`, `maxRating`, `limit`, `cursor`
+`ArtistDetail`, `ReleaseDetail` and `TrackDetail` now each carry:
 
-The server stores these in `artist_favorite`, `artist_rating`, `release_favorite` and
-`release_rating`, independent from Track state. There is **no per-entity rating GET**; the
-client resolves a detail screen's rating through the bounded rated list and keeps an
-account-scoped index. Favorite state has a direct GET.
+```json
+"listenerState": {
+  "favorite": true,
+  "rating": 4,
+  "disliked": false,
+  "pinned": true
+}
+```
+
+`rating` is `null` when unrated. The state is resolved for the authenticated account;
+favorite, rating, dislike and pin are independent facts. The contract also exposes the
+per-entity `listener-state`, `favorite`, `rating`, `dislike` and `pin` resources, which
+the client uses for mutations and refresh.
 
 ### 16.2 App integration
 
-- API client methods and DTOs for both entities and lists.
-- `MusicCatalog`/`LiveMusicCatalog` expose entity listener state, mutations and
-  `favoriteArtists`; rated-list pages are cached per account.
-- Artist detail and release detail render a heart and 1–5 star row; clearing a rating uses
-  `DELETE`. Library → Favorites renders a hearted-Artist section above saved songs.
-- Unit API tests cover methods, paths, bodies, scopes and list filters; the deterministic
-  instrumentation server covers entity GET/PUT/DELETE and rated/favorite lists.
+- Artist, Release and Track DTOs parse the embedded `listenerState`.
+- Artist/Release detail load one response and render favorite, dislike, pin and 1–5 stars;
+  clearing a rating uses `DELETE`.
+- Now Playing renders the same four Track states; the track snapshot persists them.
+- Library → Favorites still renders the hearted-Artist section.
+- The previous `/ratings/artists` and `/ratings/releases` page scan was removed. Detail
+  opens no longer walk bounded rating lists to discover one entity's rating.
 
 ### 16.3 Live API evidence
 
-Against the running `melodee-dev` deployment with the real device credential:
+Against the rebuilt `melodee-dev` API reporting `1.3.0`:
 
-| Operation | Observation |
+| Request | Observation |
 |---|---|
-| Artist favorite | GET/PUT/DELETE returned `{artistId,favorite}`; `GET /favorites/artists` contained `18 Figures` |
-| Artist rating | PUT `{rating:4}` -> `/ratings/artists` contained rating 4; DELETE removed it |
-| Release favorite | GET/PUT/DELETE returned `{releaseId,favorite}` |
-| Release rating | PUT `{rating:3}` -> `/ratings/releases` contained rating 3; DELETE removed it |
+| `GET /artists/{id}?limit=1` | Artist detail contained `listenerState` |
+| Set artist dislike, pin and rating | Re-read detail returned `{favorite:true, rating:4, disliked:true, pinned:true}` |
+| `GET /releases/{id}` | Release detail contained `listenerState` |
+| Set release dislike, pin and rating | Re-read detail returned `{favorite:false, rating:3, disliked:true, pinned:true}` |
+| `GET /tracks/{id}` | Track detail contained `listenerState` |
+| Set track dislike and pin | Re-read detail returned `{favorite:true, rating:5, disliked:true, pinned:true}` |
 
-### 16.4 Live UI evidence (Pixel_9_Pro_XL AVD, API 37)
+### 16.4 Live UI evidence — physical Pixel 9 Pro XL, Android 17/API 37
 
-| Action | Observation |
+Physical device: Pixel 9 Pro XL, serial `45301FDAS000M0`, Android 17/API 37, connected over USB;
+debug build signed against the local development CA and pointed at `https://melodee.localhost:8443`.
+
+| Screen | Observation |
 |---|---|
-| Artist detail | Loaded with `Remove from favorites` and 4 filled stars |
-| Remove / re-add artist heart | UI switched to `Add to favorites` / `Remove from favorites`; `artist_favorite` row deleted / restored |
-| Clear / set artist rating | UI cleared all stars / restored four; `artist_rating` row deleted / set to 4 |
-| Release detail | Loaded with `Remove from favorites` and 3 filled stars |
-| Remove / re-add release heart | `release_favorite` row deleted / restored |
-| Clear / set release rating | `release_rating` row deleted / set to 3 |
-| Library → Favorites | Showed `Artists` section with `18 Figures` and `Songs` section with the three saved tracks |
+| Artist detail | `Remove from favorites`, `Remove dislike`, `Unpin` and four filled stars |
+| Release detail | `Remove from favorites`, `Remove dislike`, `Unpin` and three filled stars |
+| Release toggles | Dislike and pin switched to `Dislike` / `Pin`; heart cleared then restored; rating cleared then set back to 3; server rows matched each action |
+| Now Playing | `Remove from favorites`, `Remove dislike`, `Unpin` and five filled stars |
+| Track toggles | Dislike and pin cleared; server Track state became `disliked:false, pinned:false` |
+| Queue/playback | Album played from the physical device; the 4-track queue and streaming continued normally |
 
 ### 16.5 Gates
 
-- `MelodeeApiTest`: **70/70** app unit tests including the new entity API cases
-- `LiveMusicCatalogTest`: **7/7** on the emulator, including entity state/mutations
+- `:app:testDebugUnitTest`: **72/72** including embedded detail state, dislike and pin methods
+- `LiveMusicCatalogTest`: **7/7** on the emulator, including embedded state and mutations
 - Full `connectedDebugAndroidTest`: **21/21** on Pixel_9_Pro_XL AVD/API 37
+- Live phone UI: manual exercise on physical Pixel 9 Pro XL/API 37, as in §16.4
 - `:core:test`: **53/53**
 - `:app:lintDebug`: **0 errors, 34 warnings**
 - `:app:assembleDebug`: **PASS**
 
 ### 16.6 Limits
 
-- Live UI was verified on the standard Pixel_9_Pro_XL AVD, not a physical phone (the physical
-  Pixel was disconnected); the physical Samsung run predates this API revision.
-- The entity-rating GET gap is handled by a rated-list index; for an account with a very large
-  number of rated entities the first detail open may make several bounded page requests.
-- No entity dislike is offered; the server does not publish one.
+- The new controls were verified on a physical Pixel 9 Pro XL over USB. Android Auto was not
+  re-exercised with the new dislike/pin controls; the prior Auto run predates this UI addition.
+- Pinned and disliked state has no dedicated aggregate list in the UI; it is shown on the
+  entity detail and Now Playing screens.
+- The API contract is marked `feat(api)!` upstream; the Android client was updated in the
+  same change window and does not claim compatibility with pre-1.3.0 detail payloads.

@@ -69,12 +69,6 @@ class LiveMusicCatalog(
     private val nodeChains = HashMap<String, CursorChain>()
     private val searchChains = HashMap<String, SearchChain>()
 
-    private val ratedArtistCache = HashMap<String, Int>()
-    private var ratedArtistsLoaded = false
-    private val ratedReleaseCache = HashMap<String, Int>()
-    private var ratedReleasesLoaded = false
-    private val ratingIndexMutex = Mutex()
-
     private val homeArtwork = resourceArtwork(R.drawable.ic_auto_home)
     private val libraryArtwork = resourceArtwork(R.drawable.ic_auto_library)
     private val albumsArtwork = resourceArtwork(R.drawable.ic_auto_albums)
@@ -110,8 +104,6 @@ class LiveMusicCatalog(
             tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
             albumTracks.clear(); playlistTracks.clear()
             nodeChains.clear(); searchChains.clear()
-            ratedArtistCache.clear(); ratedArtistsLoaded = false
-            ratedReleaseCache.clear(); ratedReleasesLoaded = false
         }
     }
 
@@ -122,8 +114,6 @@ class LiveMusicCatalog(
             tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
             albumTracks.clear(); playlistTracks.clear()
             nodeChains.clear(); searchChains.clear()
-            ratedArtistCache.clear(); ratedArtistsLoaded = false
-            ratedReleaseCache.clear(); ratedReleasesLoaded = false
             scopeKey = key
         }
         val serverOrigin = OriginPolicy.normalize(live.serverId, allowInsecureLoopback).getOrElse {
@@ -437,7 +427,8 @@ class LiveMusicCatalog(
     }
 
     override suspend fun album(id: String): Album? {
-        knownAlbum(id)?.let { return it }
+        // Browse summaries do not carry the caller's listener state; always load
+        // the detail response before showing a collection.
         val ctx = context()
         val detail = session.authorized { _, token -> api.release(ctx.origin, token, id) }
         val album = detail.toAlbum(ctx.origin)
@@ -475,7 +466,7 @@ class LiveMusicCatalog(
     }
 
     override suspend fun artist(id: String): Artist? {
-        knownArtist(id)?.takeIf { it.releaseCount > 0 }?.let { return it }
+        // Browse summaries do not carry the caller's listener state.
         val ctx = context()
         val detail = session.authorized { _, token -> api.artist(ctx.origin, token, id) }
         return detail.toArtist(ctx.origin).also(::rememberArtist)
@@ -591,25 +582,9 @@ class LiveMusicCatalog(
         return ListenerState(
             favorite = dto.favorite,
             rating = (dto.rating ?: 0).coerceIn(0, 5),
+            disliked = dto.disliked,
+            pinned = dto.pinned,
         )
-    }
-
-    override suspend fun artistListenerState(artistId: String): ListenerState {
-        val ctx = context()
-        val favorite = session.authorized { _, token ->
-            api.artistFavorite(ctx.origin, token, artistId)
-        }.favorite
-        runCatching { ensureArtistRatings(ctx) }
-        return ListenerState(favorite, ratedArtistCache[artistId] ?: 0)
-    }
-
-    override suspend fun releaseListenerState(releaseId: String): ListenerState {
-        val ctx = context()
-        val favorite = session.authorized { _, token ->
-            api.releaseFavorite(ctx.origin, token, releaseId)
-        }.favorite
-        runCatching { ensureReleaseRatings(ctx) }
-        return ListenerState(favorite, ratedReleaseCache[releaseId] ?: 0)
     }
 
     override suspend fun favoriteArtists(cursor: String?, limit: Int): Page<Artist> {
@@ -619,44 +594,6 @@ class LiveMusicCatalog(
         }
         return page.mapPage { dto: ArtistDto ->
             dto.toArtist(ctx.origin).copy(favorite = true).also(::rememberArtist)
-        }
-    }
-
-    private suspend fun ensureArtistRatings(ctx: Ctx) {
-        if (ratedArtistsLoaded) return
-        ratingIndexMutex.withLock {
-            if (ratedArtistsLoaded) return@withLock
-            var cursor: String? = null
-            val seen = mutableSetOf<String>()
-            do {
-                val page = session.authorized { _, token ->
-                    api.ratedArtists(ctx.origin, token, MusicCatalog.MAX_LIMIT, cursor)
-                }
-                page.items.forEach { ratedArtistCache[it.id] = it.rating }
-                val next = page.nextCursor
-                if (next != null && !seen.add(next)) break
-                cursor = next
-            } while (cursor != null)
-            ratedArtistsLoaded = true
-        }
-    }
-
-    private suspend fun ensureReleaseRatings(ctx: Ctx) {
-        if (ratedReleasesLoaded) return
-        ratingIndexMutex.withLock {
-            if (ratedReleasesLoaded) return@withLock
-            var cursor: String? = null
-            val seen = mutableSetOf<String>()
-            do {
-                val page = session.authorized { _, token ->
-                    api.ratedReleases(ctx.origin, token, MusicCatalog.MAX_LIMIT, cursor)
-                }
-                page.items.forEach { ratedReleaseCache[it.id] = it.rating }
-                val next = page.nextCursor
-                if (next != null && !seen.add(next)) break
-                cursor = next
-            } while (cursor != null)
-            ratedReleasesLoaded = true
         }
     }
 
@@ -682,6 +619,72 @@ class LiveMusicCatalog(
         }
     }
 
+    override suspend fun setArtistDislike(artistId: String, disliked: Boolean) {
+        val ctx = context()
+        session.authorized { _, token ->
+            if (disliked) api.setArtistDislike(ctx.origin, token, artistId)
+            else api.clearArtistDislike(ctx.origin, token, artistId)
+        }
+        synchronized(this) {
+            artistsById[artistId]?.let { artistsById[artistId] = it.copy(disliked = disliked) }
+        }
+    }
+
+    override suspend fun setReleaseDislike(releaseId: String, disliked: Boolean) {
+        val ctx = context()
+        session.authorized { _, token ->
+            if (disliked) api.setReleaseDislike(ctx.origin, token, releaseId)
+            else api.clearReleaseDislike(ctx.origin, token, releaseId)
+        }
+        synchronized(this) {
+            albumsById[releaseId]?.let { albumsById[releaseId] = it.copy(disliked = disliked) }
+        }
+    }
+
+    override suspend fun setTrackDislike(trackId: String, disliked: Boolean) {
+        val ctx = context()
+        session.authorized { _, token ->
+            if (disliked) api.setTrackDislike(ctx.origin, token, trackId)
+            else api.clearTrackDislike(ctx.origin, token, trackId)
+        }
+        synchronized(this) {
+            tracksById[trackId]?.let { tracksById[trackId] = it.copy(disliked = disliked) }
+        }
+    }
+
+    override suspend fun setArtistPin(artistId: String, pinned: Boolean) {
+        val ctx = context()
+        val state = session.authorized { _, token ->
+            if (pinned) api.setArtistPin(ctx.origin, token, artistId)
+            else api.clearArtistPin(ctx.origin, token, artistId)
+        }
+        synchronized(this) {
+            artistsById[artistId]?.let { artistsById[artistId] = it.copy(pinned = state.pinned) }
+        }
+    }
+
+    override suspend fun setReleasePin(releaseId: String, pinned: Boolean) {
+        val ctx = context()
+        val state = session.authorized { _, token ->
+            if (pinned) api.setReleasePin(ctx.origin, token, releaseId)
+            else api.clearReleasePin(ctx.origin, token, releaseId)
+        }
+        synchronized(this) {
+            albumsById[releaseId]?.let { albumsById[releaseId] = it.copy(pinned = state.pinned) }
+        }
+    }
+
+    override suspend fun setTrackPin(trackId: String, pinned: Boolean) {
+        val ctx = context()
+        val state = session.authorized { _, token ->
+            if (pinned) api.setTrackPin(ctx.origin, token, trackId)
+            else api.clearTrackPin(ctx.origin, token, trackId)
+        }
+        synchronized(this) {
+            tracksById[trackId]?.let { tracksById[trackId] = it.copy(pinned = state.pinned) }
+        }
+    }
+
     override suspend fun setArtistRating(artistId: String, rating: Int) {
         require(rating in 0..5)
         val ctx = context()
@@ -690,7 +693,6 @@ class LiveMusicCatalog(
             else api.setArtistRating(ctx.origin, token, artistId, rating)
         }
         synchronized(this) {
-            if (rating == 0) ratedArtistCache.remove(artistId) else ratedArtistCache[artistId] = rating
             artistsById[artistId]?.let { artistsById[artistId] = it.copy(rating = rating) }
         }
     }
@@ -703,7 +705,6 @@ class LiveMusicCatalog(
             else api.setReleaseRating(ctx.origin, token, releaseId, rating)
         }
         synchronized(this) {
-            if (rating == 0) ratedReleaseCache.remove(releaseId) else ratedReleaseCache[releaseId] = rating
             albumsById[releaseId]?.let { albumsById[releaseId] = it.copy(rating = rating) }
         }
     }

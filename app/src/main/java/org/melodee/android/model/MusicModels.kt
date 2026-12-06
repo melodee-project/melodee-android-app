@@ -33,6 +33,8 @@ data class Track(
     val editorialRevision: Long = 0,
     val favorite: Boolean = false,
     val rating: Int = 0,
+    val disliked: Boolean = false,
+    val pinned: Boolean = false,
 ) {
     init {
         require(id.isNotBlank() && title.isNotBlank())
@@ -58,6 +60,8 @@ data class Album(
     val revision: Long = 0,
     val favorite: Boolean = false,
     val rating: Int = 0,
+    val disliked: Boolean = false,
+    val pinned: Boolean = false,
 )
 
 data class Artist(
@@ -68,6 +72,8 @@ data class Artist(
     val trackCreditCount: Int,
     val favorite: Boolean = false,
     val rating: Int = 0,
+    val disliked: Boolean = false,
+    val pinned: Boolean = false,
 )
 
 data class Playlist(
@@ -140,4 +146,6 @@ data class PlaybackSnapshot(
 data class ListenerState(
     val favorite: Boolean = false,
     val rating: Int = 0,
+    val disliked: Boolean = false,
+    val pinned: Boolean = false,
 )

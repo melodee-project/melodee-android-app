@@ -12,9 +12,16 @@
     "playable": true,
     "streamUrl": "/api/v1/tracks/<track-public-id>/stream?asset=<asset-public-id>"
   },
-  "genres": ["Ambient"],
+  "genres": [
+    "Ambient"
+  ],
   "credits": [
-    { "artistId": "<artist-public-id>", "artistName": "Aurora", "role": "performer", "position": 1 }
+    {
+      "artistId": "<artist-public-id>",
+      "artistName": "Aurora",
+      "role": "performer",
+      "position": 1
+    }
   ],
   "memberships": [
     {
@@ -28,5 +35,11 @@
     }
   ],
   "membershipTotal": 1,
-  "membershipsTruncated": false
+  "membershipsTruncated": false,
+  "listenerState": {
+    "favorite": true,
+    "rating": 5,
+    "disliked": false,
+    "pinned": false
+  }
 }

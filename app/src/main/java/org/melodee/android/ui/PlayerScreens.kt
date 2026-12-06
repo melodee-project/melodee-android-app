@@ -66,9 +66,22 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
                 )
             }
             val liked = track.id in favoriteIds
-            IconButton(onClick = { vm.favorite(track.id) }) {
-                Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    if (liked) "Remove from favorites" else "Add to favorites", tint = if (liked) Accent else SoftWhite)
+            Row {
+                IconButton(onClick = { vm.favorite(track.id) }) {
+                    Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        if (liked) "Remove from favorites" else "Add to favorites",
+                        tint = if (liked) Accent else SoftWhite)
+                }
+                IconButton(onClick = { vm.dislikeTrack(track.id) }) {
+                    Icon(Icons.Rounded.ThumbDown,
+                        if (track.disliked) "Remove dislike" else "Dislike",
+                        tint = if (track.disliked) SoftWhite else Muted)
+                }
+                IconButton(onClick = { vm.pinTrack(track.id) }) {
+                    Icon(Icons.Rounded.PushPin,
+                        if (track.pinned) "Unpin" else "Pin",
+                        tint = if (track.pinned) Accent else Muted)
+                }
             }
         }
         Spacer(Modifier.height(8.dp))

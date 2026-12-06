@@ -207,6 +207,7 @@ data class ArtistDetailDto(
     val releases: ListDto<ReleaseDto> = ListDto(),
     @Serializable(with = FlexibleLongSerializer::class) val releaseCount: Long = 0,
     @Serializable(with = FlexibleLongSerializer::class) val trackCreditCount: Long = 0,
+    val listenerState: ListenerStateDto? = null,
 )
 
 @Serializable
@@ -252,6 +253,7 @@ data class ReleaseDetailDto(
     @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
     val mainArtist: ArtistDto = ArtistDto(),
     val tracks: List<MembershipDto> = emptyList(),
+    val listenerState: ListenerStateDto? = null,
 )
 
 @Serializable
@@ -298,6 +300,7 @@ data class TrackDetailDto(
     val memberships: List<TrackMembershipDto> = emptyList(),
     @Serializable(with = FlexibleLongSerializer::class) val membershipTotal: Long = 0,
     val membershipsTruncated: Boolean = false,
+    val listenerState: ListenerStateDto? = null,
 )
 
 @Serializable
@@ -323,10 +326,11 @@ data class SearchCursorsDto(
 // ---------------------------------------------------------------------------
 
 @Serializable
-data class TrackListenerStateDto(
+data class ListenerStateDto(
     val favorite: Boolean = false,
     val rating: Int? = null,
     val disliked: Boolean = false,
+    val pinned: Boolean = false,
 )
 
 @Serializable
@@ -337,6 +341,15 @@ data class ArtistFavoriteDto(val artistId: String = "", val favorite: Boolean = 
 
 @Serializable
 data class ReleaseFavoriteDto(val releaseId: String = "", val favorite: Boolean = false)
+
+@Serializable
+data class ArtistPinDto(val artistId: String = "", val pinned: Boolean = false)
+
+@Serializable
+data class ReleasePinDto(val releaseId: String = "", val pinned: Boolean = false)
+
+@Serializable
+data class TrackPinDto(val trackId: String = "", val pinned: Boolean = false)
 
 @Serializable
 data class RatedArtistDto(

@@ -479,6 +479,20 @@ fun CollectionScreen(
                             tint = if (album.favorite) Accent else SoftWhite,
                         )
                     }
+                    IconButton(onClick = { vm.dislikeAlbum(album.id) }) {
+                        Icon(
+                            Icons.Rounded.ThumbDown,
+                            if (album.disliked) "Remove dislike" else "Dislike",
+                            tint = if (album.disliked) SoftWhite else Muted,
+                        )
+                    }
+                    IconButton(onClick = { vm.pinAlbum(album.id) }) {
+                        Icon(
+                            Icons.Rounded.PushPin,
+                            if (album.pinned) "Unpin" else "Pin",
+                            tint = if (album.pinned) Accent else Muted,
+                        )
+                    }
                 }
                 Button(
                     onClick = { if (playlist) vm.playPlaylist(id) else vm.playAlbum(id) },
@@ -537,12 +551,28 @@ fun ArtistScreen(
                             color = Muted, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
-                    IconButton(onClick = { vm.favoriteArtist(artist.id) }) {
-                        Icon(
-                            if (artist.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            if (artist.favorite) "Remove from favorites" else "Add to favorites",
-                            tint = if (artist.favorite) Accent else SoftWhite,
-                        )
+                    Row {
+                        IconButton(onClick = { vm.favoriteArtist(artist.id) }) {
+                            Icon(
+                                if (artist.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                if (artist.favorite) "Remove from favorites" else "Add to favorites",
+                                tint = if (artist.favorite) Accent else SoftWhite,
+                            )
+                        }
+                        IconButton(onClick = { vm.dislikeArtist(artist.id) }) {
+                            Icon(
+                                Icons.Rounded.ThumbDown,
+                                if (artist.disliked) "Remove dislike" else "Dislike",
+                                tint = if (artist.disliked) SoftWhite else Muted,
+                            )
+                        }
+                        IconButton(onClick = { vm.pinArtist(artist.id) }) {
+                            Icon(
+                                Icons.Rounded.PushPin,
+                                if (artist.pinned) "Unpin" else "Pin",
+                                tint = if (artist.pinned) Accent else Muted,
+                            )
+                        }
                     }
                 }
                 RatingRow(artist.rating, { vm.rateArtist(artist.id, it) })

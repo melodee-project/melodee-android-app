@@ -125,6 +125,7 @@ class MelodeeApiTest {
         server.enqueue(json("""
             {"id":"release-1","title":"Album","kind":"real","classification":"studio","originalYear":1999,
              "revision":2,"mainArtist":{"id":"artist-1","name":"Artist"},
+             "listenerState":{"favorite":true,"rating":3,"disliked":false,"pinned":true},
              "tracks":[
                {"id":"m-1","discNumber":1,"position":1,"isAddition":false,"track":{"id":"t-1","title":"One"}},
                {"id":"m-2","discNumber":1,"position":2,"isAddition":false,"displayTitle":"Two (edit)","track":{"id":"t-2","title":"Two"}}]}
@@ -134,6 +135,23 @@ class MelodeeApiTest {
         assertEquals(listOf("t-1", "t-2"), detail.tracks.map { it.track.id })
         assertEquals("Two (edit)", detail.tracks[1].displayTitle)
         assertEquals(2, detail.tracks[1].position)
+        assertEquals(3, detail.listenerState?.rating)
+        assertTrue(detail.listenerState?.favorite == true)
+        assertTrue(detail.listenerState?.pinned == true)
+    }
+
+    @Test fun `artist detail parses embedded listener state`() = runTest {
+        server.enqueue(json("""
+            {"id":"artist-1","name":"Aurora","kind":"group","revision":2,"aliases":[],
+             "releases":{"items":[],"nextCursor":null},"releaseCount":0,"trackCreditCount":0,
+             "listenerState":{"favorite":true,"rating":5,"disliked":false,"pinned":false}}
+        """))
+        val detail = api.artist(origin, "token", "artist-1")
+        assertEquals("artist-1", detail.id)
+        assertEquals(5, detail.listenerState?.rating)
+        assertTrue(detail.listenerState?.favorite == true)
+        assertTrue(detail.listenerState?.disliked == false)
+        assertTrue(detail.listenerState?.pinned == false)
     }
 
     @Test fun `search is a get with q type limit and cursor`() = runTest {
@@ -161,7 +179,8 @@ class MelodeeApiTest {
              "genres":["Rock"],"credits":[{"artistId":"artist-1","artistName":"Artist","role":"performer","position":1}],
              "memberships":[{"id":"m-1","releaseId":"release-1","releaseTitle":"Album","releaseKind":"real",
                              "discNumber":1,"position":4,"isAddition":false}],
-             "membershipTotal":1,"membershipsTruncated":false}
+             "membershipTotal":1,"membershipsTruncated":false,
+             "listenerState":{"favorite":true,"rating":4,"disliked":false,"pinned":true}}
         """))
         val detail = api.track(origin, "token", "track-1")
         assertEquals("asset-1", detail.preferredAsset?.id)
@@ -169,6 +188,8 @@ class MelodeeApiTest {
         assertEquals("flac", detail.preferredAsset?.format)
         assertEquals(1, detail.credits.size)
         assertEquals("release-1", detail.memberships.first().releaseId)
+        assertEquals(4, detail.listenerState?.rating)
+        assertTrue(detail.listenerState?.pinned == true)
     }
 
     @Test fun `favorite mutations are idempotent put and delete`() = runTest {
@@ -300,6 +321,38 @@ class MelodeeApiTest {
         assertEquals("DELETE", request.method)
         assertEquals("/api/v1/auth/automation-tokens/self", request.path)
         assertEquals("Bearer token", request.getHeader("Authorization"))
+    }
+
+    @Test fun `dislike and pin mutations use entity resources`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setArtistDislike(origin, "token", "artist-1")
+        var request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/api/v1/artists/artist-1/dislike", request.path)
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.clearArtistDislike(origin, "token", "artist-1")
+        assertEquals("DELETE", server.takeRequest().method)
+
+        server.enqueue(json("""{"artistId":"artist-1","pinned":true}"""))
+        assertTrue(api.setArtistPin(origin, "token", "artist-1").pinned)
+        assertEquals("/api/v1/artists/artist-1/pin", server.takeRequest().path)
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setReleaseDislike(origin, "token", "release-1")
+        assertEquals("/api/v1/releases/release-1/dislike", server.takeRequest().path)
+
+        server.enqueue(json("""{"releaseId":"release-1","pinned":false}"""))
+        assertFalse(api.clearReleasePin(origin, "token", "release-1").pinned)
+        assertEquals("/api/v1/releases/release-1/pin", server.takeRequest().path)
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setTrackDislike(origin, "token", "track-1")
+        assertEquals("/api/v1/tracks/track-1/dislike", server.takeRequest().path)
+
+        server.enqueue(json("""{"trackId":"track-1","pinned":true}"""))
+        assertTrue(api.setTrackPin(origin, "token", "track-1").pinned)
+        assertEquals("/api/v1/tracks/track-1/pin", server.takeRequest().path)
     }
 
     @Test fun `artist and release favorites use their canonical entity routes`() = runTest {

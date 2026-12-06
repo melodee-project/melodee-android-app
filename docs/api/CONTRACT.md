@@ -77,7 +77,7 @@ and must serve the Auth UI approval page at `{MELODEE_PUBLIC_BASE_URL}/auth/devi
 | `catalog.read` | releases, artists, tracks, search, favorites list, artwork, stream |
 | `catalog.favorite.write` | `PUT`/`DELETE /api/v1/{tracks\|artists\|releases}/{id}/favorite` |
 | `listener.read` | listener state, history, recently played, playlists |
-| `listener.write` | Track/Artist/Release ratings and Track dislike |
+| `listener.write` | Track/Artist/Release ratings, dislikes and pins |
 | `playback.report` | `POST /api/v1/plays` |
 
 ### Rotating interactive sessions
@@ -140,9 +140,9 @@ page 3 after pages 1–2 costs exactly one request and the library is never fetc
 | User-facing term | Server entity | Notes |
 |---|---|---|
 | Album | **Release** | `ReleaseDto {id,title,kind,classification,originalYear,revision,mainArtist}` |
-| Album detail | `ReleaseDetail` | Ordered `tracks[]` of `MembershipDto {id,discNumber,position,isAddition,displayTitle?,track{id,title}}`. Complete and unpaginated; order is `(disc,position,id)`; duplicate tracks are legal and identity is the membership id. |
-| Song | **Track** | `TrackDto {id,title,durationMs?,favorite}` in lists; `TrackDetail` adds `preferredAsset`, genres, credits and bounded memberships. |
-| Artist | Artist | List items are `{id,name}` only; detail adds `kind`, `aliases`, a bounded nested release page and real counts. |
+| Album detail | `ReleaseDetail` | Ordered `tracks[]` of `MembershipDto {id,discNumber,position,isAddition,displayTitle?,track{id,title}}`. Complete and unpaginated; order is `(disc,position,id)`; duplicate tracks are legal and identity is the membership id. Carries account-scoped `listenerState`. |
+| Song | **Track** | `TrackDto {id,title,durationMs?,favorite}` in lists; `TrackDetail` adds `preferredAsset`, genres, credits, bounded memberships and account-scoped `listenerState`. |
+| Artist | Artist | List items are `{id,name}` only; detail adds `kind`, `aliases`, a bounded nested release page, real counts and account-scoped `listenerState`. |
 
 User-facing copy keeps "album" and "song"; identities are Releases and Tracks.
 
@@ -206,12 +206,13 @@ disk) separate from the audio cache, and attaches the current credential only to
 
 ## 9. Unsupported controls
 
-Implemented against the 1.2.0 listener routes: Artist/Release favorites and 1–5 ratings,
-hearted-Artist listing and rated-entity listing. Removing a rating uses `DELETE` (0 is not a
-valid stored rating). The client resolves Artist/Release ratings from the bounded rated lists
-because the contract has no per-entity rating GET. Removed rather than faked: username/password
-and Google sign-in (no usable Android workflow), server-side queue (does not exist), offline
-metadata mirror (removed in database v3), playlist mutation (never implemented).
+Artist, Release and Track detail responses embed the authenticated caller's
+`listenerState` — `{favorite, rating?, disliked, pinned}`. The 1.3.0 contract also
+provides per-entity favorite, rating, dislike, pin and listener-state resources.
+Removing a rating uses `DELETE` (0 is not a valid stored rating). Removed rather than
+faked: username/password and Google sign-in (no usable Android workflow), server-side queue
+(does not exist), offline metadata mirror (removed in database v3), playlist mutation
+(never implemented).
 See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 
 ## 10. Not qualified

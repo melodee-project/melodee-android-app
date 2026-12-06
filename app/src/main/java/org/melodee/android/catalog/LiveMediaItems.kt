@@ -29,6 +29,8 @@ object LiveMediaItems {
     private const val KEY_REVISION = "melodee.revision"
     private const val KEY_FAVORITE = "melodee.favorite"
     private const val KEY_RATING = "melodee.rating"
+    private const val KEY_DISLIKED = "melodee.disliked"
+    private const val KEY_PINNED = "melodee.pinned"
 
     fun mediaItem(track: Track, identity: StreamIdentity): MediaItem = MediaItem.Builder()
         .setMediaId(MEDIA_ID_PREFIX + track.id)
@@ -54,6 +56,8 @@ object LiveMediaItems {
                     putLong(KEY_REVISION, track.editorialRevision)
                     putBoolean(KEY_FAVORITE, track.favorite)
                     putInt(KEY_RATING, track.rating)
+                    putBoolean(KEY_DISLIKED, track.disliked)
+                    putBoolean(KEY_PINNED, track.pinned)
                 })
                 .build(),
         )
@@ -83,6 +87,8 @@ object LiveMediaItems {
             editorialRevision = extras?.getLong(KEY_REVISION, 0L) ?: 0L,
             favorite = extras?.getBoolean(KEY_FAVORITE, false) ?: false,
             rating = (extras?.getInt(KEY_RATING, 0) ?: 0).coerceIn(0, 5),
+            disliked = extras?.getBoolean(KEY_DISLIKED, false) ?: false,
+            pinned = extras?.getBoolean(KEY_PINNED, false) ?: false,
         )
     }
 }

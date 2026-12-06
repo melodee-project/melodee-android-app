@@ -78,12 +78,6 @@ interface MusicCatalog {
     /** Server-authoritative favourite/rating state for one Track. */
     suspend fun listenerState(trackId: String): ListenerState
 
-    /** Server-authoritative favourite/rating state for one Artist. */
-    suspend fun artistListenerState(artistId: String): ListenerState
-
-    /** Server-authoritative favourite/rating state for one Release. */
-    suspend fun releaseListenerState(releaseId: String): ListenerState
-
     /** Idempotent Track favourite mutation for the authenticated account. */
     suspend fun setFavorite(trackId: String, favorite: Boolean)
 
@@ -92,6 +86,24 @@ interface MusicCatalog {
 
     /** Idempotent Release favourite mutation. */
     suspend fun setReleaseFavorite(releaseId: String, favorite: Boolean)
+
+    /** Idempotent Artist dislike mutation. */
+    suspend fun setArtistDislike(artistId: String, disliked: Boolean)
+
+    /** Idempotent Release dislike mutation. */
+    suspend fun setReleaseDislike(releaseId: String, disliked: Boolean)
+
+    /** Idempotent Track dislike mutation. */
+    suspend fun setTrackDislike(trackId: String, disliked: Boolean)
+
+    /** Idempotent Artist pin mutation. */
+    suspend fun setArtistPin(artistId: String, pinned: Boolean)
+
+    /** Idempotent Release pin mutation. */
+    suspend fun setReleasePin(releaseId: String, pinned: Boolean)
+
+    /** Idempotent Track pin mutation. */
+    suspend fun setTrackPin(trackId: String, pinned: Boolean)
 
     /** Sets a 1-5 rating, or clears it when [rating] is 0. */
     suspend fun setTrackRating(trackId: String, rating: Int)

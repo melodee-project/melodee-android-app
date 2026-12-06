@@ -93,6 +93,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var activeCatalog: MusicCatalog = container.liveCatalog
     private val trackRatingOverrides = mutableMapOf<String, Int>()
     private val favoriteOverrides = mutableMapOf<String, Boolean>()
+    private val dislikedOverrides = mutableMapOf<String, Boolean>()
+    private val pinnedOverrides = mutableMapOf<String, Boolean>()
     private val listenerStateLoaded = mutableSetOf<String>()
 
     val settings = app.preferences.settings.stateIn(
@@ -160,6 +162,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             container.accountFlow.distinctUntilChanged().collect {
                 trackRatingOverrides.clear()
                 favoriteOverrides.clear()
+                dislikedOverrides.clear()
+                pinnedOverrides.clear()
                 listenerStateLoaded.clear()
                 reloadLibrary()
             }
@@ -321,6 +325,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         fun withListenerState(track: Track): Track = track.copy(
             rating = trackRatingOverrides[track.id] ?: track.rating,
             favorite = favoriteOverrides[track.id] ?: track.favorite,
+            disliked = dislikedOverrides[track.id] ?: track.disliked,
+            pinned = pinnedOverrides[track.id] ?: track.pinned,
         )
         val current = player.currentMediaItem?.let(catalog::trackFromMediaItem)?.let(::withListenerState)
         val queue = (0 until player.mediaItemCount).mapNotNull { index ->
@@ -427,6 +433,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (!trackRatingOverrides.containsKey(trackId)) {
                     trackRatingOverrides[trackId] = state.rating
                 }
+                if (!dislikedOverrides.containsKey(trackId)) {
+                    dislikedOverrides[trackId] = state.disliked
+                }
+                if (!pinnedOverrides.containsKey(trackId)) {
+                    pinnedOverrides[trackId] = state.pinned
+                }
                 update()
             } else {
                 kotlinx.coroutines.delay(5_000)
@@ -472,6 +484,36 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun dislikeArtist(artistId: String) {
+        val artist = mutableLibrary.value.selectedArtist?.takeIf { it.id == artistId } ?: return
+        viewModelScope.launch {
+            val target = !artist.disliked
+            runCatching { activeCatalog.setArtistDislike(artistId, target) }
+                .onSuccess {
+                    mutableLibrary.value = mutableLibrary.value.copy(
+                        selectedArtist = mutableLibrary.value.selectedArtist
+                            ?.takeIf { it.id == artistId }?.copy(disliked = target),
+                    )
+                }
+                .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
+        }
+    }
+
+    fun pinArtist(artistId: String) {
+        val artist = mutableLibrary.value.selectedArtist?.takeIf { it.id == artistId } ?: return
+        viewModelScope.launch {
+            val target = !artist.pinned
+            runCatching { activeCatalog.setArtistPin(artistId, target) }
+                .onSuccess {
+                    mutableLibrary.value = mutableLibrary.value.copy(
+                        selectedArtist = mutableLibrary.value.selectedArtist
+                            ?.takeIf { it.id == artistId }?.copy(pinned = target),
+                    )
+                }
+                .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
+        }
+    }
+
     fun favoriteAlbum(albumId: String) {
         val album = mutableLibrary.value.selectedAlbum?.takeIf { it.id == albumId } ?: return
         viewModelScope.launch {
@@ -482,6 +524,62 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         selectedAlbum = mutableLibrary.value.selectedAlbum
                             ?.takeIf { it.id == albumId }?.copy(favorite = target),
                     )
+                }
+                .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
+        }
+    }
+
+    fun dislikeAlbum(albumId: String) {
+        val album = mutableLibrary.value.selectedAlbum?.takeIf { it.id == albumId } ?: return
+        viewModelScope.launch {
+            val target = !album.disliked
+            runCatching { activeCatalog.setReleaseDislike(albumId, target) }
+                .onSuccess {
+                    mutableLibrary.value = mutableLibrary.value.copy(
+                        selectedAlbum = mutableLibrary.value.selectedAlbum
+                            ?.takeIf { it.id == albumId }?.copy(disliked = target),
+                    )
+                }
+                .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
+        }
+    }
+
+    fun pinAlbum(albumId: String) {
+        val album = mutableLibrary.value.selectedAlbum?.takeIf { it.id == albumId } ?: return
+        viewModelScope.launch {
+            val target = !album.pinned
+            runCatching { activeCatalog.setReleasePin(albumId, target) }
+                .onSuccess {
+                    mutableLibrary.value = mutableLibrary.value.copy(
+                        selectedAlbum = mutableLibrary.value.selectedAlbum
+                            ?.takeIf { it.id == albumId }?.copy(pinned = target),
+                    )
+                }
+                .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
+        }
+    }
+
+    fun dislikeTrack(trackId: String) {
+        val track = mutableState.value.current?.takeIf { it.id == trackId } ?: return
+        viewModelScope.launch {
+            val target = !track.disliked
+            runCatching { activeCatalog.setTrackDislike(trackId, target) }
+                .onSuccess {
+                    dislikedOverrides[trackId] = target
+                    update()
+                }
+                .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
+        }
+    }
+
+    fun pinTrack(trackId: String) {
+        val track = mutableState.value.current?.takeIf { it.id == trackId } ?: return
+        viewModelScope.launch {
+            val target = !track.pinned
+            runCatching { activeCatalog.setTrackPin(trackId, target) }
+                .onSuccess {
+                    pinnedOverrides[trackId] = target
+                    update()
                 }
                 .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
         }
@@ -660,15 +758,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val album = activeCatalog.album(id) ?: throw IllegalStateException("Album not found")
                 val tracks = activeCatalog.albumTracks(id)
-                val listener = runCatching { activeCatalog.releaseListenerState(id) }.getOrNull()
                 mutableLibrary.value = mutableLibrary.value.copy(
                     // A release summary cached from a browse page may not know its
                     // membership count; the complete detail is authoritative.
                     selectedAlbum = album.copy(
                         trackCount = tracks.size,
                         trackIds = tracks.map(Track::id),
-                        favorite = listener?.favorite ?: album.favorite,
-                        rating = listener?.rating ?: album.rating,
                     ),
                     selectedAlbumTracks = tracks,
                     selectionLoading = false, selectionError = null,
@@ -719,13 +814,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
             try {
                 val artist = activeCatalog.artist(id) ?: throw IllegalStateException("Artist not found")
-                val listener = runCatching { activeCatalog.artistListenerState(id) }.getOrNull()
                 mutableLibrary.value = mutableLibrary.value.copy(
-                    selectedArtist = artist.copy(
-                        favorite = listener?.favorite ?: artist.favorite,
-                        rating = listener?.rating ?: artist.rating,
-                    ),
-                    selectionLoading = false, selectionError = null,
+                    selectedArtist = artist, selectionLoading = false, selectionError = null,
                 )
                 val generation = System.nanoTime()
                 artistReleasePager.begin(generation)

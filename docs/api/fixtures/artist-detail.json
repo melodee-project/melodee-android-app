@@ -1,0 +1,30 @@
+{
+  "_note": "GET /api/v1/artists/{id}. listenerState is account-scoped and independent of catalog fields.",
+  "id": "<artist-public-id>",
+  "name": "Aurora",
+  "kind": "group",
+  "revision": 2,
+  "aliases": [],
+  "releases": {
+    "items": [
+      {
+        "id": "<release-public-id>",
+        "title": "Northern Lights",
+        "kind": "real",
+        "classification": "studio",
+        "originalYear": 2021,
+        "revision": 3,
+        "mainArtist": { "id": "<artist-public-id>", "name": "Aurora" }
+      }
+    ],
+    "nextCursor": null
+  },
+  "releaseCount": 1,
+  "trackCreditCount": 2,
+  "listenerState": {
+    "favorite": true,
+    "rating": 4,
+    "disliked": false,
+    "pinned": true
+  }
+}
