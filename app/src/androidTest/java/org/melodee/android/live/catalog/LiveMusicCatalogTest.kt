@@ -113,6 +113,12 @@ class LiveMusicCatalogTest {
         assertTrue(uri.contains("sid="))
 
         assertEquals(listOf("track-1", "track-2"), catalog.expandSelection("live:album:release-1"))
+        // Android Auto hands over one row; its media metadata carries the album id,
+        // so the resulting queue must still be the whole release.
+        assertEquals(listOf("track-1", "track-2"), catalog.expandSelectionFor(items[1]))
+        val listenerState = catalog.listenerState("track-1")
+        assertFalse(listenerState.favorite)
+        assertEquals(0, listenerState.rating)
         assertNotNull(catalog.item("live:album:release-1"))
     }
 
@@ -145,6 +151,44 @@ class LiveMusicCatalogTest {
         val paths = synchronized(server.requests) { server.requests.toList() }
         assertTrue(paths.contains("PUT /api/v1/tracks/track-1/favorite"))
         assertTrue(paths.contains("DELETE /api/v1/tracks/track-1/favorite"))
+    }
+
+    @Test fun artistAndReleaseListenerStateAndMutations() = runBlocking {
+        signIn()
+        val artistState = catalog.artistListenerState("artist-1")
+        assertEquals(4, artistState.rating)
+        assertFalse(artistState.favorite)
+        val releaseState = catalog.releaseListenerState("release-1")
+        assertEquals(3, releaseState.rating)
+        assertFalse(releaseState.favorite)
+
+        catalog.setArtistFavorite("artist-1", true)
+        catalog.setArtistFavorite("artist-1", false)
+        catalog.setArtistRating("artist-1", 5)
+        catalog.setArtistRating("artist-1", 0)
+        catalog.setReleaseFavorite("release-1", true)
+        catalog.setReleaseFavorite("release-1", false)
+        catalog.setReleaseRating("release-1", 2)
+        catalog.setReleaseRating("release-1", 0)
+
+        val favoriteArtists = catalog.favoriteArtists()
+        assertEquals(listOf("artist-1"), favoriteArtists.items.map { it.id })
+        assertTrue(favoriteArtists.items.single().favorite)
+
+        val paths = synchronized(server.requests) { server.requests.toList() }
+        assertTrue(paths.contains("GET /api/v1/artists/artist-1/favorite"))
+        assertTrue(paths.contains("PUT /api/v1/artists/artist-1/favorite"))
+        assertTrue(paths.contains("DELETE /api/v1/artists/artist-1/favorite"))
+        assertTrue(paths.contains("PUT /api/v1/artists/artist-1/rating"))
+        assertTrue(paths.contains("DELETE /api/v1/artists/artist-1/rating"))
+        assertTrue(paths.contains("GET /api/v1/ratings/artists"))
+        assertTrue(paths.contains("GET /api/v1/favorites/artists"))
+        assertTrue(paths.contains("GET /api/v1/releases/release-1/favorite"))
+        assertTrue(paths.contains("PUT /api/v1/releases/release-1/favorite"))
+        assertTrue(paths.contains("DELETE /api/v1/releases/release-1/favorite"))
+        assertTrue(paths.contains("PUT /api/v1/releases/release-1/rating"))
+        assertTrue(paths.contains("DELETE /api/v1/releases/release-1/rating"))
+        assertTrue(paths.contains("GET /api/v1/ratings/releases"))
     }
 
     @Test fun queueSnapshotRoundTripKeepsStableIdentityWithoutTransportUrls() = runBlocking {

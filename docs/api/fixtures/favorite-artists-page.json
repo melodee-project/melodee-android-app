@@ -1,0 +1,10 @@
+{
+  "_note": "GET /api/v1/favorites/artists?limit&cursor. Bounded public-id cursor page of hearted, non-retired Artists.",
+  "items": [
+    {
+      "id": "<artist-public-id>",
+      "name": "<artist-name>"
+    }
+  ],
+  "nextCursor": null
+}

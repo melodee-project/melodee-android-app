@@ -1,7 +1,7 @@
 {
   "_note": "GET /api/v1/capabilities (authenticated). The play policy is authoritative on the server.",
   "apiVersion": "v1",
-  "serverVersion": "1.1.0",
+  "serverVersion": "1.2.0",
   "authentication": ["bearer", "cookie"],
   "maxPageSize": 100,
   "rangeStreaming": true,

@@ -73,6 +73,30 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
                 method == "PUT" && path == "/api/v1/tracks/track-1/rating" -> MockResponse().setResponseCode(204)
                 method == "DELETE" && path == "/api/v1/tracks/track-1/rating" -> MockResponse().setResponseCode(204)
 
+                method == "GET" && path == "/api/v1/artists/artist-1/favorite" ->
+                    json("""{"artistId":"artist-1","favorite":false}""")
+                method == "PUT" && path == "/api/v1/artists/artist-1/favorite" ->
+                    json("""{"artistId":"artist-1","favorite":true}""")
+                method == "DELETE" && path == "/api/v1/artists/artist-1/favorite" ->
+                    json("""{"artistId":"artist-1","favorite":false}""")
+                method == "PUT" && path == "/api/v1/artists/artist-1/rating" -> MockResponse().setResponseCode(204)
+                method == "DELETE" && path == "/api/v1/artists/artist-1/rating" -> MockResponse().setResponseCode(204)
+                method == "GET" && path == "/api/v1/favorites/artists" ->
+                    json("""{"items":[{"id":"artist-1","name":"Aurora"}],"nextCursor":null}""")
+                method == "GET" && path == "/api/v1/ratings/artists" ->
+                    json("""{"items":[{"id":"artist-1","name":"Aurora","rating":4,"ratedAtMillis":1}],"nextCursor":null}""")
+
+                method == "GET" && path == "/api/v1/releases/release-1/favorite" ->
+                    json("""{"releaseId":"release-1","favorite":false}""")
+                method == "PUT" && path == "/api/v1/releases/release-1/favorite" ->
+                    json("""{"releaseId":"release-1","favorite":true}""")
+                method == "DELETE" && path == "/api/v1/releases/release-1/favorite" ->
+                    json("""{"releaseId":"release-1","favorite":false}""")
+                method == "PUT" && path == "/api/v1/releases/release-1/rating" -> MockResponse().setResponseCode(204)
+                method == "DELETE" && path == "/api/v1/releases/release-1/rating" -> MockResponse().setResponseCode(204)
+                method == "GET" && path == "/api/v1/ratings/releases" ->
+                    json("""{"items":[{"id":"release-1","title":"Northern Lights","mainArtist":"Aurora","rating":3,"ratedAtMillis":1}],"nextCursor":null}""")
+
                 path.startsWith("/api/v1/artworks/") -> notFound("artwork")
                 path == "/api/v1/tracks/track-1/stream" -> stream(request)
                 path == "/api/v1/tracks/track-2/stream" -> stream(request)

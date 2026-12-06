@@ -56,6 +56,8 @@ data class Album(
     val trackCount: Int,
     val trackIds: List<String> = emptyList(),
     val revision: Long = 0,
+    val favorite: Boolean = false,
+    val rating: Int = 0,
 )
 
 data class Artist(
@@ -64,6 +66,8 @@ data class Artist(
     val artwork: Artwork,
     val releaseCount: Int,
     val trackCreditCount: Int,
+    val favorite: Boolean = false,
+    val rating: Int = 0,
 )
 
 data class Playlist(
@@ -129,4 +133,11 @@ data class PlaybackSnapshot(
     val context: QueueContext = QueueContext.MANUAL,
     val contextId: String? = null,
     val updatedAtMillis: Long = 0,
+)
+
+
+/** Server-authoritative listener state for one Track. */
+data class ListenerState(
+    val favorite: Boolean = false,
+    val rating: Int = 0,
 )

@@ -1,0 +1,5 @@
+{
+  "_note": "GET/PUT/DELETE /api/v1/artists/{artist_id}/favorite. Account comes from the bearer credential; the path selects the canonical Artist.",
+  "artistId": "<artist-public-id>",
+  "favorite": true
+}

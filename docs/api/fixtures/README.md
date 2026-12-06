@@ -22,6 +22,11 @@ per-feature mapping is in [`../MIGRATION-MATRIX.md`](../MIGRATION-MATRIX.md).
 | `track-detail.json` | `GET /api/v1/tracks/{id}` |
 | `search-response.json` | `GET /api/v1/search` |
 | `favorites-page.json` | `GET /api/v1/favorites` |
+| `favorite-artists-page.json` | `GET /api/v1/favorites/artists` |
+| `artist-favorite.json` | `GET`/`PUT`/`DELETE /api/v1/artists/{id}/favorite` |
+| `release-favorite.json` | `GET`/`PUT`/`DELETE /api/v1/releases/{id}/favorite` |
+| `rated-artists-page.json` | `GET /api/v1/ratings/artists` |
+| `rated-releases-page.json` | `GET /api/v1/ratings/releases` |
 | `plays.json` | `POST /api/v1/plays` (request, 201 recorded, 200 replay) |
 | `stream-metadata.json` | `GET /api/v1/tracks/{id}/stream` statuses, ranges and validators |
 | `error-envelope.json` | current and legacy error envelopes |

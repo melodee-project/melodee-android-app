@@ -1,17 +1,16 @@
 # Android → native Melodee API v1 migration matrix
 
-- **Audited upstream:** `melodee-project/melodee` at commit `ae031b014f7dd3ad8c625abca7eb87ace9a6803d`.
-- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.1.0**,
-  sha256 `a4a46e0c855aa854ffffd60f41ea087935d0608f35e9634eca42dc7124e9b96f`, 179 paths, 204 operations.
+- **Audited upstream:** `melodee-project/melodee` at commit `2ab4d6d2451119ac3f8501043f2884d1db5165db`.
+- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.2.0**,
+  sha256 `2ea399297139dfa87202aeb69c6584506ad1f6a67269f789fbe592eb350c846e`, 205 paths, 242 operations.
 - **Vendored copy:** [`openapi-v1.json`](openapi-v1.json) — byte-identical to the committed upstream artifact.
 - **Method:** the contract was verified against the current route table
   (`api/src/http/api/mod.rs`), handlers, DTO structs, middleware scope enforcement and integration
   tests. Every row below was checked in both the OpenAPI document and the handler.
-- **Upstream working-tree caveat:** the server checkout also contains in-progress dynamic-playlist
-  work whose regenerated OpenAPI is `1.2.0` (sha256 `91baf404…`, 197 paths). Its delta versus
-  `1.1.0` is **additive only** (24 new operations, 26 new schemas; the only changed existing schema
-  is `MqlField`). It is not committed, so it is not treated as the audited client contract; the
-  delta is recorded in [README.md](README.md) and must be re-audited when committed.
+- **Contract refresh:** `1.2.0` is additive over `1.1.0` (26 new paths, 38 new operations,
+  36 new schemas, 0 removals). The Android-relevant additions are Artist/Release favorites and
+  ratings plus hearted-Artist and rated-entity lists. Dynamic-playlist and sharing additions are
+  not consumed by this client.
 
 Status legend: **Migrated** = implemented in runtime code with test evidence;
 **Removed** = the server publishes no equivalent, so the control was deleted rather than faked;
@@ -44,11 +43,15 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 | Search — `LiveMusicCatalog.searchDomain`, `PlayerViewModel.search` | `POST /api/v1/search` grouped body with `artistPage/albumPage/songPage` | `GET /api/v1/search?q&type=all\|artists\|releases\|tracks&limit&cursor` | `catalog.read` | Per-type continuation cursors in `nextCursors`; a cursor is valid only with its matching `type` and query. The UI debounces 300 ms, cancels the previous job and discards superseded generations. A loaded count is never shown as a total. | Migrated | `MelodeeApiTest.search is a get…`, `CursorPagerTest.a superseded generation is discarded` |
 | Favorites list — `LiveMusicCatalog.favorites` | `GET /user/songs/liked?page` | `GET /api/v1/favorites?limit&cursor` | `catalog.read` | Cursor page of `TrackDto`; ordered oldest-favorited first by the server. | Migrated | `LiveMusicCatalogTest.favoritesAndSearch…` |
 | Favorite a Track — `LiveMusicCatalog.setFavorite` | `POST /songs/starred/{id}/{bool}` | `PUT` / `DELETE /api/v1/tracks/{id}/favorite` | `catalog.favorite.write` | Idempotent set; returns `{trackId,favorite}`; 404 for an unknown/retired track. | Migrated | `MelodeeApiTest.favorite mutations…` |
-| Favorite an album — `PlayerViewModel.toggleAlbumFavorite` | `POST /albums/starred/{id}/{bool}` | **no published endpoint** | — | Removed from the UI and the model; no request is retained and no success is fabricated. Releases carry no listener favorite state. | Removed | `ContractGuardTest` |
-| Favorite an artist — `PlayerViewModel.toggleArtistFavorite` | `POST /artists/starred/{id}/{bool}` | **no published endpoint** | — | Removed. | Removed | `ContractGuardTest` |
+| Favorite an album — `PlayerViewModel.favoriteAlbum` | `POST /albums/starred/{id}/{bool}` | `GET` / `PUT` / `DELETE /api/v1/releases/{id}/favorite` | `catalog.favorite.write` | Idempotent; returns `{releaseId,favorite}`. Detail state is read with GET; the UI updates the selected release. | Migrated | `MelodeeApiTest.artist and release favorites…`, `LiveMusicCatalogTest.artistAndReleaseListenerStateAndMutations` |
+| Favorite an artist — `PlayerViewModel.favoriteArtist` | `POST /artists/starred/{id}/{bool}` | `GET` / `PUT` / `DELETE /api/v1/artists/{id}/favorite` | `catalog.favorite.write` | Idempotent; returns `{artistId,favorite}`. Detail state is read with GET. | Migrated | Same as above |
+| Favorite artists list — `LiveMusicCatalog.favoriteArtists` | none | `GET /api/v1/favorites/artists?limit&cursor` | `listener.read` | Bounded public-id cursor page of `Artist`; rendered in Library → Favorites. | Migrated | `MelodeeApiTest.rated and favorite artist lists…`, `LiveMusicCatalogTest` |
 | Rate a Track — `PlayerViewModel.rateTrack` | `POST /songs/setrating/{id}/{0-5}` | `PUT /api/v1/tracks/{id}/rating` `{rating:1..5}`; `DELETE …/rating` clears | `listener.write` | `0` is rejected by the server, so clearing is a DELETE. 204 on success. | Migrated | `MelodeeApiTest.rating uses a body…` |
-| Rate an album or artist — `rateAlbum` / `rateArtist` | `POST /albums,artists/setrating/…` | **no published endpoint** | — | Removed; ratings are Track-only on the current server. | Removed | `ContractGuardTest` |
-| Listener state — not previously used | none | `GET /api/v1/tracks/{id}/listener-state` | `listener.read` | `{favorite, rating?, disliked}` — three independent facts. | Migrated (available to the repository layer) | `MelodeeApiTest` |
+| Rate an album — `PlayerViewModel.rateAlbum` | `POST /albums/setrating/…` | `PUT /api/v1/releases/{id}/rating`; `DELETE …/rating` clears | `listener.write` | 1–5 body, idempotent DELETE, 204. Current rating is loaded from `/api/v1/ratings/releases` because the contract has no per-release rating GET. | Migrated | `MelodeeApiTest.artist and release ratings…`, `LiveMusicCatalogTest.artistAndReleaseListenerStateAndMutations` |
+| Rate an artist — `PlayerViewModel.rateArtist` | `POST /artists/setrating/…` | `PUT /api/v1/artists/{id}/rating`; `DELETE …/rating` clears | `listener.write` | 1–5 body, idempotent DELETE, 204. Current rating is loaded from `/api/v1/ratings/artists` with a bounded index scan. | Migrated | Same as above |
+| Rated artists/releases lists | none | `GET /api/v1/ratings/artists` and `/ratings/releases` with `minRating`/`maxRating`/`limit`/`cursor` | `listener.read` | Used to resolve the current entity rating; the client caches the account index and refreshes it after mutations. | Migrated | `MelodeeApiTest.rated and favorite artist lists…` |
+| Listener state — Tracks | none | `GET /api/v1/tracks/{id}/listener-state` | `listener.read` | `{favorite, rating?, disliked}` — three independent facts. | Migrated | `MelodeeApiTest`, `PlayerViewModel` |
+| Listener state — Artists/Releases | none | favorite GET plus `/favorites/artists` and `/ratings/{artists,releases}` | `listener.read` | Favorite is a direct GET; rating has no per-entity GET, so the client resolves it from the bounded rated list and keeps an account-scoped cache. | Migrated (contract limitation documented) | `LiveMusicCatalogTest.artistAndReleaseListenerStateAndMutations` |
 | Recently played — `LiveMusicCatalog.home` | `GET /user/last-played?page` | `GET /api/v1/history/recent?limit` | `listener.read` | Distinct Tracks by last qualified play; no cursor. Only **qualified** plays appear, because streaming does not create history. | Migrated | `MelodeeApiTest` |
 | History — not previously exposed | none | `GET /api/v1/history?fromMillis&toMillis&limit&cursor` | `listener.read` | Qualified events only, newest first, 30-day default and 366-day cap. Not surfaced in the current UI. | N/A (client API present) | `MelodeeApiTest` |
 | Playlists list — `LiveMusicCatalog.playlists` | `GET /playlists?page` | `GET /api/v1/playlists?limit&cursor` | `listener.read` | Own plus public playlists; `entryCount`, `visibility`, `kind`, `owned`, `revision`. | Migrated | `MelodeeApiTest` |
@@ -90,15 +93,15 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 
 These were removed rather than kept as no-ops, silent successes or legacy calls:
 
-1. Album and artist favorites (`POST /albums|artists/starred/…`) — no published endpoint.
-2. Album and artist ratings (`POST /albums|artists/setrating/…`) — no published endpoint.
-3. Username/password sign-in — the current server has no password JSON login; browser or
+1. Entity dislikes — Artist/Release dislikes are not in the 1.2.0 contract; Track dislike
+   remains Track-only.
+2. Username/password sign-in — the current server has no password JSON login; browser or
    device approval is required.
-4. Google sign-in — requires a configured Google web client and an enrolled Android OAuth client;
+3. Google sign-in — requires a configured Google web client and an enrolled Android OAuth client;
    the placeholder was removed rather than left as a fake action.
-5. Server-side playback queue — the server publishes no queue; the device queue remains
+4. Server-side playback queue — the server publishes no queue; the device queue remains
    authoritative (ADR-0005).
-6. Offline metadata mirror — removed in database v3; the only durable client state is the
+5. Offline metadata mirror — removed in database v3; the only durable client state is the
    account-scoped queue snapshot and the play outbox.
 7. Playlist mutation — no client feature existed and the revision/idempotency contract is not
    implemented; nothing was added partially.

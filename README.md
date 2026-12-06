@@ -14,15 +14,18 @@ cache.
 > sign-in screen. Once signed in, every browsing screen uses the connected server's catalog;
 > if the server has no content the app shows an honest empty state.
 >
-> **Status:** migrated to the audited native API v1 contract (`melodee` commit `ae031b0`,
-> OpenAPI 1.1.0). Device-authorization sign-in, cursor-paged catalog/search, direct
+> **Status:** migrated to the audited native API v1 contract (`melodee` commit `2ab4d6d`,
+> OpenAPI 1.2.0). Device-authorization sign-in, cursor-paged catalog/search, direct
 > authenticated streaming, bounded prefetch, artwork caching, idempotent play reporting and
 > account-scoped queue persistence are implemented and verified against deterministic fixture
-> servers on an emulator. A 2026-12-05 physical-phone run against the local development stack
-> verified live device sign-in, catalog/artwork browsing, playback, queue restoration and
-> server-qualified play reporting. **Not yet qualified:** an authorised production deployment,
-> Android Auto Desktop Head Unit, a physical vehicle, a multi-hour soak, dead zones and release
-> signing. See [VALIDATION.md](VALIDATION.md) §12.
+> servers on an emulator. Artist and Release hearts and 1–5 ratings are implemented against the
+> 1.2.0 listener routes, alongside Track hearts/ratings and the hearted-Artist list. A
+> 2026-12-05 physical-phone run against the local development stack verified live device
+> sign-in, catalog/artwork browsing, playback, queue restoration and
+> server-qualified play reporting. Android Auto was also exercised through DHU 2.0 on a
+> Pixel 9 Pro XL with a real Auto 18.1 install, including browse, search, queue and transport.
+> **Not yet qualified:** an authorised production deployment, a physical vehicle, a multi-hour
+> soak, dead zones and release signing. See [VALIDATION.md](VALIDATION.md) §12–§13 and §16.
 
 ## Open and run in Android Studio
 
@@ -86,7 +89,7 @@ On Windows, use `gradlew.bat` in place of `./gradlew`. The debug APK is generate
 
 | Area | Included |
 |---|---|
-| Phone experience | Home, Search, Library, Settings, album/playlist/artist details, Now Playing, queue, device-approval sign-in with the last successful server remembered, liked songs and 1–5 star **track** ratings |
+| Phone experience | Home, Search, Library, Settings, album/playlist/artist details, Now Playing, queue, device-approval sign-in with the last successful server remembered, liked songs, hearted artists and 1–5 star **track, artist and release** ratings |
 | Audio | One service-owned ExoPlayer and shared MediaLibrarySession, direct authenticated streaming, bounded temporary playback buffer, queue/position/shuffle restoration |
 | Authentication | Device-authorization grant with a public client id and least-privilege scopes, Keystore-backed AES-GCM record, atomic replacement, honest non-renewable lifecycle, rotating-session coordinator retained for renewable credentials |
 | Android Auto | Live MediaLibraryService hierarchy (`Home`, `Library`, `Playlists`, `Favorites`), cursor→page bridge, search, album expansion and one shared queue |

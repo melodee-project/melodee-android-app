@@ -75,9 +75,9 @@ and must serve the Auth UI approval page at `{MELODEE_PUBLIC_BASE_URL}/auth/devi
 | Scope | Used for |
 |---|---|
 | `catalog.read` | releases, artists, tracks, search, favorites list, artwork, stream |
-| `catalog.favorite.write` | `PUT`/`DELETE /api/v1/tracks/{id}/favorite` |
+| `catalog.favorite.write` | `PUT`/`DELETE /api/v1/{tracks\|artists\|releases}/{id}/favorite` |
 | `listener.read` | listener state, history, recently played, playlists |
-| `listener.write` | Track rating and dislike |
+| `listener.write` | Track/Artist/Release ratings and Track dislike |
 | `playback.report` | `POST /api/v1/plays` |
 
 ### Rotating interactive sessions
@@ -206,7 +206,10 @@ disk) separate from the audio cache, and attaches the current credential only to
 
 ## 9. Unsupported controls
 
-Removed rather than faked: album/artist favorites and ratings (no endpoint), username/password
+Implemented against the 1.2.0 listener routes: Artist/Release favorites and 1–5 ratings,
+hearted-Artist listing and rated-entity listing. Removing a rating uses `DELETE` (0 is not a
+valid stored rating). The client resolves Artist/Release ratings from the bounded rated lists
+because the contract has no per-entity rating GET. Removed rather than faked: username/password
 and Google sign-in (no usable Android workflow), server-side queue (does not exist), offline
 metadata mirror (removed in database v3), playlist mutation (never implemented).
 See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).

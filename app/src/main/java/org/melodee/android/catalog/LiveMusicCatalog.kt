@@ -36,6 +36,7 @@ import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.SearchResults
 import org.melodee.android.model.Track
+import org.melodee.android.model.ListenerState
 import org.melodee.core.auth.AccountScope
 
 /**
@@ -67,6 +68,12 @@ class LiveMusicCatalog(
 
     private val nodeChains = HashMap<String, CursorChain>()
     private val searchChains = HashMap<String, SearchChain>()
+
+    private val ratedArtistCache = HashMap<String, Int>()
+    private var ratedArtistsLoaded = false
+    private val ratedReleaseCache = HashMap<String, Int>()
+    private var ratedReleasesLoaded = false
+    private val ratingIndexMutex = Mutex()
 
     private val homeArtwork = resourceArtwork(R.drawable.ic_auto_home)
     private val libraryArtwork = resourceArtwork(R.drawable.ic_auto_library)
@@ -103,6 +110,8 @@ class LiveMusicCatalog(
             tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
             albumTracks.clear(); playlistTracks.clear()
             nodeChains.clear(); searchChains.clear()
+            ratedArtistCache.clear(); ratedArtistsLoaded = false
+            ratedReleaseCache.clear(); ratedReleasesLoaded = false
         }
     }
 
@@ -113,6 +122,8 @@ class LiveMusicCatalog(
             tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
             albumTracks.clear(); playlistTracks.clear()
             nodeChains.clear(); searchChains.clear()
+            ratedArtistCache.clear(); ratedArtistsLoaded = false
+            ratedReleaseCache.clear(); ratedReleasesLoaded = false
             scopeKey = key
         }
         val serverOrigin = OriginPolicy.normalize(live.serverId, allowInsecureLoopback).getOrElse {
@@ -359,6 +370,15 @@ class LiveMusicCatalog(
         return tracks.map { mediaItem(it, ctx) }
     }
 
+    override suspend fun expandSelectionFor(item: MediaItem): List<String>? {
+        val albumId = trackFromMediaItem(item)?.albumId?.takeIf { it.isNotBlank() }
+        return if (albumId != null) {
+            expandSelection(ALBUM_PREFIX + albumId)
+        } else {
+            expandSelection(item.mediaId)
+        }
+    }
+
     override suspend fun expandSelection(mediaId: String): List<String>? = when {
         mediaId.startsWith(TRACK_PREFIX) -> {
             val id = mediaId.removePrefix(TRACK_PREFIX)
@@ -563,6 +583,129 @@ class LiveMusicCatalog(
             nextAlbumCursor = response.nextCursors.releases,
             nextArtistCursor = response.nextCursors.artists,
         )
+    }
+
+    override suspend fun listenerState(trackId: String): ListenerState {
+        val ctx = context()
+        val dto = session.authorized { _, token -> api.listenerState(ctx.origin, token, trackId) }
+        return ListenerState(
+            favorite = dto.favorite,
+            rating = (dto.rating ?: 0).coerceIn(0, 5),
+        )
+    }
+
+    override suspend fun artistListenerState(artistId: String): ListenerState {
+        val ctx = context()
+        val favorite = session.authorized { _, token ->
+            api.artistFavorite(ctx.origin, token, artistId)
+        }.favorite
+        runCatching { ensureArtistRatings(ctx) }
+        return ListenerState(favorite, ratedArtistCache[artistId] ?: 0)
+    }
+
+    override suspend fun releaseListenerState(releaseId: String): ListenerState {
+        val ctx = context()
+        val favorite = session.authorized { _, token ->
+            api.releaseFavorite(ctx.origin, token, releaseId)
+        }.favorite
+        runCatching { ensureReleaseRatings(ctx) }
+        return ListenerState(favorite, ratedReleaseCache[releaseId] ?: 0)
+    }
+
+    override suspend fun favoriteArtists(cursor: String?, limit: Int): Page<Artist> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.favoriteArtists(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        }
+        return page.mapPage { dto: ArtistDto ->
+            dto.toArtist(ctx.origin).copy(favorite = true).also(::rememberArtist)
+        }
+    }
+
+    private suspend fun ensureArtistRatings(ctx: Ctx) {
+        if (ratedArtistsLoaded) return
+        ratingIndexMutex.withLock {
+            if (ratedArtistsLoaded) return@withLock
+            var cursor: String? = null
+            val seen = mutableSetOf<String>()
+            do {
+                val page = session.authorized { _, token ->
+                    api.ratedArtists(ctx.origin, token, MusicCatalog.MAX_LIMIT, cursor)
+                }
+                page.items.forEach { ratedArtistCache[it.id] = it.rating }
+                val next = page.nextCursor
+                if (next != null && !seen.add(next)) break
+                cursor = next
+            } while (cursor != null)
+            ratedArtistsLoaded = true
+        }
+    }
+
+    private suspend fun ensureReleaseRatings(ctx: Ctx) {
+        if (ratedReleasesLoaded) return
+        ratingIndexMutex.withLock {
+            if (ratedReleasesLoaded) return@withLock
+            var cursor: String? = null
+            val seen = mutableSetOf<String>()
+            do {
+                val page = session.authorized { _, token ->
+                    api.ratedReleases(ctx.origin, token, MusicCatalog.MAX_LIMIT, cursor)
+                }
+                page.items.forEach { ratedReleaseCache[it.id] = it.rating }
+                val next = page.nextCursor
+                if (next != null && !seen.add(next)) break
+                cursor = next
+            } while (cursor != null)
+            ratedReleasesLoaded = true
+        }
+    }
+
+    override suspend fun setArtistFavorite(artistId: String, favorite: Boolean) {
+        val ctx = context()
+        val updated = session.authorized { _, token ->
+            if (favorite) api.setArtistFavorite(ctx.origin, token, artistId)
+            else api.clearArtistFavorite(ctx.origin, token, artistId)
+        }
+        synchronized(this) {
+            artistsById[artistId]?.let { artistsById[artistId] = it.copy(favorite = updated.favorite) }
+        }
+    }
+
+    override suspend fun setReleaseFavorite(releaseId: String, favorite: Boolean) {
+        val ctx = context()
+        val updated = session.authorized { _, token ->
+            if (favorite) api.setReleaseFavorite(ctx.origin, token, releaseId)
+            else api.clearReleaseFavorite(ctx.origin, token, releaseId)
+        }
+        synchronized(this) {
+            albumsById[releaseId]?.let { albumsById[releaseId] = it.copy(favorite = updated.favorite) }
+        }
+    }
+
+    override suspend fun setArtistRating(artistId: String, rating: Int) {
+        require(rating in 0..5)
+        val ctx = context()
+        session.authorized { _, token ->
+            if (rating == 0) api.clearArtistRating(ctx.origin, token, artistId)
+            else api.setArtistRating(ctx.origin, token, artistId, rating)
+        }
+        synchronized(this) {
+            if (rating == 0) ratedArtistCache.remove(artistId) else ratedArtistCache[artistId] = rating
+            artistsById[artistId]?.let { artistsById[artistId] = it.copy(rating = rating) }
+        }
+    }
+
+    override suspend fun setReleaseRating(releaseId: String, rating: Int) {
+        require(rating in 0..5)
+        val ctx = context()
+        session.authorized { _, token ->
+            if (rating == 0) api.clearReleaseRating(ctx.origin, token, releaseId)
+            else api.setReleaseRating(ctx.origin, token, releaseId, rating)
+        }
+        synchronized(this) {
+            if (rating == 0) ratedReleaseCache.remove(releaseId) else ratedReleaseCache[releaseId] = rating
+            albumsById[releaseId]?.let { albumsById[releaseId] = it.copy(rating = rating) }
+        }
     }
 
     override suspend fun setFavorite(trackId: String, favorite: Boolean) {

@@ -8,6 +8,7 @@ import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.SearchResults
 import org.melodee.android.model.Track
+import org.melodee.android.model.ListenerState
 
 /**
  * The single live catalog boundary used by the playback service, Android Auto and
@@ -40,6 +41,14 @@ interface MusicCatalog {
     /** Raw track ids for a browsable selection, or null if the id is a single track. */
     suspend fun expandSelection(mediaId: String): List<String>?
 
+    /**
+     * Expand one controller-owned [item] to its playable context.
+     *
+     * A row selected in Android Auto already carries its album id in metadata, so
+     * this avoids a track-detail request that can race session restoration.
+     */
+    suspend fun expandSelectionFor(item: MediaItem): List<String>?
+
     suspend fun home(): HomeFeed
 
     suspend fun albums(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Album>
@@ -56,6 +65,7 @@ interface MusicCatalog {
 
     suspend fun tracks(cursor: String? = null, limit: Int = DEFAULT_LIMIT, query: String? = null): Page<Track>
     suspend fun favorites(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Track>
+    suspend fun favoriteArtists(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Artist>
 
     /** Grouped cursor search; `type` is `all`, `artists`, `releases` or `tracks`. */
     suspend fun searchDomain(
@@ -65,11 +75,32 @@ interface MusicCatalog {
         cursor: String? = null,
     ): SearchResults
 
+    /** Server-authoritative favourite/rating state for one Track. */
+    suspend fun listenerState(trackId: String): ListenerState
+
+    /** Server-authoritative favourite/rating state for one Artist. */
+    suspend fun artistListenerState(artistId: String): ListenerState
+
+    /** Server-authoritative favourite/rating state for one Release. */
+    suspend fun releaseListenerState(releaseId: String): ListenerState
+
     /** Idempotent Track favourite mutation for the authenticated account. */
     suspend fun setFavorite(trackId: String, favorite: Boolean)
 
+    /** Idempotent Artist favourite mutation. */
+    suspend fun setArtistFavorite(artistId: String, favorite: Boolean)
+
+    /** Idempotent Release favourite mutation. */
+    suspend fun setReleaseFavorite(releaseId: String, favorite: Boolean)
+
     /** Sets a 1-5 rating, or clears it when [rating] is 0. */
     suspend fun setTrackRating(trackId: String, rating: Int)
+
+    /** Sets a 1-5 Artist rating, or clears it when [rating] is 0. */
+    suspend fun setArtistRating(artistId: String, rating: Int)
+
+    /** Sets a 1-5 Release rating, or clears it when [rating] is 0. */
+    suspend fun setReleaseRating(releaseId: String, rating: Int)
 
     /** Clears cached browse/cursor state. Called on logout and account change. */
     fun clearCaches()

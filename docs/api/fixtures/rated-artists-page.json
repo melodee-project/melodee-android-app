@@ -1,0 +1,12 @@
+{
+  "_note": "GET /api/v1/ratings/artists?limit&cursor&minRating&maxRating. Ratings are 1-5 and account-scoped.",
+  "items": [
+    {
+      "id": "<artist-public-id>",
+      "name": "<artist-name>",
+      "rating": 4,
+      "ratedAtMillis": 1796500000000
+    }
+  ],
+  "nextCursor": null
+}

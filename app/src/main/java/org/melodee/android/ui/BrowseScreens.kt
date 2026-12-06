@@ -369,10 +369,31 @@ fun LibraryScreen(
             }
 
             "Favorites" -> {
-                if (favorites.items.isEmpty() && !favorites.loading) {
-                    item { EmptyPanel("Your favorites start here.", "Tap the heart on the player to save a song.") }
+                val favoriteArtists = library.favoriteArtists
+                if (favorites.items.isEmpty() && favoriteArtists.items.isEmpty() &&
+                    !favorites.loading && !favoriteArtists.loading
+                ) {
+                    item { EmptyPanel("Your favorites start here.", "Tap a heart on a song, artist or release to save it.") }
+                }
+                favoriteArtists.error?.let { item { ErrorPanel(it, vm::refresh) } }
+                if (favoriteArtists.items.isNotEmpty()) {
+                    item { SectionHeader("Artists") }
+                    items(favoriteArtists.items, key = { "favorite-artist-${it.id}" }) { artist ->
+                        SettingRow(
+                            Icons.Rounded.Person, artist.name,
+                            if (artist.releaseCount > 0) "${artist.releaseCount} albums" else "Artist",
+                            { onArtist(artist.id) },
+                            trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                        )
+                    }
+                    if (favoriteArtists.hasMore()) {
+                        item { ShowMoreRow(favoriteArtists.loadingMore, vm::loadMoreFavoriteArtists) }
+                    }
+                } else if (favoriteArtists.initialLoading()) {
+                    item { LoadingPanel("Loading favorite artists…") }
                 }
                 favorites.error?.let { item { ErrorPanel(it, vm::refresh) } }
+                if (favorites.items.isNotEmpty()) item { SectionHeader("Songs") }
                 items(favorites.items, key = { it.id }) { track ->
                     TrackRow(track, { vm.play(favorites.items, favorites.items.indexOf(track)) },
                         playback.current?.id == track.id)
@@ -450,6 +471,15 @@ fun CollectionScreen(
                     if (playlist) "${tracks.size} songs" else "${album?.trackCount ?: 0} songs",
                     color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                 )
+                if (!playlist && album != null) {
+                    IconButton(onClick = { vm.favoriteAlbum(album.id) }) {
+                        Icon(
+                            if (album.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            if (album.favorite) "Remove from favorites" else "Add to favorites",
+                            tint = if (album.favorite) Accent else SoftWhite,
+                        )
+                    }
+                }
                 Button(
                     onClick = { if (playlist) vm.playPlaylist(id) else vm.playAlbum(id) },
                     enabled = playback.connected,
@@ -458,6 +488,9 @@ fun CollectionScreen(
                     Spacer(Modifier.width(6.dp))
                     Text(if (playlist) "Play playlist" else "Play album")
                 }
+            }
+            if (!playlist && album != null) {
+                RatingRow(album.rating, { vm.rateAlbum(album.id, it) })
             }
         }
         if (library.selectionLoading) {
@@ -504,7 +537,15 @@ fun ArtistScreen(
                             color = Muted, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
+                    IconButton(onClick = { vm.favoriteArtist(artist.id) }) {
+                        Icon(
+                            if (artist.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            if (artist.favorite) "Remove from favorites" else "Add to favorites",
+                            tint = if (artist.favorite) Accent else SoftWhite,
+                        )
+                    }
                 }
+                RatingRow(artist.rating, { vm.rateArtist(artist.id, it) })
             }
             val albums = releases.items
             if (albums.isNotEmpty()) {

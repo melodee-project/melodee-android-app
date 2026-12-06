@@ -19,13 +19,13 @@ provenance of the audit the Android client was migrated against.
 |---|---|
 | Source repository | `melodee-project/melodee` (single consolidated repository) |
 | Source path | `api/openapi/v1/openapi.json` |
-| Audited commit | `ae031b014f7dd3ad8c625abca7eb87ace9a6803d` ("docs(adr): accept post-migration ADRs and record review evidence") |
+| Audited commit | `2ab4d6d2451119ac3f8501043f2884d1db5165db` ("feat(api): add artist and release listener state") |
 | Capture origin | The committed artifact in that commit, not a running server |
 | OpenAPI version | **3.1.0** |
-| Contract `info.version` | **1.1.0** |
-| Paths / operations / schemas | 179 / 204 / 251 |
-| Vendored file SHA-256 | `a4a46e0c855aa854ffffd60f41ea087935d0608f35e9634eca42dc7124e9b96f` |
-| Vendored file size | 521,599 bytes |
+| Contract `info.version` | **1.2.0** |
+| Paths / operations / schemas | 205 / 242 / 287 |
+| Vendored file SHA-256 | `2ea399297139dfa87202aeb69c6584506ad1f6a67269f789fbe592eb350c846e` |
+| Vendored file size | 638,198 bytes |
 | Publication status | `not-published` (upstream `PROVENANCE.json`) |
 | Production qualification | `not-qualified` (upstream `PROVENANCE.json`) |
 
@@ -47,8 +47,9 @@ current route table, middleware, handlers, DTO structs and integration tests:
   `Cache-Control`, 416);
 - catalog and search: `api/src/http/api/catalog.rs` (cursor shapes, per-type search
   cursors, `TrackDto`, `ReleaseDetail`, `preferredAsset`);
-- listener state and reporting: `api/src/http/api/{favorites,listener,plays,history}.rs`
-  and `melodee-domain/src/reporting/playback.rs`;
+- listener state and reporting: `api/src/http/api/{favorites,listener,plays,history}.rs`,
+  the entity listener migration `api/migrations/0083_entity_listener_state.sql`, and
+  `melodee-domain/src/reporting/playback.rs`;
 - artwork: `api/src/http/api/artworks.rs` (owner route, sizes, cache policy);
 - configuration: `api/src/config.rs` (`MELODEE_DEVICE_CLIENT_ID`,
   `MELODEE_DEVICE_CLIENT_IDS`, defaults `melodee-cli`, `meloamp`).
@@ -74,30 +75,29 @@ implemented behaviour.
 | Public shares | View cursor documented as integer | Handler requires an opaque string cursor (not used by Android) |
 | 429 handling | Only device approve/deny documented | Auth budgets return 429 **without** `Retry-After` |
 
-## Upstream working-tree divergence (recorded 2026-12-05)
+## Contract refresh — 1.2.0 (2026-12-06)
 
-While this migration ran, the server checkout at `/home/steven/src/melodee-project/melodee`
-contained uncommitted dynamic-playlist work. Its regenerated OpenAPI is
-`info.version` **1.2.0**, sha256 `91baf4049923f34ba958808bc75fa4ddf74352bbf30984ea8f87a08459e5927f`,
-603,886 bytes, 197 paths.
+The audited artifact is now the committed `2ab4d6d` contract. Compared with the
+previous `1.1.0` baseline it is **additive**: 26 new paths, 38 new operations and
+36 new schemas, with no operation removed.
 
-Verified delta versus the audited `1.1.0`:
+The Android-relevant addition is canonical **Artist and Release listener state**:
 
-- **24 operations added, 0 removed** — dynamic-playlist administration, playlist
-  definitions/preview/evaluation, and listener community-sharing;
-- 26 schemas added, 0 removed;
-- the only changed pre-existing schema is `MqlField`.
+- `GET/PUT/DELETE /api/v1/artists/{artist_id}/favorite`
+- `PUT/DELETE /api/v1/artists/{artist_id}/rating`
+- `GET/PUT/DELETE /api/v1/releases/{release_id}/favorite`
+- `PUT/DELETE /api/v1/releases/{release_id}/rating`
+- `GET /api/v1/favorites/artists`
+- `GET /api/v1/ratings/{artists,releases,tracks}` with inclusive `minRating`/`maxRating`
 
-None of the added operations is used by this client, and no route the client calls
-changed shape. The committed artifact was vendored so the reference is reproducible
-from the audited commit. When `1.2.0` is committed, refresh this file from that commit
-and re-run the contract audit; do not hand-edit `openapi-v1.json`.
+The same commit also adds unrelated dynamic-playlist, playlist-definition and
+community-sharing operations. The Android client does not call those operations.
 
 Refresh procedure (from the audited commit):
 
 ```bash
 cd /path/to/melodee
-git show <audited-commit>:api/openapi/v1/openapi.json > /tmp/openapi-v1.json
+git show 2ab4d6d:api/openapi/v1/openapi.json > /tmp/openapi-v1.json
 cp /tmp/openapi-v1.json <android>/docs/api/openapi-v1.json
 sha256sum <android>/docs/api/openapi-v1.json
 python3 -c 'import json;d=json.load(open("<android>/docs/api/openapi-v1.json"));print(d["openapi"],d["info"]["version"],len(d["paths"]))'

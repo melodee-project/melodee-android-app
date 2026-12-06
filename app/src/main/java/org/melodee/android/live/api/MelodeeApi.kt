@@ -346,6 +346,167 @@ class MelodeeApi(
         ListDto.serializer(TrackDto.serializer()),
     )
 
+    suspend fun favoriteArtists(
+        origin: ServerOrigin,
+        accessToken: String,
+        limit: Int,
+        cursor: String? = null,
+    ): ListDto<ArtistDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/favorites/artists") {
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
+        },
+        ListDto.serializer(ArtistDto.serializer()),
+    )
+
+    suspend fun artistFavorite(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+    ): ArtistFavoriteDto = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/artists/${artistId.encoded()}/favorite"),
+        ArtistFavoriteDto.serializer(),
+    )
+
+    suspend fun setArtistFavorite(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+    ): ArtistFavoriteDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/favorite"),
+        ).put(ByteArray(0).toRequestBody(null)).build(),
+        ArtistFavoriteDto.serializer(),
+    )
+
+    suspend fun clearArtistFavorite(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+    ): ArtistFavoriteDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/favorite"),
+        ).delete().build(),
+        ArtistFavoriteDto.serializer(),
+    )
+
+    suspend fun setArtistRating(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+        rating: Int,
+    ) {
+        require(rating in 1..5) { "A Melodee rating is 1-5; clearing uses DELETE" }
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/rating"),
+            ).put(json.encodeToString(RatingBodyDto(rating)).toRequestBody(jsonMediaType)).build(),
+        )
+    }
+
+    suspend fun clearArtistRating(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+    ) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/artists/${artistId.encoded()}/rating"),
+            ).delete().build(),
+        )
+    }
+
+    suspend fun releaseFavorite(
+        origin: ServerOrigin,
+        accessToken: String,
+        releaseId: String,
+    ): ReleaseFavoriteDto = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/releases/${releaseId.encoded()}/favorite"),
+        ReleaseFavoriteDto.serializer(),
+    )
+
+    suspend fun setReleaseFavorite(
+        origin: ServerOrigin,
+        accessToken: String,
+        releaseId: String,
+    ): ReleaseFavoriteDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/favorite"),
+        ).put(ByteArray(0).toRequestBody(null)).build(),
+        ReleaseFavoriteDto.serializer(),
+    )
+
+    suspend fun clearReleaseFavorite(
+        origin: ServerOrigin,
+        accessToken: String,
+        releaseId: String,
+    ): ReleaseFavoriteDto = jsonResponse(
+        authorized(
+            origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/favorite"),
+        ).delete().build(),
+        ReleaseFavoriteDto.serializer(),
+    )
+
+    suspend fun setReleaseRating(
+        origin: ServerOrigin,
+        accessToken: String,
+        releaseId: String,
+        rating: Int,
+    ) {
+        require(rating in 1..5) { "A Melodee rating is 1-5; clearing uses DELETE" }
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/rating"),
+            ).put(json.encodeToString(RatingBodyDto(rating)).toRequestBody(jsonMediaType)).build(),
+        )
+    }
+
+    suspend fun clearReleaseRating(
+        origin: ServerOrigin,
+        accessToken: String,
+        releaseId: String,
+    ) {
+        executeNoContent(
+            authorized(
+                origin, accessToken, origin.api("api/v1/releases/${releaseId.encoded()}/rating"),
+            ).delete().build(),
+        )
+    }
+
+    suspend fun ratedArtists(
+        origin: ServerOrigin,
+        accessToken: String,
+        limit: Int,
+        cursor: String? = null,
+        minRating: Int = 1,
+        maxRating: Int = 5,
+    ): ListDto<RatedArtistDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/ratings/artists") {
+            addQueryParameter("limit", limit.toString())
+            addQueryParameter("minRating", minRating.toString())
+            addQueryParameter("maxRating", maxRating.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
+        },
+        ListDto.serializer(RatedArtistDto.serializer()),
+    )
+
+    suspend fun ratedReleases(
+        origin: ServerOrigin,
+        accessToken: String,
+        limit: Int,
+        cursor: String? = null,
+        minRating: Int = 1,
+        maxRating: Int = 5,
+    ): ListDto<RatedReleaseDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/ratings/releases") {
+            addQueryParameter("limit", limit.toString())
+            addQueryParameter("minRating", minRating.toString())
+            addQueryParameter("maxRating", maxRating.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
+        },
+        ListDto.serializer(RatedReleaseDto.serializer()),
+    )
+
     suspend fun recent(origin: ServerOrigin, accessToken: String, limit: Int): RecentPageDto =
         jsonResponse(
             authorizedGet(origin, accessToken, "api/v1/history/recent") {

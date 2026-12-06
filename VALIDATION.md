@@ -37,21 +37,21 @@
 | Repository | Revision | Working tree |
 |---|---|---|
 | Android app | `cb66e26b08441a8e80688f72b3720bb5e30ea6fc` before changes | clean before changes; changes are uncommitted |
-| Rust server (authority) | `ae031b014f7dd3ad8c625abca7eb87ace9a6803d` | contains unrelated in-progress dynamic-playlist work; every file the audited contract relies on is byte-identical to that commit except `api/openapi/v1/openapi.json`, which was regenerated to `1.2.0` by that uncommitted work |
+| Rust server (authority) | `2ab4d6d2451119ac3f8501043f2884d1db5165db` | clean; committed `1.2.0` contract with Artist/Release listener state |
 
 ## 3. Upstream contract baseline
 
 | Item | Value |
 |---|---|
-| Artifact | `melodee/api/openapi/v1/openapi.json` at commit `ae031b0` |
+| Artifact | `melodee/api/openapi/v1/openapi.json` at commit `2ab4d6d` |
 | OpenAPI version | 3.1.0 |
-| Contract `info.version` | 1.1.0 |
-| Paths / operations / schemas | 179 / 204 / 251 |
-| SHA-256 | `a4a46e0c855aa854ffffd60f41ea087935d0608f35e9634eca42dc7124e9b96f` |
-| Bytes | 521,599 |
+| Contract `info.version` | 1.2.0 |
+| Paths / operations / schemas | 205 / 242 / 287 |
+| SHA-256 | `2ea399297139dfa87202aeb69c6584506ad1f6a67269f789fbe592eb350c846e` |
+| Bytes | 638,198 |
 | Vendored copy | `docs/api/openapi-v1.json` (verified byte-identical; see `docs/api/README.md`) |
 | Upstream status | `not-published`, `not-qualified` |
-| Recorded divergence | Uncommitted working-tree candidate `1.2.0`, sha256 `91baf404…`, 197 paths; delta is 24 added operations / 26 added schemas / `MqlField` changed, 0 removals. Not used by this client. |
+| Recorded prior baseline | `1.1.0` at `ae031b0`, sha256 `a4a46e0…`, 179 paths; superseded additively by 1.2.0 (26 new paths, 38 new operations, 36 new schemas, 0 removals). |
 
 ## 4. Baseline before changes
 
@@ -189,7 +189,7 @@ No live transfer measurement exists (no authorised server).
 
 | Check | Result |
 |---|---|
-| `docs/api/openapi-v1.json` byte-identical to upstream commit | **PASS** (`sha256 a4a46e0…`, 521,599 bytes) |
+| `docs/api/openapi-v1.json` byte-identical to upstream commit | **PASS** (`sha256 2ea3992…`, 638,198 bytes) |
 | No legacy endpoint in runtime source or smoke script | **PASS** (`ContractGuardTest`) |
 | No credential/token/signed URL in runtime source, fixtures or docs | **PASS** (manual review; live device id and account are placeholders) |
 | `scripts/melodee_prod_smoke.py` syntax | **PASS** (`python3 -m py_compile`) |
@@ -215,7 +215,7 @@ No live transfer measurement exists (no authorised server).
 ### Remaining qualification work
 
 - Authorised **production** deployment and account; the dev-stack live grant was executed on 2026-12-05, but production range/validator/429/5xx faults remain.
-- Android Auto Desktop Head Unit and physical vehicle run remain blocked: the DHU 2.0 car certificate is expired (Auto error 14); the phone-side media hierarchy was exercised by instrumentation.
+- Android Auto DHU projected successfully on a Pixel 9 Pro XL (2026-12-05); a physical-vehicle run remains outstanding.
 - A real four-hour soak with network transitions, locked screen, calls/navigation prompts and
   thermal variation.
 - Codec matrix (FLAC/AAC/MP3/Ogg), large lossless files, disk-full and low-storage behaviour.
@@ -224,10 +224,10 @@ No live transfer measurement exists (no authorised server).
 
 ### Product reductions requiring acknowledgement
 
-Album and artist favorites/ratings were removed because the current server publishes only
-Track-level listener state. No request, fake success or silent no-op was retained. This reduces
-previously delivered UI scope and is recorded in [ADR-0014](docs/adr/0014-native-api-v1-device-authorization.md)
-and [MIGRATION-MATRIX.md §6](docs/api/MIGRATION-MATRIX.md).
+Album and artist favorites/ratings were restored on 2026-12-06 against the committed
+`1.2.0` entity-listener API (ADR-0039 upstream). They are first-class account facts, not
+Track aggregates. Entity dislikes remain unavailable; Track dislike is unchanged. See
+[VALIDATION.md §16](VALIDATION.md) and [MIGRATION-MATRIX.md §2](docs/api/MIGRATION-MATRIX.md).
 
 ## 11. How to reproduce
 
@@ -265,7 +265,7 @@ production or vehicle qualification. Fixture instrumentation remains separate ev
 |---|---|
 | Device | Samsung **SM-S901U1** (`R5CT7231YFN`), USB |
 | OS | Android **16** (API 36), build as shipped on the test phone |
-| Server | `melodee-dev` stack at `https://melodee.localhost:8443`; API reports `1.2.0`; contract remains the vendored 1.1.0 |
+| Server | `melodee-dev` stack at `https://melodee.localhost:8443`; API reports `1.2.0`; contract now matches the vendored 1.2.0 |
 | Network path | `adb reverse tcp:8443 tcp:8443`; phone resolves `melodee.localhost` to loopback |
 | Build | debug APK from this working tree, including a **temporary debug-only** overlay that trusted the dev CA for `melodee.localhost` and permitted loopback cleartext for MockWebServer tests. The overlay was removed from source after the run; a copy remains under the ignored `app/build/test-env/debug-overlay/`. Release behavior is unchanged. |
 | Client registration | API container recreated with `MELODEE_DEVICE_CLIENT_IDS=melodee-cli,meloamp,melodee-android`. The checked-in `compose.dev.yaml` still sets only `MELODEE_DEVICE_CLIENT_ID: melodee-cli`; a normal `./scripts/dev up` drops the Android registration again. |
@@ -346,6 +346,10 @@ production deployment.
 
 ### 12.6 Android Auto attempt and blocker
 
+> **Superseded for DHU:** this was the **Samsung** device. A Pixel 9 Pro XL with a real
+> Android Auto 18.1 install projected successfully on the same day; see §13. The Samsung
+> result was a device/package limitation, not a universal DHU failure.
+
 - The phone shipped only `AndroidAutoStub` and had no Google account. Play Store setup is
   **not** required for DHU as such; the missing piece is a functional Auto/DHU pairing.
 - A Google-signed Auto package was installed for the test (signer `a60b`, matching the stub's
@@ -382,7 +386,276 @@ the live device grant repeated afterwards to leave the phone usable.
 
 - Dev deployment and loopback latency, not an authorised production server.
 - No production/Cell/Wi-Fi loss, 401/403 burst, range/validator fault or large-FLAC run.
-- No DHU or physical vehicle; Auto remains unqualified.
+- This Samsung attempt did not produce a DHU session; the Pixel DHU run in §13 did.
+  A physical vehicle remains unqualified.
 - No real-time four-hour soak (the only long-run evidence is the deterministic simulated soak).
 - The debug CA/loopback overlay was local test scaffolding, is not release configuration, and
   was removed from the source tree after the run.
+
+
+## 13. Android Auto DHU on Pixel 9 Pro XL — 2026-12-05
+
+### 13.1 Environment
+
+| Item | Value |
+|---|---|
+| Device | Google **Pixel 9 Pro XL** (`45301FDAS000M0`), Android **17** (API 37) |
+| Auto | **Android Auto 18.1.664444-release**, real installation, Google account signed in |
+| Server | same local `melodee-dev` stack at `https://melodee.localhost:8443` |
+| App | debug build with the temporary local-CA overlay; the overlay was removed from source after the run |
+| DHU | Google Desktop Head Unit 2.0, build 2022-03-30, `config/default_720p.ini`, `-a 5277`, 1280×720 |
+| Transport | Auto **Start head unit server** + `adb -s 45301FDAS000M0 forward tcp:5277 tcp:5277` |
+| Runtime | DHU needs `libc++.so.1`/`libc++abi.so.1`; Fedora 45 libcxx RPMs were extracted to an ignored local directory |
+
+### 13.2 Results
+
+| Area | Observation |
+|---|---|
+| Projection | DHU left **Waiting for phone** behind and rendered the Auto home/map with the Melodee media card |
+| Launcher | Auto app launcher lists **Melodee** and opens the media app |
+| Roots | `Home`, `Library`, `Playlists`, `Favorites` tabs |
+| Library | Albums, Artists, Songs, Favorites categories |
+| Albums | Release grid loaded; Rez Bina opened to its four tracks in order |
+| Album playback | Selecting a track started it and produced a **four-track queue** at the correct index |
+| Queue | Auto queue screen showed all four tracks and the current-item indicator |
+| Transport | Pause, resume and **Next** worked from the Auto surface; current metadata advanced correctly |
+| Favorites | Three saved tracks rendered in the Favorites tab |
+| Playlists | Honest `No items` empty state (the temporary test playlist had been retired) |
+| Search | Auto keyboard search for `re` returned `Real T.V.`, `Reason To Live`, `Red Line Train`; playing a result streamed and updated the session |
+| Session sharing | Auto playback, queue and metadata matched the phone's authoritative MediaSession |
+| Artwork | Now-playing artwork rendered; **browse-grid artwork did not** because the Auto process does not trust the local dev CA (`CertPathValidatorException`/Glide failures) |
+
+### 13.3 Defect found and fixed during the Auto run
+
+**Symptom:** selecting one album row in Auto could replace the queue with a single track instead
+of the release. This was reproducible after the app process/session had just restarted, and the
+phone queue then showed `1 tracks`.
+
+**Cause:** `onSetMediaItems` expanded a selected track by calling `expandSelection(trackId)`,
+which fetches track detail and its membership album. That request can race session restoration
+or fail transiently; the `runCatching` fallback then silently resolved only the one item.
+
+**Fix:** the selected Auto row already carries its album id in MediaItem extras. A new
+`MusicCatalog.expandSelectionFor(item)` uses that id directly and expands the album without a
+track-detail request. `PlaybackService.onSetMediaItems` now calls it. A regression assertion was
+added to `LiveMusicCatalogTest`.
+
+**Verified live:** selecting `One To See` from the Auto album list produced `4 tracks` in the
+phone queue, current index 2; selecting `Waxing Crescent` then **Next** advanced to
+`Ride The Spiral`.
+
+### 13.4 Gates on the Pixel
+
+| Command | Result |
+|---|---|
+| `:core:test` | **PASS** — 53 tests, 0 failures |
+| `:app:testDebugUnitTest` | **PASS** — 67 tests, 0 failures |
+| `:app:assembleDebug` | **PASS** |
+| `:app:lintDebug` | **PASS** — 0 errors, 34 warnings on the clean tree |
+| `ANDROID_SERIAL=45301FDAS000M0 ./gradlew :app:connectedDebugAndroidTest` | **PASS** — 20 tests on Pixel 9 Pro XL/API 37, 0 failures |
+
+Instrumentation uninstalls the app afterward; the debug APK was reinstalled and the live device
+grant repeated. The temporary `pixel-e2e@melodee.localhost` contact was retired.
+
+### 13.5 Limits
+
+- This is a **DHU emulator**, not a physical vehicle or factory head unit.
+- Auto browse-grid artwork is blocked by the private dev CA in this local setup; a server with
+  a publicly trusted certificate should not have that limitation.
+- Playback from Auto was exercised for browse/select/pause/resume/next and queue, but a
+  full-length Auto-only qualify-and-scrobble run was not repeated; the phone scrobble evidence
+  in §12.3 uses the same service-owned player and queue.
+- No night/day, vehicle motion, call/navigation focus, wireless Auto or multi-hour Auto soak.
+
+## 14. Track ratings and favorites — Pixel, 2026-12-05
+
+> **Superseded for entity state by §16 (2026-12-06).** This section records the
+> Track-only contract that existed on 2026-12-05. Artist and Release favorites and
+> ratings were added by server commit `2ab4d6d` (OpenAPI 1.2.0).
+
+### 14.1 Scope at the time of this run
+
+The native API exposed listener state for **tracks only**:
+
+- `PUT/DELETE /api/v1/tracks/{track_id}/favorite`
+- `PUT/DELETE /api/v1/tracks/{track_id}/rating`
+- `GET /api/v1/tracks/{track_id}/listener-state`
+
+This was true for the 1.1.0 contract in force on 2026-12-05; it is no longer the current
+contract. See §16 for the Artist/Release implementation.
+
+The user-facing controls are on **Now Playing**: a heart toggles the current Track and five
+stars set 1–5; tapping the active star or **Clear** removes the rating. Album/artist detail
+screens intentionally have no such controls.
+
+### 14.2 Live results
+
+| Action | UI | Server state |
+|---|---|---|
+| Open a Track with an existing 4-star rating after process death | Four stars filled, `Clear 4-star rating`, Clear visible | `track_rating` row for account 1/track 1 = 4 |
+| Remove heart | Label changes to `Add to favorites` | Account 1 `track_favorite` row deleted |
+| Add heart back (immediately after removal) | Label changes to `Remove from favorites` | Account 1 row recreated |
+| Tap the active 4-star | All stars clear, Clear disappears | `track_rating` row deleted |
+| Set 4 stars again | Four stars filled | `track_rating` row = 4 |
+| Force-stop and relaunch, reopen the Track | Four stars restored from `GET listener-state` | Row remains 4 |
+
+This verifies add, remove, re-add, rating set, rating clear and persistence across process
+restart. The earlier in-session-only rating display gap was closed by loading
+`listener-state` once per current Track.
+
+### 14.3 Defect found and fixed
+
+After removing a heart, an immediate re-add sent another DELETE: the queue/player MediaItem
+metadata still carried the old `favorite=true`, and the toggle derived its target from that
+snapshot. Fix: [PlayerViewModel.kt](app/src/main/java/org/melodee/android/playback/PlayerViewModel.kt#L389)
+keeps explicit favorite overrides, applies them to current/queue rendering, and loads
+`GET /tracks/{id}/listener-state` once per track via
+[MusicCatalog.listenerState](app/src/main/java/org/melodee/android/catalog/MusicCatalog.kt#L78)
+and [LiveMusicCatalog.kt](app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt#L578).
+The catalog instrumentation assertion covers the listener-state mapping.
+
+### 14.4 Gates
+
+- `LiveMusicCatalogTest` on the Pixel: **6/6 pass**
+- `:core:test`: **53/53 pass**
+- `:app:testDebugUnitTest`: **67/67 pass**
+- `:app:lintDebug`: **0 errors, 34 warnings**
+- clean `:app:assembleDebug`: **PASS**
+
+Remaining limit: there is no server contract for artist or release listener state; adding
+those controls without a matching endpoint would be fake. Only Track ratings/favorites can
+be honestly implemented against this API.
+
+## 15. CI workflow — Android SDK setup repair (2026-12-06)
+
+### 15.1 Defect
+
+[Run 47576765643](https://github.com/melodee-project/melodee-android-app/actions/runs/47576765643)
+(commit `0cc993b`) failed after 13 s inside `Run android-actions/setup-android@v3`, before a
+single Gradle task:
+
+```
+[command]/usr/local/lib/android/sdk/cmdline-tools/16.0/bin/sdkmanager tools
+Warning: Failed to find package 'tools'
+Error: The process '.../sdkmanager' failed with exit code 1
+```
+
+This was not a regression from the v1 API migration: **all 10** runs recorded for this
+workflow failed at that same step, so no CI execution had ever compiled, tested or linted the
+app, and the artifact step never had files to upload.
+
+### 15.2 Root cause
+
+`setup-android@v3` defaults to `packages: tools platform-tools`. Google withdrew the legacy
+`tools` SDK package from the repository index, so `sdkmanager tools` now exits 1. Upstream
+changed that default in `setup-android` v4.0.2; v3 receives no further fixes and also runs on
+the deprecated Node 20 runtime.
+
+### 15.3 Fix
+
+[.github/workflows/android.yml](.github/workflows/android.yml), both jobs:
+`android-actions/setup-android@v3` → `@v4.0.4` (the release that drops `tools`, on Node 24),
+with `packages: platform-tools` stated explicitly so a future default change cannot silently
+break SDK setup again. The `sdkmanager 'platforms;android-36' 'build-tools;36.0.0'` pin is
+unchanged, as are the JDK, Gradle and Gradle-action pins.
+
+### 15.4 Evidence
+
+Local run of the exact CI command with a `clean` build on Temurin JDK 21, working tree with
+the uncommitted API-migration changes above `6e95b59`:
+
+| Gate | Result |
+|---|---|
+| `:core:test` | **53/53** pass, 0 skipped |
+| `:app:testDebugUnitTest` | **70/70** pass, 0 skipped |
+| `:app:lintDebug` | **0 errors, 33 warnings** |
+| `:app:assembleDebug` | **PASS** — `app-debug.apk` |
+| `:app:assembleRelease` | **PASS** — `app-release-unsigned.apk` |
+| `actionlint .github/workflows/android.yml` | exit 0 |
+
+The clean build reported `BUILD SUCCESSFUL in 4m 40s` (117 tasks: 95 executed, 3 from the
+local Gradle build cache, 19 up-to-date); an earlier full run of the same gates without
+`clean` also passed in 4m 26s. Dependency artifacts were resolved from the existing local
+Gradle cache, so CI-side network resolution was not re-exercised. The local
+`/home/steven/.android/analytics.settings` warning is a sandbox write restriction on this
+host, not a build failure.
+
+### 15.5 Not yet evidenced
+
+- The repaired workflow has **not** executed on GitHub Actions, so there is still no green CI
+  run. A push or `workflow_dispatch` is required to close this.
+- The `emulator` job (`workflow_dispatch` only) was not exercised here; it still requires KVM
+  and an API 36 system image.
+- The CI job uses a clean checkout, so its first run downloads the Gradle distribution and all
+  dependencies. The 30-minute job timeout was not measured against a cold cache.
+
+
+## 16. Artist and Release listener state — 2026-12-06
+
+### 16.1 Updated contract
+
+Server commit `2ab4d6d` adds canonical entity listener state. The vendored OpenAPI is now
+`1.2.0` (205 paths / 242 operations / 287 schemas, sha256 `2ea3992…`). The Android-relevant
+routes are:
+
+- `GET/PUT/DELETE /api/v1/artists/{id}/favorite`
+- `PUT/DELETE /api/v1/artists/{id}/rating`
+- `GET/PUT/DELETE /api/v1/releases/{id}/favorite`
+- `PUT/DELETE /api/v1/releases/{id}/rating`
+- `GET /api/v1/favorites/artists`
+- `GET /api/v1/ratings/{artists,releases,tracks}` with `minRating`, `maxRating`, `limit`, `cursor`
+
+The server stores these in `artist_favorite`, `artist_rating`, `release_favorite` and
+`release_rating`, independent from Track state. There is **no per-entity rating GET**; the
+client resolves a detail screen's rating through the bounded rated list and keeps an
+account-scoped index. Favorite state has a direct GET.
+
+### 16.2 App integration
+
+- API client methods and DTOs for both entities and lists.
+- `MusicCatalog`/`LiveMusicCatalog` expose entity listener state, mutations and
+  `favoriteArtists`; rated-list pages are cached per account.
+- Artist detail and release detail render a heart and 1–5 star row; clearing a rating uses
+  `DELETE`. Library → Favorites renders a hearted-Artist section above saved songs.
+- Unit API tests cover methods, paths, bodies, scopes and list filters; the deterministic
+  instrumentation server covers entity GET/PUT/DELETE and rated/favorite lists.
+
+### 16.3 Live API evidence
+
+Against the running `melodee-dev` deployment with the real device credential:
+
+| Operation | Observation |
+|---|---|
+| Artist favorite | GET/PUT/DELETE returned `{artistId,favorite}`; `GET /favorites/artists` contained `18 Figures` |
+| Artist rating | PUT `{rating:4}` -> `/ratings/artists` contained rating 4; DELETE removed it |
+| Release favorite | GET/PUT/DELETE returned `{releaseId,favorite}` |
+| Release rating | PUT `{rating:3}` -> `/ratings/releases` contained rating 3; DELETE removed it |
+
+### 16.4 Live UI evidence (Pixel_9_Pro_XL AVD, API 37)
+
+| Action | Observation |
+|---|---|
+| Artist detail | Loaded with `Remove from favorites` and 4 filled stars |
+| Remove / re-add artist heart | UI switched to `Add to favorites` / `Remove from favorites`; `artist_favorite` row deleted / restored |
+| Clear / set artist rating | UI cleared all stars / restored four; `artist_rating` row deleted / set to 4 |
+| Release detail | Loaded with `Remove from favorites` and 3 filled stars |
+| Remove / re-add release heart | `release_favorite` row deleted / restored |
+| Clear / set release rating | `release_rating` row deleted / set to 3 |
+| Library → Favorites | Showed `Artists` section with `18 Figures` and `Songs` section with the three saved tracks |
+
+### 16.5 Gates
+
+- `MelodeeApiTest`: **70/70** app unit tests including the new entity API cases
+- `LiveMusicCatalogTest`: **7/7** on the emulator, including entity state/mutations
+- Full `connectedDebugAndroidTest`: **21/21** on Pixel_9_Pro_XL AVD/API 37
+- `:core:test`: **53/53**
+- `:app:lintDebug`: **0 errors, 34 warnings**
+- `:app:assembleDebug`: **PASS**
+
+### 16.6 Limits
+
+- Live UI was verified on the standard Pixel_9_Pro_XL AVD, not a physical phone (the physical
+  Pixel was disconnected); the physical Samsung run predates this API revision.
+- The entity-rating GET gap is handled by a rated-list index; for an account with a very large
+  number of rated entities the first detail open may make several bounded page requests.
+- No entity dislike is offered; the server does not publish one.

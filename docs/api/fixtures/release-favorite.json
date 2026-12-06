@@ -1,0 +1,5 @@
+{
+  "_note": "GET/PUT/DELETE /api/v1/releases/{release_id}/favorite. Favorite is independent of a Release rating.",
+  "releaseId": "<release-public-id>",
+  "favorite": true
+}

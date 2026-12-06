@@ -302,6 +302,105 @@ class MelodeeApiTest {
         assertEquals("Bearer token", request.getHeader("Authorization"))
     }
 
+    @Test fun `artist and release favorites use their canonical entity routes`() = runTest {
+        server.enqueue(json("""{"artistId":"artist-1","favorite":false}"""))
+        val artist = api.artistFavorite(origin, "token", "artist-1")
+        var request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/artists/artist-1/favorite", request.path)
+        assertEquals("Bearer token", request.getHeader("Authorization"))
+        assertFalse(artist.favorite)
+        assertNoBrowserHeaders(request)
+
+        server.enqueue(json("""{"artistId":"artist-1","favorite":true}"""))
+        api.setArtistFavorite(origin, "token", "artist-1")
+        request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/api/v1/artists/artist-1/favorite", request.path)
+
+        server.enqueue(json("""{"artistId":"artist-1","favorite":false}"""))
+        api.clearArtistFavorite(origin, "token", "artist-1")
+        request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+
+        server.enqueue(json("""{"releaseId":"release-1","favorite":false}"""))
+        val release = api.releaseFavorite(origin, "token", "release-1")
+        request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/releases/release-1/favorite", request.path)
+        assertFalse(release.favorite)
+
+        server.enqueue(json("""{"releaseId":"release-1","favorite":true}"""))
+        api.setReleaseFavorite(origin, "token", "release-1")
+        assertEquals("PUT", server.takeRequest().method)
+
+        server.enqueue(json("""{"releaseId":"release-1","favorite":false}"""))
+        api.clearReleaseFavorite(origin, "token", "release-1")
+        assertEquals("DELETE", server.takeRequest().method)
+    }
+
+    @Test fun `artist and release ratings use a body and DELETE to clear`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setArtistRating(origin, "token", "artist-1", 5)
+        var request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/api/v1/artists/artist-1/rating", request.path)
+        assertEquals("Bearer token", request.getHeader("Authorization"))
+        assertTrue(request.body.readUtf8().contains("\"rating\":5"))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.clearArtistRating(origin, "token", "artist-1")
+        request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/v1/artists/artist-1/rating", request.path)
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setReleaseRating(origin, "token", "release-1", 2)
+        request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/api/v1/releases/release-1/rating", request.path)
+        assertTrue(request.body.readUtf8().contains("\"rating\":2"))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.clearReleaseRating(origin, "token", "release-1")
+        request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/v1/releases/release-1/rating", request.path)
+    }
+
+    @Test fun `rated and favorite artist lists use bounded cursors and rating filters`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"artist-1","name":"Aurora","rating":4,"ratedAtMillis":1}],
+             "nextCursor":"artist-cursor-2"}
+        """))
+        val artists = api.ratedArtists(origin, "token", 25, "artist-cursor-1")
+        var request = server.takeRequest()
+        assertTrue(request.path!!.startsWith("/api/v1/ratings/artists?"))
+        assertTrue(request.path!!.contains("limit=25"))
+        assertTrue(request.path!!.contains("cursor=artist-cursor-1"))
+        assertTrue(request.path!!.contains("minRating=1"))
+        assertTrue(request.path!!.contains("maxRating=5"))
+        assertEquals(4, artists.items.single().rating)
+        assertEquals("artist-cursor-2", artists.nextCursor)
+
+        server.enqueue(json("""
+            {"items":[{"id":"release-1","title":"Northern Lights","mainArtist":"Aurora",
+              "rating":3,"ratedAtMillis":2}],"nextCursor":null}
+        """))
+        val releases = api.ratedReleases(origin, "token", 25)
+        request = server.takeRequest()
+        assertTrue(request.path!!.startsWith("/api/v1/ratings/releases?"))
+        assertTrue(request.path!!.contains("minRating=1"))
+        assertEquals("Northern Lights", releases.items.single().title)
+        assertNull(releases.nextCursor)
+
+        server.enqueue(json("""{"items":[{"id":"artist-1","name":"Aurora"}],"nextCursor":null}"""))
+        val favorites = api.favoriteArtists(origin, "token", 25)
+        request = server.takeRequest()
+        assertEquals("/api/v1/favorites/artists?limit=25", request.path)
+        assertEquals("artist-1", favorites.items.single().id)
+    }
+
     @Test fun `origin policy rejects cleartext remote and credential-bearing origins`() {
         assertTrue(OriginPolicy.normalize("http://music.example", allowInsecureLoopback = false).isFailure)
         assertTrue(OriginPolicy.normalize("https://user:pass@music.example", allowInsecureLoopback = false).isFailure)

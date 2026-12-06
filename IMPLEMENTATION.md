@@ -15,9 +15,9 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly | Release signing, publishing, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail, player/queue, device-approval sign-in gate | Accessibility/performance audit and final visual review |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail, player/queue, device-approval sign-in gate, Track/Artist/Release hearts and 1–5 ratings, hearted-Artist list | Accessibility/performance audit and final visual review |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05); live range/expiry faults, codec qualification and endurance remain |
-| Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU blocked by the expired DHU 2.0 car certificate; no vehicle qualification |
+| Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache | Real disk-full/large-FLAC/throughput/eviction measurements |
 | Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Live grant exercised on the local dev stack; every deployment must still register `melodee-android` |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
@@ -35,16 +35,26 @@ Gradle 9.6.1 (official wrapper and checksum), Android Gradle Plugin 9.5.3 with b
 Kotlin, Kotlin 2.4.21, KSP 2.3.14, JDK 21, compile/target SDK 36 and minimum SDK 29. See
 [ADR-0010](docs/adr/0010-modern-build-toolchain.md).
 
+### Continuous integration
+
+[.github/workflows/android.yml](.github/workflows/android.yml) runs `:core:test`,
+`:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug` and `:app:assembleRelease`
+on JDK 21 for every push to `main` and every pull request; the emulator job runs only on
+`workflow_dispatch`. SDK setup pins `android-actions/setup-android@v4.0.4` with an explicit
+`platform-tools` package list, because the v3 default requested the legacy `tools` package
+that Google withdrew and failed before any Gradle task ran. Evidence and the still-missing
+green remote run: [VALIDATION.md](VALIDATION.md) §15.
+
 ### Audit provenance
 
 | Item | Value |
 |---|---|
 | Upstream repository | `/home/steven/src/melodee-project/melodee` |
-| Upstream commit | `ae031b014f7dd3ad8c625abca7eb87ace9a6803d` |
-| Contract | OpenAPI 3.1.0, `info.version` 1.1.0, 179 paths, 204 operations |
-| Contract sha256 | `a4a46e0c855aa854ffffd60f41ea087935d0608f35e9634eca42dc7124e9b96f` |
+| Upstream commit | `2ab4d6d2451119ac3f8501043f2884d1db5165db` |
+| Contract | OpenAPI 3.1.0, `info.version` 1.2.0, 205 paths, 242 operations |
+| Contract sha256 | `2ea399297139dfa87202aeb69c6584506ad1f6a67269f789fbe592eb350c846e` |
 | Vendored copy | [docs/api/openapi-v1.json](docs/api/openapi-v1.json) (byte-identical) |
-| Recorded divergence | Upstream working tree also holds uncommitted `1.2.0` (sha256 `91baf404…`, 197 paths); delta is additive only (24 operations, 26 schemas, changed `MqlField`). Not used by this client. |
+| Recorded prior baseline | `1.1.0` at `ae031b0` (sha256 `a4a46e0…`, 179 paths); superseded additively by the committed `1.2.0` (26 new paths, 38 new operations, 36 new schemas, 0 removals). |
 
 Per-request mapping, credential/scope, pagination, caching, error behaviour, status and
 test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
@@ -56,10 +66,10 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 | 0 Baseline | Complete | Repository revisions and pre-change validation recorded in [VALIDATION.md](VALIDATION.md). |
 | 1 Contract audit | Complete for the committed contract | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests. Twelve documentation discrepancies are recorded in [docs/api/README.md](docs/api/README.md). |
 | 2 Auth and networking | Device authorization implemented; live grant exercised; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. A real device grant was completed on the local dev stack (2026-12-05). Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Every deployment must register the client id.** |
-| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Album and artist favorites/ratings removed (no endpoint). |
+| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Artist/Release favorites and ratings are implemented against the 1.2.0 entity listener routes; hearted artists render in Library → Favorites. |
 | 4 Playback and streams | Implemented; live playback verified on a physical phone | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. A live 400 caused by sending `asset=preferred` was found and fixed; codec matrix and endurance remain unqualified. |
 | 5 Prefetch | Planner + executor implemented | Shared cache and data source, hard byte ceiling, current-first, bounded forward window, no backward backfill. Real throughput/disk measurements remain. |
-| 6 Android Auto | Live hierarchy and cursor bridge implemented | Same service/session; page-number bridging without whole-library fetch. DHU 2.0 connected but its 2022 car certificate is expired (Auto error 14), so no DHU or vehicle run could be completed; the media-library hierarchy was exercised on the phone by instrumentation. |
+| 6 Android Auto | Live hierarchy and cursor bridge implemented; DHU verified on Pixel 9 Pro XL | Same service/session; page-number bridging without whole-library fetch. A real Auto 18.1 install on a Pixel 9 Pro XL projected to DHU 2.0 and was browsed, searched and played. An Auto queue-expansion race was found and fixed; physical-vehicle qualification remains. |
 | 7 Play reporting | Implemented and live-observed | Durable outbox with pre-generated `eventId`, local qualification, server re-qualification, bounded retries. Three completed plays were server-qualified on 2026-12-05; one event was queued while the app was killed and flushed after the next launch. |
 | 8 Artwork | Implemented and live-observed | Owner artwork route, bounded Coil memory/disk caches, ETag/304/no-store, credential scoped to same-origin artwork. Artist, release, playlist and track-owner routes loaded on the live dev stack; repeat album open made no new artwork request. |
 | 9 Qualification and release | Not complete | Live server/account, DHU/vehicle, four-hour soak, release signing and publication all outstanding. |

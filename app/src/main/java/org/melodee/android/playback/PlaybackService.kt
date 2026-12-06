@@ -514,24 +514,30 @@ class PlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
             val selected = catalog()
-            val single = mediaItems.singleOrNull()?.takeIf { it.requestMetadata.searchQuery == null }
-            if (controller.uid != Process.myUid() && single != null) {
-                val expanded = selected.expandSelection(single.mediaId)
-                if (!expanded.isNullOrEmpty()) {
-                    queueContextId = single.mediaId
-                    queueContext = when {
-                        single.mediaId.contains("playlist") -> QueueContext.PLAYLIST
-                        single.mediaId.contains("artist") -> QueueContext.ARTIST
-                        else -> QueueContext.ALBUM
-                    }
-                    val items = selected.mediaItems(expanded)
-                    if (items.isNotEmpty()) {
-                        val selectedId = single.mediaId.removePrefix(LiveMusicCatalog.TRACK_PREFIX)
-                        val index = expanded.indexOf(selectedId).takeIf { it >= 0 } ?: 0
-                        return@future MediaSession.MediaItemsWithStartPosition(
-                            items, index, normalizedPosition(startPositionMs),
-                        )
-                    }
+            val candidate = mediaItems.singleOrNull()
+            val single = candidate?.takeIf { it.requestMetadata.searchQuery == null }
+            val expanded = if (controller.uid != Process.myUid() && single != null) {
+                // Auto selects one row from an album/song list. The row already carries
+                // its album id, so expand without another detail request; that request
+                // can race sign-in/session restoration and leave a one-track queue.
+                selected.expandSelectionFor(single)
+            } else {
+                null
+            }
+            if (single != null && !expanded.isNullOrEmpty()) {
+                queueContextId = single.mediaId
+                queueContext = when {
+                    single.mediaId.contains("playlist") -> QueueContext.PLAYLIST
+                    single.mediaId.contains("artist") -> QueueContext.ARTIST
+                    else -> QueueContext.ALBUM
+                }
+                val items = selected.mediaItems(expanded)
+                if (items.isNotEmpty()) {
+                    val selectedId = single.mediaId.removePrefix(LiveMusicCatalog.TRACK_PREFIX)
+                    val index = expanded.indexOf(selectedId).takeIf { it >= 0 } ?: 0
+                    return@future MediaSession.MediaItemsWithStartPosition(
+                        items, index, normalizedPosition(startPositionMs),
+                    )
                 }
             }
             val resolved = resolveItems(selected, mediaItems)

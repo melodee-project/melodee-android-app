@@ -333,6 +333,29 @@ data class TrackListenerStateDto(
 data class FavoriteDto(val trackId: String = "", val favorite: Boolean = false)
 
 @Serializable
+data class ArtistFavoriteDto(val artistId: String = "", val favorite: Boolean = false)
+
+@Serializable
+data class ReleaseFavoriteDto(val releaseId: String = "", val favorite: Boolean = false)
+
+@Serializable
+data class RatedArtistDto(
+    val id: String = "",
+    val name: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val rating: Int = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val ratedAtMillis: Long = 0,
+)
+
+@Serializable
+data class RatedReleaseDto(
+    val id: String = "",
+    val title: String = "",
+    val mainArtist: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val rating: Int = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val ratedAtMillis: Long = 0,
+)
+
+@Serializable
 data class RatingBodyDto(val rating: Int)
 
 // ---------------------------------------------------------------------------

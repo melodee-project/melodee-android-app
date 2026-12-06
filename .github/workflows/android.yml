@@ -19,7 +19,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      # setup-android v3 asked sdkmanager for `tools platform-tools`. Google withdrew the
+      # legacy `tools` package from the SDK repository, so the step exited 1 with
+      # "Failed to find package 'tools'" before any Gradle task ran. v4.0.2 dropped it;
+      # the package list is still stated here so a future default change cannot silently
+      # break SDK setup again.
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: platform-tools
       - name: Install pinned Android SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
@@ -44,7 +51,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      # setup-android v3 asked sdkmanager for `tools platform-tools`. Google withdrew the
+      # legacy `tools` package from the SDK repository, so the step exited 1 with
+      # "Failed to find package 'tools'" before any Gradle task ran. v4.0.2 dropped it;
+      # the package list is still stated here so a future default change cannot silently
+      # break SDK setup again.
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: platform-tools
       - name: Install pinned Android SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
