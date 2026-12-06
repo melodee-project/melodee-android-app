@@ -28,6 +28,24 @@ cache.
 > **Not yet qualified:** an authorised production deployment, a physical vehicle, a multi-hour
 > soak, dead zones and release signing. See [VALIDATION.md](VALIDATION.md) §12–§13 and §16.
 
+## Install a published release
+
+Signed APK releases are built from tags by
+[`.github/workflows/release.yml`](.github/workflows/release.yml). Maintainer steps and the
+required secret names are documented in [docs/RELEASING.md](docs/RELEASING.md).
+
+1. On an Android 10 (API 29) or newer phone, open the
+   [latest release](https://github.com/melodee-project/melodee-android-app/releases/latest).
+2. Download `melodee-<version>.apk`; `SHA256SUMS` is attached if you want to verify it.
+3. Allow the browser or file manager to install unknown apps, open the APK and tap
+   **Install**. A debug-enabled phone can also install it with `adb install`.
+4. Launch **Melodee**, enter your server's HTTPS origin, and approve the device code in the
+   browser page that opens.
+
+The release APK is signed for sideloading with the project release key, so later releases
+install over it without uninstalling. It still requires a Melodee server that registers the
+`melodee-android` client, as described below.
+
 ## Open and run in Android Studio
 
 1. Open the **`melodee-android-app` directory** containing `settings.gradle.kts`. Do not open
@@ -50,8 +68,9 @@ cache.
    offline-library feature.
 
 Android Studio normally creates the machine-specific `local.properties` SDK path. That file
-stays untracked. No Firebase project or signing key is needed; a Melodee server and account
-are required.
+stays untracked. No Firebase project or signing key is needed for development; release
+signing and publication are covered in [docs/RELEASING.md](docs/RELEASING.md). A Melodee
+server and account are required.
 
 ### Server prerequisites
 

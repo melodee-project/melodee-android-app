@@ -5,6 +5,20 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Release builds take their version from the release workflow (tag or dispatch input) so a
+// published APK matches its release. Local builds keep the checked-in starter version.
+val melodeeVersionName = providers.gradleProperty("melodee.versionName").orNull
+val melodeeVersionCode = providers.gradleProperty("melodee.versionCode").orNull?.toIntOrNull()
+
+// Release signing is opt-in: CI injects the keystore path and credentials as environment
+// variables, while a local build without them still produces the unsigned companion APK used
+// by the regular verification workflow. The keystore never enters the repository.
+val releaseKeystorePath = providers.environmentVariable("MELODEE_KEYSTORE_FILE").orNull
+val releaseKeystore = releaseKeystorePath?.let(::file)
+if (releaseKeystore != null && !releaseKeystore.exists()) {
+    throw GradleException("MELODEE_KEYSTORE_FILE points to a missing file: $releaseKeystore")
+}
+
 android {
     namespace = "org.melodee.android"
     compileSdk = 36
@@ -12,15 +26,28 @@ android {
         applicationId = "org.melodee.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-starter"
+        versionCode = melodeeVersionCode ?: 1
+        versionName = melodeeVersionName ?: "0.1.0-starter"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = providers.environmentVariable("MELODEE_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("MELODEE_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("MELODEE_KEY_PASSWORD").orNull
+            }
+        }
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
     buildFeatures { compose = true; buildConfig = true }
