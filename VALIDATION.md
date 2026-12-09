@@ -888,3 +888,30 @@ New automated cases:
   the emulator. A first emulator attempt immediately after cold boot ended in a system
   low-memory process crash before the tests settled; the rerun after boot completed passed.
   Neither is a product-code failure.
+
+## 20. Artist detail layout review (2026-12-09)
+
+Live phone review against `https://music.shildreth.com` after the device grant completed.
+
+### 20.1 Defect found and corrected
+
+| Defect | Cause | Correction |
+|---|---|---|
+| Long artist names wrapped one character per line and `0 albums · 1 song` split across words. | The three fixed-width action buttons (`favorite`, `dislike`, `pin`) shared the same row as the artist name/count column, leaving only a few dozen dp for text. | The artwork/name/count row now uses the full width. The three actions moved to their own end-aligned row below the header, followed by the rating row. Names wrap up to 3 lines and counts up to 2 lines with ellipsis. |
+
+### 20.2 Live observations
+
+- **Reba McEntire** — header now renders correctly: name, `0 albums · 1 song`, actions, rating. The server's artist detail returns no releases, so the screen shows `No albums`.
+- **Reba McEntire/Trisha Yearwood** — the long collaboration name now wraps over three readable lines instead of one character per line.
+- **5 Seconds Of Summer** — name, `5 albums · 66 songs`, actions and the release grid all render correctly.
+- Artist artwork for these three artists is the same generic server-provided image. This is the artwork owner route's placeholder for artists without ingested art, not a client crop/render bug. Release artwork varies normally.
+- The album cover for `5 Seconds Of Summer` visibly contains a `Not Found` placeholder; again this is the server's missing-art response, not a client error.
+
+### 20.3 Checks
+
+| Check | Result |
+|---|---|
+| `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest` | **PASS** — debug APK; lint 0 errors/33 warnings; 85/85 unit tests |
+| Physical phone review | **PASS** — fixed APK installed on SM-S901U1 (Android 16/API 36), signed in, artist screens inspected live |
+
+This was a live phone UI review, not a vehicle, Android Auto, endurance or production-qualification run. The placeholder-artwork and missing-release data are server catalog observations; the client displays the API response without inventing replacements.
