@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
@@ -60,18 +61,27 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
             "${track.albumTitle.ifBlank { track.title }} artwork",
         )
         Spacer(Modifier.height(22.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(track.title, style = MaterialTheme.typography.headlineMedium)
-                track.artist.takeIf { it.isNotBlank() }?.let { artist ->
-                    Text(
-                        artist,
-                        color = Muted, modifier = Modifier.padding(top = 5.dp),
-                    )
-                }
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                track.title,
+                style = MaterialTheme.typography.headlineMedium,
+                maxLines = 5,
+                overflow = TextOverflow.Ellipsis,
+            )
+            track.artist.takeIf { it.isNotBlank() }?.let { artist ->
+                Text(
+                    artist,
+                    color = Muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
             }
             val liked = track.id in favoriteIds
-            Row {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
                 IconButton(onClick = { vm.favorite(track.id) }) {
                     Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         if (liked) "Remove from favorites" else "Add to favorites",
