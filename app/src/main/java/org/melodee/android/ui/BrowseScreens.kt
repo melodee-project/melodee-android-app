@@ -772,17 +772,30 @@ fun ArtistScreen(
             item { ErrorPanel(library.selectionError ?: "Artist not found", { vm.openArtist(id) }) }
         } else {
             item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(artist.artwork, Modifier.size(112.dp), "${artist.name} artwork")
-                    Column(Modifier.weight(1f).padding(start = 18.dp)) {
-                        Text(artist.name, style = MaterialTheme.typography.headlineMedium)
-                        Text(
-                            countLabel(artist.releaseCount, "album") + " · " +
-                                countLabel(artist.trackCreditCount, "song"),
-                            color = Muted, modifier = Modifier.padding(top = 6.dp),
-                        )
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Cover(artist.artwork, Modifier.size(112.dp), "${artist.name} artwork")
+                        Column(Modifier.weight(1f).padding(start = 18.dp)) {
+                            Text(
+                                artist.name,
+                                style = MaterialTheme.typography.headlineMedium,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                countLabel(artist.releaseCount, "album") + " · " +
+                                    countLabel(artist.trackCreditCount, "song"),
+                                color = Muted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
                     }
-                    Row {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
                         IconButton(onClick = { vm.favoriteArtist(artist.id) }) {
                             Icon(
                                 if (artist.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -805,8 +818,8 @@ fun ArtistScreen(
                             )
                         }
                     }
+                    RatingRow(artist.rating, { vm.rateArtist(artist.id, it) })
                 }
-                RatingRow(artist.rating, { vm.rateArtist(artist.id, it) })
             }
             val albums = releases.items
             if (albums.isNotEmpty()) {
