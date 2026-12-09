@@ -684,20 +684,38 @@ fun CollectionScreen(
                 }
             }
             item {
-                Text(title, style = MaterialTheme.typography.headlineLarge)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineLarge,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 val supporting = if (playlist) {
                     mix?.description?.takeIf { it.isNotBlank() }
                 } else {
                     album?.artist?.takeIf { it.isNotBlank() }
                 }
                 supporting?.let {
-                    Text(it, color = Muted, modifier = Modifier.padding(top = 6.dp))
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        countText,
-                        color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                        it,
+                        color = Muted,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
+                }
+                Text(
+                    countText,
+                    color = Muted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (!playlist && album != null) {
                         IconButton(onClick = { vm.favoriteAlbum(album.id) }) {
                             Icon(
@@ -720,10 +738,12 @@ fun CollectionScreen(
                                 tint = if (album.pinned) Accent else Muted,
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                     }
                     Button(
                         onClick = { if (playlist) vm.playPlaylist(id) else vm.playAlbum(id) },
                         enabled = playback.connected && tracks.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.PlayArrow, null)
                         Spacer(Modifier.width(6.dp))
