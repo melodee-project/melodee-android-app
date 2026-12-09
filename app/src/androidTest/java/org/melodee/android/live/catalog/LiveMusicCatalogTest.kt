@@ -144,6 +144,28 @@ class LiveMusicCatalogTest {
         assertNull(results.nextTrackCursor)
     }
 
+    @Test fun summaryCollectionsPreserveMetadataLearnedFromDetail() = runBlocking {
+        signIn()
+        val detailed = catalog.albumTracks("release-1")
+        assertEquals("Aurora", detailed.first { it.id == "track-1" }.artist)
+        assertEquals("Northern Lights", detailed.first { it.id == "track-1" }.albumTitle)
+
+        // A song list, liked-songs page and search response all return bare Track
+        // summaries. Rehydrating them must carry the known artist/release forward
+        // instead of replacing detail metadata with blank strings.
+        val songs = catalog.tracks().items.associateBy(Track::id)
+        assertEquals("Aurora", songs.getValue("track-1").artist)
+        assertEquals("Northern Lights", songs.getValue("track-1").albumTitle)
+
+        val liked = catalog.favorites().items.single()
+        assertEquals("Aurora", liked.artist)
+        assertEquals("Northern Lights", liked.albumTitle)
+
+        val searched = catalog.searchDomain("Solar", "tracks", 25, null).tracks.single()
+        assertEquals("Aurora", searched.artist)
+        assertEquals("Northern Lights", searched.albumTitle)
+    }
+
     @Test fun favoriteMutationIsSentAsPutAndDelete() = runBlocking {
         signIn()
         catalog.setFavorite("track-1", true)

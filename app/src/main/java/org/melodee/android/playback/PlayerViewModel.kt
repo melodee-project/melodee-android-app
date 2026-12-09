@@ -75,6 +75,7 @@ data class LibraryUiState(
     val search: SearchResults = SearchResults(),
     val searchQuery: String = "",
     val searchLoading: Boolean = false,
+    val searchError: String? = null,
     val hasMoreSearchTracks: Boolean = false,
     val hasMoreSearchReleases: Boolean = false,
     val hasMoreSearchArtists: Boolean = false,
@@ -673,6 +674,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         mutableLibrary.value = mutableLibrary.value.copy(
             searchQuery = query,
             searchLoading = query.isNotBlank(),
+            searchError = null,
             search = if (query.isBlank()) SearchResults() else mutableLibrary.value.search,
             hasMoreSearchTracks = false,
             hasMoreSearchReleases = false,
@@ -687,6 +689,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 mutableLibrary.value = mutableLibrary.value.copy(
                     search = results,
                     searchLoading = false,
+                    searchError = null,
                     hasMoreSearchTracks = results.nextTrackCursor != null,
                     hasMoreSearchReleases = results.nextAlbumCursor != null,
                     hasMoreSearchArtists = results.nextArtistCursor != null,
@@ -696,7 +699,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             } catch (error: Exception) {
                 if (generation != searchGeneration) return@launch
                 mutableLibrary.value = mutableLibrary.value.copy(
-                    search = SearchResults(), searchLoading = false, error = libraryError(error),
+                    search = SearchResults(), searchLoading = false,
+                    searchError = libraryError(error),
                 )
             }
         }
@@ -735,6 +739,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (generation != searchGeneration) return@launch
                 mutableLibrary.value = mutableLibrary.value.copy(
                     search = merged,
+                    searchError = null,
                     hasMoreSearchTracks = merged.nextTrackCursor != null,
                     hasMoreSearchReleases = merged.nextAlbumCursor != null,
                     hasMoreSearchArtists = merged.nextArtistCursor != null,
@@ -742,7 +747,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableLibrary.value = mutableLibrary.value.copy(error = libraryError(error))
+                mutableLibrary.value = mutableLibrary.value.copy(searchError = libraryError(error))
             }
         }
     }

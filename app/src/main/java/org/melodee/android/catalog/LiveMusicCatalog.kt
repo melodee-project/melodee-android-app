@@ -402,15 +402,27 @@ class LiveMusicCatalog(
             session.authorized { _, token -> api.recent(ctx.origin, token, 8) }
         }.getOrNull()
         val recentTracks = recent?.items.orEmpty().map { item ->
+            val known = knownTrack(item.trackId)
             Track(
                 id = item.trackId,
-                title = item.title.ifBlank { "Unknown song" },
-                artist = "",
-                albumId = "",
-                albumTitle = "",
-                durationMs = 0,
-                artwork = ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, item.trackId)
+                title = item.title.ifBlank { known?.title ?: "Unknown song" },
+                artist = known?.artist.orEmpty(),
+                artistId = known?.artistId.orEmpty(),
+                albumId = known?.albumId.orEmpty(),
+                albumTitle = known?.albumTitle.orEmpty(),
+                durationMs = known?.durationMs ?: 0,
+                trackNumber = known?.trackNumber ?: 0,
+                discNumber = known?.discNumber ?: 0,
+                artwork = known?.artwork ?: ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, item.trackId)
                     ?: Artwork.Local(R.drawable.art_placeholder),
+                assetId = known?.assetId.orEmpty(),
+                assetDigest = known?.assetDigest.orEmpty(),
+                assetFormat = known?.assetFormat.orEmpty(),
+                editorialRevision = known?.editorialRevision ?: 0,
+                favorite = known?.favorite ?: false,
+                rating = known?.rating ?: 0,
+                disliked = known?.disliked ?: false,
+                pinned = known?.pinned ?: false,
             ).also { rememberTrack(it) }
         }
         return HomeFeed(albums, recentTracks, playlists)
@@ -511,7 +523,9 @@ class LiveMusicCatalog(
         rememberPlaylist(playlist)
         val tracks: List<Track> = if (detail.kind == "dynamic") {
             val items = detail.evaluated?.items.orEmpty()
-            items.map { it.toTrack(ctx.origin).also(::rememberTrack) }
+            items.map { dto ->
+                dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+            }
         } else {
             val entries = detail.toEntries().filter { it.available }
             val resolved = entries.mapNotNull { entry ->
@@ -547,7 +561,12 @@ class LiveMusicCatalog(
                 direction = "asc",
             )
         }
-        return page.mapPage { dto: TrackDto -> dto.toTrack(ctx.origin).also(::rememberTrack) }
+        return Page(
+            page.items.map { dto: TrackDto ->
+                dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+            },
+            page.nextCursor,
+        )
     }
 
     override suspend fun favorites(cursor: String?, limit: Int): Page<Track> {
@@ -555,9 +574,12 @@ class LiveMusicCatalog(
         val page = session.authorized { _, token ->
             api.favorites(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
         }
-        return page.mapPage { dto: TrackDto ->
-            dto.toTrack(ctx.origin).copy(favorite = true).also(::rememberTrack)
-        }
+        return Page(
+            page.items.map { dto: TrackDto ->
+                dto.toTrack(ctx.origin, knownTrack(dto.id)).copy(favorite = true).also(::rememberTrack)
+            },
+            page.nextCursor,
+        )
     }
 
     override suspend fun searchDomain(query: String, type: String, limit: Int, cursor: String?): SearchResults {
@@ -567,7 +589,9 @@ class LiveMusicCatalog(
             api.search(ctx.origin, token, query.trim(), type, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
         }
         return SearchResults(
-            tracks = response.tracks.map { it.toTrack(ctx.origin).also(::rememberTrack) },
+            tracks = response.tracks.map { dto ->
+                dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+            },
             albums = response.releases.map { it.toAlbum(ctx.origin).also(::rememberAlbum) },
             artists = response.artists.map { it.toArtist(ctx.origin).also(::rememberArtist) },
             nextTrackCursor = response.nextCursors.tracks,
@@ -790,13 +814,14 @@ class LiveMusicCatalog(
 
     private fun artistNode(artist: Artist): MediaItem = node(
         ARTIST_PREFIX + artist.id, artist.name,
-        if (artist.releaseCount > 0) "${artist.releaseCount} albums" else "Artist",
+        artist.releaseCount.takeIf { it > 0 }?.let { if (it == 1) "1 album" else "$it albums" },
         (artist.artwork as? Artwork.Remote)?.url,
     )
 
     private fun playlistNode(playlist: Playlist): MediaItem = node(
         PLAYLIST_PREFIX + playlist.id, playlist.title,
-        playlist.description ?: "${playlist.entryCount} songs",
+        playlist.description
+            ?: (if (playlist.entryCount == 1) "1 song" else "${playlist.entryCount} songs"),
         (playlist.artwork as? Artwork.Remote)?.url,
     )
 

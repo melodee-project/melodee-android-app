@@ -43,11 +43,14 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
             IconButton(onClick = onBack) { Icon(Icons.Rounded.KeyboardArrowDown, "Close player", modifier = Modifier.size(30.dp)) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("STREAMING", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
-                Text(
-                    track.albumTitle.ifBlank { "Melodee" },
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                track.albumTitle.takeIf { it.isNotBlank() }?.let { album ->
+                    Text(
+                        album,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
             IconButton(onClick = onQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Open queue") }
         }
@@ -60,10 +63,12 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(track.title, style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    track.artist.ifBlank { "Melodee" },
-                    color = Muted, modifier = Modifier.padding(top = 5.dp),
-                )
+                track.artist.takeIf { it.isNotBlank() }?.let { artist ->
+                    Text(
+                        artist,
+                        color = Muted, modifier = Modifier.padding(top = 5.dp),
+                    )
+                }
             }
             val liked = track.id in favoriteIds
             Row {
@@ -125,7 +130,7 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
             Spacer(Modifier.width(10.dp))
             Text("Up next")
             Spacer(Modifier.weight(1f))
-            Text("${state.queue.size} tracks", color = Muted)
+            Text(countLabel(state.queue.size, "track"), color = Muted)
         }
         Text("Streaming from your Melodee server",
             color = Muted, fontSize = 11.sp,
@@ -137,7 +142,11 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
 fun QueueScreen(vm: PlayerViewModel, state: PlaybackUiState, onBack: () -> Unit) {
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            PageHeader("Play queue", "${state.queue.size} tracks${if (state.shuffle) " · Shuffle on" else ""}", onBack)
+            PageHeader(
+                "Play queue",
+                countLabel(state.queue.size, "track") + if (state.shuffle) " · Shuffle on" else "",
+                onBack,
+            )
         }
         if (state.queue.isEmpty()) {
             item {

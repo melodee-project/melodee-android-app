@@ -1,6 +1,7 @@
 package org.melodee.android.testing
 
 import android.content.Context
+import java.net.InetAddress
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -21,7 +22,10 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
 
     private val server = MockWebServer().apply {
         dispatcher = Dispatcher()
-        start()
+        // Bind IPv4 loopback explicitly. The default `start()` resolves "localhost",
+        // which can bind IPv6 `::1` on a physical phone while the client resolves
+        // IPv4 first, making fixture tests device-dependent.
+        start(InetAddress.getByName("127.0.0.1"), 0)
     }
 
     val url: String get() = server.url("/").toString()

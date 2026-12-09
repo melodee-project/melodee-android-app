@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -150,12 +151,12 @@ private fun PlaylistTile(
             .clickable(onClick = onClick).padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Icon(Icons.Rounded.QueueMusic, null, tint = Color.White.copy(alpha = .12f), modifier = Modifier.size(72.dp))
+        Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White.copy(alpha = .12f), modifier = Modifier.size(72.dp))
         Column {
             Text("PLAYLIST", color = Color.White.copy(alpha = .7f), fontSize = 9.sp, letterSpacing = 1.sp)
             Text(playlist.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-            Text(playlist.description?.takeIf { it.isNotBlank() } ?: "${playlist.entryCount} songs",
+            Text(playlist.description?.takeIf { it.isNotBlank() } ?: countLabel(playlist.entryCount, "song"),
                 color = Color.White.copy(alpha = .7f), fontSize = 11.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
@@ -163,7 +164,13 @@ private fun PlaylistTile(
 }
 
 @Composable
-fun SearchScreen(vm: PlayerViewModel, playback: PlaybackUiState, library: LibraryUiState, onArtist: (String) -> Unit) {
+fun SearchScreen(
+    vm: PlayerViewModel,
+    playback: PlaybackUiState,
+    library: LibraryUiState,
+    onAlbum: (String) -> Unit,
+    onArtist: (String) -> Unit,
+) {
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(query) { vm.search(query) }
     val results = library.search
@@ -194,7 +201,7 @@ fun SearchScreen(vm: PlayerViewModel, playback: PlaybackUiState, library: Librar
                     SectionHeader("Browse")
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         albums.forEach { album ->
-                            CollectionTile(album, Modifier.weight(1f)) { }
+                            CollectionTile(album, Modifier.weight(1f)) { onAlbum(album.id) }
                         }
                         if (albums.size == 1) Spacer(Modifier.weight(1f))
                     }
@@ -207,6 +214,9 @@ fun SearchScreen(vm: PlayerViewModel, playback: PlaybackUiState, library: Librar
                     TrackRow(track, { vm.play(listOf(track)) }, playback.current?.id == track.id)
                 }
             }
+        } else if (library.searchError != null) {
+            val message = library.searchError
+            item { ErrorPanel(message) { vm.search(query) } }
         } else if (!hasResults) {
             item {
                 Column(
@@ -238,10 +248,13 @@ fun SearchScreen(vm: PlayerViewModel, playback: PlaybackUiState, library: Librar
             if (results.artists.isNotEmpty()) {
                 item { SectionHeader("Artists") }
                 items(results.artists, key = { it.id }) { artist ->
-                    SettingRow(Icons.Rounded.Person, artist.name,
-                        if (artist.releaseCount > 0) "${artist.releaseCount} albums" else "Artist",
-                        { onArtist(artist.id) },
-                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
+                    SettingRow(
+                        icon = Icons.Rounded.Person,
+                        title = artist.name,
+                        subtitle = artist.releaseCount.takeIf { it > 0 }?.let { countLabel(it, "album") },
+                        onClick = { onArtist(artist.id) },
+                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                    )
                 }
             }
             if (library.hasMoreSearchTracks || library.hasMoreSearchReleases || library.hasMoreSearchArtists) {
@@ -303,7 +316,7 @@ fun LibraryScreen(
                     Text("Liked songs", style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (favorites.nextCursor != null) "${favorites.items.size}+ saved songs"
-                        else "${favorites.items.size} saved songs",
+                        else countLabel(favorites.items.size, "saved song"),
                         color = Muted, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -344,10 +357,13 @@ fun LibraryScreen(
                 }
                 artists.error?.let { item { ErrorPanel(it, vm::refresh) } }
                 items(artists.items, key = { it.id }) { artist ->
-                    SettingRow(Icons.Rounded.Person, artist.name,
-                        if (artist.releaseCount > 0) "${artist.releaseCount} albums" else "Artist",
-                        { onArtist(artist.id) },
-                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
+                    SettingRow(
+                        icon = Icons.Rounded.Person,
+                        title = artist.name,
+                        subtitle = artist.releaseCount.takeIf { it > 0 }?.let { countLabel(it, "album") },
+                        onClick = { onArtist(artist.id) },
+                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                    )
                 }
                 if (artists.hasMore()) item { ShowMoreRow(artists.loadingMore, vm::loadMoreArtists) }
                 if (artists.initialLoading()) item { LoadingPanel("Loading artists…") }
@@ -361,7 +377,7 @@ fun LibraryScreen(
                 playlists.error?.let { item { ErrorPanel(it, vm::refresh) } }
                 items(playlists.items, key = { it.id }) { playlist ->
                     SettingRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist.title,
-                        "${playlist.entryCount} songs", { onPlaylist(playlist.id) },
+                        countLabel(playlist.entryCount, "song"), { onPlaylist(playlist.id) },
                         trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
                 }
                 if (playlists.hasMore()) item { ShowMoreRow(playlists.loadingMore, vm::loadMorePlaylists) }
@@ -380,9 +396,10 @@ fun LibraryScreen(
                     item { SectionHeader("Artists") }
                     items(favoriteArtists.items, key = { "favorite-artist-${it.id}" }) { artist ->
                         SettingRow(
-                            Icons.Rounded.Person, artist.name,
-                            if (artist.releaseCount > 0) "${artist.releaseCount} albums" else "Artist",
-                            { onArtist(artist.id) },
+                            icon = Icons.Rounded.Person,
+                            title = artist.name,
+                            subtitle = artist.releaseCount.takeIf { it > 0 }?.let { countLabel(it, "album") },
+                            onClick = { onArtist(artist.id) },
                             trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
                         )
                     }
@@ -442,81 +459,104 @@ fun CollectionScreen(
     val album = library.selectedAlbum
     val mix = library.selectedPlaylist
     val tracks = if (playlist) library.selectedPlaylistTracks else library.selectedAlbumTracks
-    val title = if (playlist) mix?.title ?: "Playlist" else album?.title ?: "Album"
+    val loaded = if (playlist) mix != null else album != null
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { PageHeader(if (playlist) "Playlist" else "Album", onBack = onBack) }
-        item {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val artwork = if (playlist) mix?.artwork else album?.artwork
-                if (artwork != null) {
-                    Cover(artwork, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f), "$title artwork")
-                } else {
-                    Box(
-                        Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f)
-                            .clip(RoundedCornerShape(18.dp)).background(Surface),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator(color = Accent) }
-                }
-            }
-        }
-        item {
-            Text(title, style = MaterialTheme.typography.headlineLarge)
-            Text(
-                if (playlist) mix?.description?.takeIf { it.isNotBlank() } ?: "Curated playlist"
-                else album?.artist ?: "",
-                color = Muted, modifier = Modifier.padding(top = 6.dp),
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (playlist) "${tracks.size} songs" else "${album?.trackCount ?: 0} songs",
-                    color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
-                )
-                if (!playlist && album != null) {
-                    IconButton(onClick = { vm.favoriteAlbum(album.id) }) {
-                        Icon(
-                            if (album.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            if (album.favorite) "Remove from favorites" else "Add to favorites",
-                            tint = if (album.favorite) Accent else SoftWhite,
-                        )
-                    }
-                    IconButton(onClick = { vm.dislikeAlbum(album.id) }) {
-                        Icon(
-                            Icons.Rounded.ThumbDown,
-                            if (album.disliked) "Remove dislike" else "Dislike",
-                            tint = if (album.disliked) SoftWhite else Muted,
-                        )
-                    }
-                    IconButton(onClick = { vm.pinAlbum(album.id) }) {
-                        Icon(
-                            Icons.Rounded.PushPin,
-                            if (album.pinned) "Unpin" else "Pin",
-                            tint = if (album.pinned) Accent else Muted,
-                        )
+        if (!loaded) {
+            // Do not render a placeholder title or "0 songs" while the detail is in
+            // flight: those values would look like real server metadata.
+            if (library.selectionError != null) {
+                item {
+                    ErrorPanel(library.selectionError) {
+                        if (playlist) vm.openPlaylist(id) else vm.openAlbum(id)
                     }
                 }
-                Button(
-                    onClick = { if (playlist) vm.playPlaylist(id) else vm.playAlbum(id) },
-                    enabled = playback.connected,
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (playlist) "Play playlist" else "Play album")
-                }
+            } else {
+                item { LoadingPanel(if (playlist) "Loading playlist…" else "Loading album…") }
             }
-            if (!playlist && album != null) {
-                RatingRow(album.rating, { vm.rateAlbum(album.id, it) })
-            }
-        }
-        if (library.selectionLoading) {
-            item { LoadingPanel("Loading…") }
-        } else if (library.selectionError != null) {
-            item { ErrorPanel(library.selectionError) { if (playlist) vm.openPlaylist(id) else vm.openAlbum(id) } }
-        } else if (tracks.isEmpty()) {
-            item { EmptyPanel("No songs available", "This collection does not contain available songs.") }
         } else {
-            items(tracks, key = { "${it.id}-${tracks.indexOf(it)}" }) { track ->
-                TrackRow(track, { vm.play(tracks, tracks.indexOf(track)) },
-                    playback.current?.id == track.id)
+            val title = (if (playlist) mix?.title else album?.title).orEmpty()
+            val artwork = if (playlist) mix?.artwork else album?.artwork
+            val songCount = if (playlist) tracks.size else maxOf(album?.trackCount ?: 0, tracks.size)
+            val countText = if (playlist) {
+                countLabel(songCount, "song")
+            } else {
+                listOfNotNull(
+                    album?.originalYear?.takeIf { it > 0 }?.toString(),
+                    countLabel(songCount, "song"),
+                ).joinToString(" · ")
+            }
+            item {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    artwork?.let {
+                        Cover(it, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f), "$title artwork")
+                    }
+                }
+            }
+            item {
+                Text(title, style = MaterialTheme.typography.headlineLarge)
+                val supporting = if (playlist) {
+                    mix?.description?.takeIf { it.isNotBlank() }
+                } else {
+                    album?.artist?.takeIf { it.isNotBlank() }
+                }
+                supporting?.let {
+                    Text(it, color = Muted, modifier = Modifier.padding(top = 6.dp))
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        countText,
+                        color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                    )
+                    if (!playlist && album != null) {
+                        IconButton(onClick = { vm.favoriteAlbum(album.id) }) {
+                            Icon(
+                                if (album.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                if (album.favorite) "Remove from favorites" else "Add to favorites",
+                                tint = if (album.favorite) Accent else SoftWhite,
+                            )
+                        }
+                        IconButton(onClick = { vm.dislikeAlbum(album.id) }) {
+                            Icon(
+                                Icons.Rounded.ThumbDown,
+                                if (album.disliked) "Remove dislike" else "Dislike",
+                                tint = if (album.disliked) SoftWhite else Muted,
+                            )
+                        }
+                        IconButton(onClick = { vm.pinAlbum(album.id) }) {
+                            Icon(
+                                Icons.Rounded.PushPin,
+                                if (album.pinned) "Unpin" else "Pin",
+                                tint = if (album.pinned) Accent else Muted,
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { if (playlist) vm.playPlaylist(id) else vm.playAlbum(id) },
+                        enabled = playback.connected && tracks.isNotEmpty(),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (playlist) "Play playlist" else "Play album")
+                    }
+                }
+                if (!playlist && album != null) {
+                    RatingRow(album.rating, { vm.rateAlbum(album.id, it) })
+                }
+            }
+            if (library.selectionError != null) {
+                item {
+                    ErrorPanel(library.selectionError) {
+                        if (playlist) vm.openPlaylist(id) else vm.openAlbum(id)
+                    }
+                }
+            } else if (tracks.isEmpty()) {
+                item { EmptyPanel("No songs available", "This collection does not contain available songs.") }
+            } else {
+                itemsIndexed(tracks, key = { index, track -> "${track.id}-$index" }) { index, track ->
+                    TrackRow(track, { vm.play(tracks, index) },
+                        playback.current?.id == track.id)
+                }
             }
         }
     }
@@ -547,7 +587,8 @@ fun ArtistScreen(
                     Column(Modifier.weight(1f).padding(start = 18.dp)) {
                         Text(artist.name, style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            "${artist.releaseCount} albums · ${artist.trackCreditCount} songs",
+                            countLabel(artist.releaseCount, "album") + " · " +
+                                countLabel(artist.trackCreditCount, "song"),
                             color = Muted, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
@@ -588,10 +629,12 @@ fun ArtistScreen(
                                 Text(album.title, style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 10.dp))
-                                Text(
-                                    album.originalYear.takeIf { it > 0 }?.toString() ?: album.artist,
-                                    color = Muted, fontSize = 11.sp, maxLines = 1,
-                                )
+                                album.originalYear.takeIf { it > 0 }?.let { year ->
+                                    Text(
+                                        year.toString(),
+                                        color = Muted, fontSize = 11.sp, maxLines = 1,
+                                    )
+                                }
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))

@@ -110,7 +110,9 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
                 HomeScreen(vm, playback, library, { navigate("album/$it") }, { navigate("playlist/$it") },
                     { navigate("settings") }, { navigate("library") })
             }
-            composable("search") { SearchScreen(vm, playback, library) { navigate("artist/$it") } }
+            composable("search") {
+                SearchScreen(vm, playback, library, { navigate("album/$it") }) { navigate("artist/$it") }
+            }
             composable("library") {
                 LibraryScreen(vm, playback, library,
                     { navigate("album/$it") }, { navigate("playlist/$it") }, { navigate("artist/$it") })

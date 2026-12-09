@@ -15,7 +15,7 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list | Accessibility/performance audit and final visual review |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list; entity-appropriate metadata (a Track summary never masquerades as an artist or release) | Accessibility/performance audit and final visual review |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache | Real disk-full/large-FLAC/throughput/eviction measurements |
@@ -74,7 +74,7 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 | 0 Baseline | Complete | Repository revisions and pre-change validation recorded in [VALIDATION.md](VALIDATION.md). |
 | 1 Contract audit | Complete for the committed contract | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests. Twelve documentation discrepancies are recorded in [docs/api/README.md](docs/api/README.md). |
 | 2 Auth and networking | Device authorization implemented; live grant exercised; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. A real device grant was completed on the local dev stack (2026-12-05). Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Every deployment must register the client id.** |
-| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. |
+| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Track summaries display only API-provided fields; detail metadata already known from a release/credit response is carried forward without per-row N+1 hydration. |
 | 4 Playback and streams | Implemented; live playback verified on a physical phone | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. A live 400 caused by sending `asset=preferred` was found and fixed; codec matrix and endurance remain unqualified. |
 | 5 Prefetch | Planner + executor implemented | Shared cache and data source, hard byte ceiling, current-first, bounded forward window, no backward backfill. Real throughput/disk measurements remain. |
 | 6 Android Auto | Live hierarchy and cursor bridge implemented; DHU verified on Pixel 9 Pro XL | Same service/session; page-number bridging without whole-library fetch. A real Auto 18.1 install on a Pixel 9 Pro XL projected to DHU 2.0 and was browsed, searched and played. An Auto queue-expansion race was found and fixed; physical-vehicle qualification remains. |
@@ -135,6 +135,20 @@ and supersede search. Keep playlist entry identity. Remove controls with no endp
 
 **Exit scenarios:** cursor completion, repeated cursors, superseded search, account switch,
 duplicate playlist entries, large libraries, queue survival across process recreation.
+
+### 6.1 Display metadata contract
+
+`TrackDto` in list, search, favorites and recent-history responses is intentionally only
+`{id,title,durationMs?,favorite}`. The UI must not manufacture an artist or album for those
+rows. `TrackRow` shows a known artist (or, if the artist is unknown, a known release),
+the API duration when present, and otherwise no supporting line. Album rows show the
+release title plus `mainArtist`; artist rows show the artist name and no invented release
+count when the list contract does not provide one. Detail screens use `ReleaseDetail`
+(`mainArtist`, ordered memberships) and `TrackDetail` (primary-artist credits, memberships)
+so those views have richer, correct context. Display text never substitutes the product
+brand for missing server metadata. Rich metadata learned from a detail response is retained
+when a later summary page refreshes the same Track id. Playlist/album detail does not show a
+placeholder title or `0 songs` before the detail response arrives.
 
 ## 7. Phase 4 — Streaming and recovery
 

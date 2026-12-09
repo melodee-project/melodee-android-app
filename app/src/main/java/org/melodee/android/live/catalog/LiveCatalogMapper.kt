@@ -11,8 +11,10 @@ import org.melodee.android.live.api.PlaylistDto
 import org.melodee.android.live.api.ReleaseDetailDto
 import org.melodee.android.live.api.ReleaseDto
 import org.melodee.android.live.api.ServerOrigin
+import org.melodee.android.live.api.TrackCreditDto
 import org.melodee.android.live.api.TrackDetailDto
 import org.melodee.android.live.api.TrackDto
+import org.melodee.android.live.api.TrackMembershipDto
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artwork
@@ -127,32 +129,56 @@ internal fun MembershipDto.toTrack(origin: ServerOrigin, release: ReleaseDetailD
     )
 }
 
-/** A bare Track summary from a list response: identity, title, duration, favourite. */
-internal fun TrackDto.toTrack(origin: ServerOrigin): Track = Track(
+/**
+ * A bare Track summary from a list response: identity, title, duration, favourite.
+ *
+ * The server summary deliberately omits artist/release context. [fallback] lets a
+ * summary refresh carry forward metadata already learned from a detail response
+ * instead of replacing it with blanks.
+ */
+internal fun TrackDto.toTrack(origin: ServerOrigin, fallback: Track? = null): Track = Track(
     id = id,
-    title = title.ifBlank { "Unknown song" },
-    artist = "",
-    albumId = "",
-    albumTitle = "",
-    durationMs = durationMs.coerceAtLeast(0),
-    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_TRACK, id)),
+    title = title.ifBlank { fallback?.title ?: "Unknown song" },
+    artist = fallback?.artist.orEmpty(),
+    artistId = fallback?.artistId.orEmpty(),
+    albumId = fallback?.albumId.orEmpty(),
+    albumTitle = fallback?.albumTitle.orEmpty(),
+    durationMs = durationMs.coerceAtLeast(fallback?.durationMs ?: 0),
+    trackNumber = fallback?.trackNumber ?: 0,
+    discNumber = fallback?.discNumber ?: 0,
+    artwork = fallback?.artwork
+        ?: artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_TRACK, id)),
+    assetId = fallback?.assetId.orEmpty(),
+    assetDigest = fallback?.assetDigest.orEmpty(),
+    assetFormat = fallback?.assetFormat.orEmpty(),
+    editorialRevision = fallback?.editorialRevision ?: 0,
     favorite = favorite,
+    rating = fallback?.rating ?: 0,
+    disliked = fallback?.disliked ?: false,
+    pinned = fallback?.pinned ?: false,
 )
 
 /**
  * Track detail enriches a summary with credits, memberships, genre, duration and the
- * preferred immutable asset. The first credited artist and first membership are the
- * best available display context for a track that came from a mixed list.
+ * preferred immutable asset.
+ *
+ * Credits are returned in role order, so the first entry is not necessarily the
+ * performing artist. Prefer a primary-artist credit, then a featured credit, and only
+ * then the first named credit. Memberships are likewise ordered by internal release id;
+ * prefer a non-addition membership when one exists.
  */
 internal fun TrackDetailDto.toTrack(origin: ServerOrigin, fallback: Track? = null): Track {
+    val credits = displayCredits()
     val credit = credits.firstOrNull()
-    val membership = memberships.firstOrNull()
+    val membership = displayMembership()
     return Track(
         id = id,
         title = title.ifBlank { fallback?.title ?: "Unknown song" },
-        artist = credit?.artistName?.takeIf { it.isNotBlank() }
-            ?: fallback?.artist?.takeIf { it.isNotBlank() }
-            ?: "Unknown artist",
+        artist = credits.map { it.artistName.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(", ")
+            .ifEmpty { fallback?.artist.orEmpty() },
         artistId = credit?.artistId ?: fallback?.artistId.orEmpty(),
         albumId = membership?.releaseId ?: fallback?.albumId.orEmpty(),
         albumTitle = membership?.releaseTitle?.takeIf { it.isNotBlank() }
@@ -160,7 +186,7 @@ internal fun TrackDetailDto.toTrack(origin: ServerOrigin, fallback: Track? = nul
         durationMs = durationMs.coerceAtLeast(fallback?.durationMs ?: 0),
         trackNumber = membership?.position ?: fallback?.trackNumber ?: 0,
         discNumber = membership?.discNumber ?: fallback?.discNumber ?: 0,
-        artwork = artworkOrPlaceholder(
+        artwork = fallback?.artwork ?: artworkOrPlaceholder(
             ownerArtwork(
                 origin,
                 ARTWORK_OWNER_TRACK,
@@ -173,10 +199,23 @@ internal fun TrackDetailDto.toTrack(origin: ServerOrigin, fallback: Track? = nul
         assetFormat = preferredAsset?.format.orEmpty(),
         favorite = listenerState?.favorite ?: favorite,
         rating = listenerState?.rating ?: fallback?.rating ?: 0,
-        disliked = listenerState?.disliked ?: false,
-        pinned = listenerState?.pinned ?: false,
+        disliked = listenerState?.disliked ?: fallback?.disliked ?: false,
+        pinned = listenerState?.pinned ?: fallback?.pinned ?: false,
     )
 }
+
+/** Performing credits in the order a listener should read them. */
+internal fun TrackDetailDto.displayCredits(): List<TrackCreditDto> {
+    fun named(role: String) = credits.filter { it.role == role && it.artistName.isNotBlank() }
+    return named("primary_artist").ifEmpty { named("featured_artist") }
+        .ifEmpty { credits.filter { it.artistName.isNotBlank() }.take(1) }
+}
+
+/** A release membership suitable for display; additions are least representative. */
+internal fun TrackDetailDto.displayMembership(): TrackMembershipDto? =
+    memberships.firstOrNull { !it.isAddition && it.releaseTitle.isNotBlank() }
+        ?: memberships.firstOrNull { it.releaseTitle.isNotBlank() }
+        ?: memberships.firstOrNull()
 
 internal fun PlaylistDto.toPlaylist(origin: ServerOrigin, trackIds: List<String> = emptyList()): Playlist = Playlist(
     id = id,
