@@ -915,3 +915,31 @@ Live phone review against `https://music.shildreth.com` after the device grant c
 | Physical phone review | **PASS** — fixed APK installed on SM-S901U1 (Android 16/API 36), signed in, artist screens inspected live |
 
 This was a live phone UI review, not a vehicle, Android Auto, endurance or production-qualification run. The placeholder-artwork and missing-release data are server catalog observations; the client displays the API response without inventing replacements.
+
+## 21. Release detail layout review (2026-12-09)
+
+Live phone review of `Wasted Feeling Remixes` by Abakus on
+`https://music.shildreth.com`.
+
+### 21.1 Defect found and corrected
+
+| Defect | Cause | Correction |
+|---|---|---|
+| `2010 · 1 song` collapsed into a narrow column and wrapped as `201` / `0 · 1` / `son`. | The count text shared a row with three fixed-width action buttons and the `Play album` button. | The count now occupies its own full-width line under the artist. The action row contains only the three icon buttons plus a weighted `Play album` button, so the count cannot be squeezed. Titles and supporting text are bounded to 3 lines. |
+
+### 21.2 Live observations
+
+- Artwork, `Wasted Feeling Remixes`, `Abakus`, `2010 · 1 song`, actions, `Play album` and the rating row all render correctly after the fix.
+- The single track row shows `Wasted Feeling (Kobana & Mario Hatchet Remix)` with artist `Abakus`.
+- The cover is the server's `Not Found` placeholder, not real release artwork. This is a server catalog/artwork issue, not a client layout bug.
+- The membership track has no duration in the release-detail contract, so no duration is shown on that row. The client does not add a per-track detail request just to fill it.
+- `Play album` is enabled for the one-track release and remains the primary action.
+
+### 21.3 Checks
+
+| Check | Result |
+|---|---|
+| `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest` | **PASS** — debug APK; lint 0 errors/33 warnings; 85/85 unit tests |
+| Physical phone review | **PASS** — fixed APK installed and the live release screen was inspected on SM-S901U1 (Android 16/API 36) |
+
+This was a live phone UI review, not a vehicle, Android Auto, endurance or production-qualification run. The `Not Found` artwork and missing release membership duration are server-contract observations.
