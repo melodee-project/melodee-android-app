@@ -1,6 +1,7 @@
 package org.melodee.android.testing
 
 import android.content.Context
+import java.net.InetAddress
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -21,7 +22,10 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
 
     private val server = MockWebServer().apply {
         dispatcher = Dispatcher()
-        start()
+        // Bind IPv4 loopback explicitly. The default `start()` resolves "localhost",
+        // which can bind IPv6 `::1` on a physical phone while the client resolves
+        // IPv4 first, making fixture tests device-dependent.
+        start(InetAddress.getByName("127.0.0.1"), 0)
     }
 
     val url: String get() = server.url("/").toString()
@@ -59,6 +63,9 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
                 method == "GET" && path == "/api/v1/playlists" -> json(emptyListJson())
                 method == "GET" && path == "/api/v1/playlists/playlist-1" -> json(playlistDetailJson())
                 method == "GET" && path == "/api/v1/history/recent" -> json(recentJson())
+                method == "GET" && path == "/api/v1/stats/catalog" -> json(catalogStatsJson())
+                method == "GET" && path == "/api/v1/stats/listening" -> json(listeningStatsJson())
+                method == "GET" && path == "/api/v1/user-state/export" -> json(userStateJson())
                 method == "POST" && path == "/api/v1/plays" -> json("""
                     {"eventId":"e","trackId":"track-1","qualification":"qualified",
                      "recorded":true,"policyRevision":1}
@@ -252,6 +259,39 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
         private fun recentJson() = """
             {"items":[{"trackId":"track-1","title":"Solar Wind",
                        "lastPlayedAtMillis":1700000000000,"playCount":2}]}
+        """
+
+        private fun catalogStatsJson() = """
+            {"plays":42,"artists":135,"releases":78,"tracks":732,
+             "totalDurationMs":189460463}
+        """
+
+        private fun listeningStatsJson() = """
+            {"fromMillis":1700000000000,"toMillis":1702592000000,"timezone":"UTC",
+             "totals":{"plays":12,"playedMillis":3600000,"distinctTracks":8,
+                       "distinctArtists":4,"distinctReleases":3},
+             "days":[],
+             "topTracks":[{"trackId":"track-1","title":"Solar Wind","plays":5,"playedMillis":1600000}],
+             "topArtists":[{"artistId":"artist-1","name":"Aurora","plays":6,"playedMillis":1800000}],
+             "topReleases":[{"releaseId":"release-1","title":"Northern Lights","plays":5,"playedMillis":1500000}]}
+        """
+
+        private fun userStateJson() = """
+            {"digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+             "document":{"schema":"melodee-user-state/1",
+               "favorites":[{"track":{"trackId":"track-1"}},{"track":{"trackId":"track-2"}}],
+               "ratings":[{"track":{"trackId":"track-1"},"rating":4}],
+               "dislikes":[{"track":{"trackId":"track-2"}}],
+               "artistFavorites":[{"artist":{"artistId":"artist-1"}}],
+               "artistRatings":[{"artist":{"artistId":"artist-1"},"rating":5}],
+               "releaseFavorites":[{"release":{"releaseId":"release-1"}}],
+               "releaseRatings":[],
+               "artistDislikes":[{"artist":{"artistId":"artist-9"}}],
+               "releaseDislikes":[{"release":{"releaseId":"release-9"}}],
+               "trackPins":[{"track":{"trackId":"track-2"}}],
+               "artistPins":[{"artist":{"artistId":"artist-1"}},{"artist":{"artistId":"artist-2"}}],
+               "releasePins":[{"release":{"releaseId":"release-2"}}],
+               "playlists":[{"id":"playlist-1"},{"id":"playlist-2"}]}}
         """
 
         private fun playlistDetailJson() = """

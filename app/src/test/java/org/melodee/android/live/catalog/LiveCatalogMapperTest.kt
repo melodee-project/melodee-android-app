@@ -1,0 +1,165 @@
+package org.melodee.android.live.catalog
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.melodee.android.live.api.ListenerStateDto
+import org.melodee.android.live.api.OriginPolicy
+import org.melodee.android.live.api.TrackCreditDto
+import org.melodee.android.live.api.TrackDetailDto
+import org.melodee.android.live.api.TrackDto
+import org.melodee.android.live.api.TrackMembershipDto
+import org.melodee.android.model.Artwork
+import org.melodee.android.model.Track
+
+class LiveCatalogMapperTest {
+    private val origin = OriginPolicy.normalize("https://music.example.test", false).getOrThrow()
+
+    @Test fun `a summary refresh keeps metadata learned from detail`() {
+        val artwork = Artwork.Local(1)
+        val detailed = Track(
+            id = "track-1",
+            title = "Solar Wind",
+            artist = "Aurora",
+            albumId = "release-1",
+            albumTitle = "Northern Lights",
+            durationMs = 198_000,
+            trackNumber = 2,
+            discNumber = 1,
+            artwork = artwork,
+            artistId = "artist-1",
+            assetId = "asset-1",
+            assetDigest = "digest-1",
+            assetFormat = "flac",
+            editorialRevision = 7,
+            favorite = true,
+            rating = 4,
+            disliked = true,
+            pinned = true,
+        )
+
+        val refreshed = TrackDto(
+            id = "track-1",
+            title = "Solar Wind",
+            durationMs = 0,
+            favorite = false,
+        ).toTrack(origin, fallback = detailed)
+
+        assertEquals("Aurora", refreshed.artist)
+        assertEquals("artist-1", refreshed.artistId)
+        assertEquals("release-1", refreshed.albumId)
+        assertEquals("Northern Lights", refreshed.albumTitle)
+        assertEquals(198_000, refreshed.durationMs)
+        assertEquals(2, refreshed.trackNumber)
+        assertEquals(1, refreshed.discNumber)
+        assertSame(artwork, refreshed.artwork)
+        assertEquals("asset-1", refreshed.assetId)
+        assertEquals(7, refreshed.editorialRevision)
+        assertEquals(4, refreshed.rating)
+        assertTrue(refreshed.disliked)
+        assertTrue(refreshed.pinned)
+        // A list response is authoritative for the summary fields it actually owns.
+        assertEquals(false, refreshed.favorite)
+    }
+
+    @Test fun `a bare summary does not invent artist or release`() {
+        val summary = TrackDto(
+            id = "track-1",
+            title = "Solar Wind",
+            durationMs = 198_000,
+            favorite = false,
+        ).toTrack(origin)
+
+        assertEquals("", summary.artist)
+        assertEquals("", summary.albumTitle)
+        assertEquals("", summary.albumId)
+    }
+
+    @Test fun `track detail prefers a primary artist over alphabetically earlier credits`() {
+        val detail = TrackDetailDto(
+            id = "track-1",
+            title = "Solar Wind",
+            durationMs = 198_000,
+            credits = listOf(
+                TrackCreditDto(
+                    artistId = "composer-1",
+                    artistName = "A Composer",
+                    role = "composer",
+                    position = 1,
+                ),
+                TrackCreditDto(
+                    artistId = "artist-1",
+                    artistName = "Aurora",
+                    role = "primary_artist",
+                    position = 1,
+                ),
+            ),
+            memberships = listOf(
+                TrackMembershipDto(
+                    id = "membership-addition",
+                    releaseId = "release-addition",
+                    releaseTitle = "Compilation",
+                    releaseKind = "real",
+                    discNumber = 1,
+                    position = 9,
+                    isAddition = true,
+                ),
+                TrackMembershipDto(
+                    id = "membership-main",
+                    releaseId = "release-1",
+                    releaseTitle = "Northern Lights",
+                    releaseKind = "real",
+                    discNumber = 1,
+                    position = 2,
+                    isAddition = false,
+                ),
+            ),
+            listenerState = ListenerStateDto(favorite = true, rating = 3),
+        )
+
+        val track = detail.toTrack(origin)
+
+        assertEquals("Aurora", track.artist)
+        assertEquals("artist-1", track.artistId)
+        assertEquals("Northern Lights", track.albumTitle)
+        assertEquals("release-1", track.albumId)
+        assertEquals(2, track.trackNumber)
+        assertTrue(track.favorite)
+        assertEquals(3, track.rating)
+    }
+
+    @Test fun `track detail keeps every primary artist but suppresses support roles`() {
+        val detail = TrackDetailDto(
+            id = "track-1",
+            title = "Solar Wind",
+            credits = listOf(
+                TrackCreditDto(artistId = "producer-1", artistName = "Producer", role = "producer", position = 1),
+                TrackCreditDto(artistId = "artist-1", artistName = "Aurora", role = "primary_artist", position = 1),
+                TrackCreditDto(artistId = "artist-2", artistName = "Borealis", role = "primary_artist", position = 2),
+            ),
+        )
+
+        assertEquals("Aurora, Borealis", detail.toTrack(origin).artist)
+    }
+
+    @Test fun `track detail falls back to featured then any named credit`() {
+        val featured = TrackDetailDto(
+            id = "track-1",
+            title = "Solar Wind",
+            credits = listOf(
+                TrackCreditDto(artistId = "artist-2", artistName = "Borealis", role = "featured_artist", position = 1),
+            ),
+        )
+        assertEquals("Borealis", featured.toTrack(origin).artist)
+
+        val other = TrackDetailDto(
+            id = "track-1",
+            title = "Solar Wind",
+            credits = listOf(
+                TrackCreditDto(artistId = "artist-3", artistName = "ensemble", role = "ensemble", position = 1),
+            ),
+        )
+        assertEquals("ensemble", other.toTrack(origin).artist)
+    }
+}

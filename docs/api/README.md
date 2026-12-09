@@ -112,6 +112,17 @@ sha256sum <android>/docs/api/openapi-v1.json
 python3 -c 'import json;d=json.load(open("<android>/docs/api/openapi-v1.json"));print(d["openapi"],d["info"]["version"],len(d["paths"]))'
 ```
 
+## Post-1.3.0 stats endpoint
+
+The audited 1.3.0 artifact contains `GET /api/v1/stats/listening` and
+`GET /api/v1/user-state/export`. The current upstream server (1.4.9 at `e00ab80`) also
+publishes `GET /api/v1/stats/catalog`, which was added after 1.3.0. The Android Home
+stats card calls it additively: a server that returns `404` simply omits the catalog
+section while listening and portable-state sections remain visible. The vendored JSON is
+not edited to hide this difference. The endpoint returns instance-wide totals and
+`Cache-Control: no-store`; the client still sends `Cache-Control: no-cache` on all stats
+reads for an explicit refresh.
+
 ## Usage rules
 
 - Treat this directory as reference material. Never hand-edit the JSON to make client

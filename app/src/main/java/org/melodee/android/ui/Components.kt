@@ -84,14 +84,24 @@ fun TrackRow(track: Track, onClick: () -> Unit,
     playing: Boolean = false, trailing: @Composable (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
         .padding(vertical = 10.dp, horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Cover(track.artwork, Modifier.size(54.dp), "${track.albumTitle} artwork")
+        Cover(track.artwork, Modifier.size(54.dp), "${track.title} artwork")
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(track.title, style = MaterialTheme.typography.titleMedium, color = if (playing) Accent else SoftWhite,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            trackSupportingText(track)?.let { supporting ->
+                Text(
+                    supporting,
+                    color = Muted, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (track.durationMs > 0) {
             Text(
-                track.artist.ifBlank { track.albumTitle.ifBlank { "Melodee" } },
-                color = Muted, style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                formatTime(track.durationMs),
+                color = Muted,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(start = 8.dp),
             )
         }
         if (trailing != null) trailing()
@@ -100,6 +110,19 @@ fun TrackRow(track: Track, onClick: () -> Unit,
     }
 }
 
+/**
+ * Supporting text a Track summary can honestly provide.
+ *
+ * List responses intentionally omit artist/release context. Never substitute the app
+ * brand for a missing artist; show a known artist or release, otherwise show nothing.
+ */
+fun trackSupportingText(track: Track): String? =
+    track.artist.trim().ifEmpty { track.albumTitle.trim() }.ifEmpty { null }
+
+/** One correct singular/plural noun for a loaded, possibly partial count. */
+fun countLabel(count: Int, singular: String, plural: String = "${singular}s"): String =
+    "$count ${if (count == 1) singular else plural}"
+
 @Composable
 fun MiniPlayer(state: PlaybackUiState, onOpen: () -> Unit, onPlay: () -> Unit, onNext: () -> Unit) {
     val track = state.current ?: return
@@ -107,10 +130,13 @@ fun MiniPlayer(state: PlaybackUiState, onOpen: () -> Unit, onPlay: () -> Unit, o
         .background(Raised).clickable(onClick = onOpen)) {
         Row(Modifier.padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Cover(track.artwork, Modifier.size(44.dp), "${track.albumTitle} artwork")
+            Cover(track.artwork, Modifier.size(44.dp), "${track.title} artwork")
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(track.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-                Text(track.artist, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                trackSupportingText(track)?.let { supporting ->
+                    Text(supporting, color = Muted, style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             IconButton(onClick = onPlay) {
                 Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.isPlaying) "Pause" else "Play")
@@ -125,7 +151,7 @@ fun MiniPlayer(state: PlaybackUiState, onOpen: () -> Unit, onPlay: () -> Unit, o
 }
 
 @Composable
-fun SettingRow(icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)? = null,
+fun SettingRow(icon: ImageVector, title: String, subtitle: String? = null, onClick: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null) {
     val modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface)
     Row((if (onClick != null) modifier.clickable(onClick = onClick) else modifier)
@@ -133,7 +159,9 @@ fun SettingRow(icon: ImageVector, title: String, subtitle: String, onClick: (() 
         Icon(icon, null, tint = Accent, modifier = Modifier.size(24.dp))
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 3.dp))
+            subtitle?.takeIf { it.isNotBlank() }?.let {
+                Text(it, color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 3.dp))
+            }
         }
         trailing?.invoke()
     }

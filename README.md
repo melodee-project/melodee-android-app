@@ -113,7 +113,7 @@ or the Release workflow when you need an installable signed build.
 
 | Area | Included |
 |---|---|
-| Phone experience | Home, Search, Library, Settings, album/playlist/artist details, Now Playing, queue, device-approval sign-in with the last successful server remembered, liked songs, hearted artists, and **track/artist/release** hearts, 1–5 ratings, dislikes and pins from embedded detail state |
+| Phone experience | Home, Search, Library, Settings, album/playlist/artist details, Now Playing, queue, device-approval sign-in with the last successful server remembered, liked songs, hearted artists, **track/artist/release** hearts, 1–5 ratings, dislikes and pins from embedded detail state, and a Home **At a glance** card for server catalog, 30-day listening and library counters with an explicit fresh-data refresh |
 | Audio | One service-owned ExoPlayer and shared MediaLibrarySession, direct authenticated streaming, bounded temporary playback buffer, queue/position/shuffle restoration |
 | Authentication | Device-authorization grant with a public client id and least-privilege scopes, Keystore-backed AES-GCM record, atomic replacement, honest non-renewable lifecycle, rotating-session coordinator retained for renewable credentials |
 | Android Auto | Live MediaLibraryService hierarchy (`Home`, `Library`, `Playlists`, `Favorites`), cursor→page bridge, search, album expansion and one shared queue |

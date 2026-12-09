@@ -23,6 +23,9 @@ per-feature mapping is in [`../MIGRATION-MATRIX.md`](../MIGRATION-MATRIX.md).
 | `track-detail.json` | `GET /api/v1/tracks/{id}` (embedded `listenerState`) |
 | `search-response.json` | `GET /api/v1/search` |
 | `favorites-page.json` | `GET /api/v1/favorites` |
+| `catalog-stats.json` | `GET /api/v1/stats/catalog` (post-1.3.0 server addition) |
+| `listening-stats.json` | `GET /api/v1/stats/listening` |
+| `user-state-export.json` | `GET /api/v1/user-state/export` |
 | `favorite-artists-page.json` | `GET /api/v1/favorites/artists` |
 | `artist-favorite.json` | `GET`/`PUT`/`DELETE /api/v1/artists/{id}/favorite` |
 | `release-favorite.json` | `GET`/`PUT`/`DELETE /api/v1/releases/{id}/favorite` |

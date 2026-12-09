@@ -144,6 +144,53 @@ class LiveMusicCatalogTest {
         assertNull(results.nextTrackCursor)
     }
 
+    @Test fun summaryCollectionsPreserveMetadataLearnedFromDetail() = runBlocking {
+        signIn()
+        val detailed = catalog.albumTracks("release-1")
+        assertEquals("Aurora", detailed.first { it.id == "track-1" }.artist)
+        assertEquals("Northern Lights", detailed.first { it.id == "track-1" }.albumTitle)
+
+        // A song list, liked-songs page and search response all return bare Track
+        // summaries. Rehydrating them must carry the known artist/release forward
+        // instead of replacing detail metadata with blank strings.
+        val songs = catalog.tracks().items.associateBy(Track::id)
+        assertEquals("Aurora", songs.getValue("track-1").artist)
+        assertEquals("Northern Lights", songs.getValue("track-1").albumTitle)
+
+        val liked = catalog.favorites().items.single()
+        assertEquals("Aurora", liked.artist)
+        assertEquals("Northern Lights", liked.albumTitle)
+
+        val searched = catalog.searchDomain("Solar", "tracks", 25, null).tracks.single()
+        assertEquals("Aurora", searched.artist)
+        assertEquals("Northern Lights", searched.albumTitle)
+    }
+
+    @Test fun statsSnapshotMapsCatalogListeningAndPortableState() = runBlocking {
+        signIn()
+        val stats = catalog.stats()
+        val catalogStats = requireNotNull(stats.catalog)
+        val listening = requireNotNull(stats.listening)
+        val userState = requireNotNull(stats.userState)
+
+        assertEquals(135L, catalogStats.artists)
+        assertEquals(732L, catalogStats.tracks)
+        assertEquals(12L, listening.totals.plays)
+        assertEquals("Aurora", listening.topArtists.single().title)
+        assertEquals(4, userState.liked)
+        assertEquals(4, userState.pinned)
+        assertEquals(2, userState.playlists)
+        assertFalse(stats.catalogUnavailable)
+        assertFalse(stats.listeningUnavailable)
+        assertFalse(stats.userStateUnavailable)
+        assertTrue(stats.fetchedAtMillis > 0)
+
+        val paths = synchronized(server.requests) { server.requests.toList() }
+        assertTrue(paths.contains("GET /api/v1/stats/catalog"))
+        assertTrue(paths.contains("GET /api/v1/stats/listening"))
+        assertTrue(paths.contains("GET /api/v1/user-state/export"))
+    }
+
     @Test fun favoriteMutationIsSentAsPutAndDelete() = runBlocking {
         signIn()
         catalog.setFavorite("track-1", true)

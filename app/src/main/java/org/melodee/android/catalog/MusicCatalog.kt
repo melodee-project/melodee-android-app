@@ -7,6 +7,7 @@ import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.SearchResults
+import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
 import org.melodee.android.model.ListenerState
 
@@ -74,6 +75,14 @@ interface MusicCatalog {
         limit: Int = DEFAULT_LIMIT,
         cursor: String? = null,
     ): SearchResults
+
+    /**
+     * Catalog, listening and portable user-state counters for the stats panel.
+     *
+     * Each section is independently nullable so a server that predates the catalog
+     * totals endpoint still renders listening and library counts.
+     */
+    suspend fun stats(): StatsSnapshot
 
     /** Server-authoritative favourite/rating state for one Track. */
     suspend fun listenerState(trackId: String): ListenerState

@@ -1,6 +1,6 @@
 # Melodee Android — Validation
 
-**Last validated:** 2026-12-06
+**Last validated:** 2026-12-09 (metadata-display and stats audits; the full migration run is 2026-12-06)
 **Authoritative for:** checks actually executed. A feature description elsewhere is not evidence.
 
 ## 0. Evidence honesty
@@ -401,8 +401,11 @@ the live device grant repeated afterwards to leave the phone usable.
 - This Samsung attempt did not produce a DHU session; the Pixel DHU run in §13 did.
   A physical vehicle remains unqualified.
 - No real-time four-hour soak (the only long-run evidence is the deterministic simulated soak).
-- The debug CA/loopback overlay was local test scaffolding, is not release configuration, and
-  was removed from the source tree after the run.
+- The temporary debug CA/loopback overlay used for this live run was local test scaffolding,
+  is not release configuration, and was removed from the source tree after the run. A
+  separate, permanent **debug-only** cleartext exception for loopback fixture servers now
+  exists under `app/src/debug/`; the release manifest remains `usesCleartextTraffic=false`
+  with no network-security override (verified in §18.2).
 
 
 ## 13. Android Auto DHU on Pixel 9 Pro XL — 2026-12-05
@@ -767,3 +770,213 @@ authoritative for the downloadable artifact.
   loss) before any future APK can be installed.
 - The release workflow depends on four repository secrets and will fail closed if any is
   missing.
+
+## 18. Metadata-display audit (2026-12-09)
+
+This pass reviewed Home, Search, Library, Album/Playlist detail, Artist detail, Now Playing,
+Queue, MiniPlayer and Android Auto metadata. It was a fixture/unit/instrumentation pass:
+no live deployment or vehicle was used. The deterministic fixture suite was also run on a
+physical Samsung SM-S901U1 (Android 16/API 36) over USB, not against a live server.
+
+### 18.1 Defects corrected
+
+| Area | Defect | Correction |
+|---|---|---|
+| Track rows (Search, Library Songs/Favorites, recent, queue, playlist) | Every bare `TrackDto` fell back to the product name `Melodee` in the supporting line. | The brand fallback is removed. A row shows a known artist, else a known release, else no supporting line; the API duration is shown when present. |
+| Track detail artist | Credits are ordered by role name, so the previous "first credit" could be a composer/arranger rather than the performer. | Primary-artist credits are preferred; featured credits are the fallback, then the first named credit. Multiple primary artists are joined in credit order. |
+| Track detail release | The first membership could be an accepted addition on a different release. | A non-addition membership is preferred for display context, with the first membership as fallback. |
+| Summary refreshes | A later tracks/favorites/search response replaced rich artist/release metadata with blanks. | Summary mapping now merges by Track id with metadata already learned from detail; list response fields it owns (`title`, `durationMs`, `favorite`) still win. |
+| Album/artist list rows | Artist-list rows printed the literal type `Artist` because the list contract has no release count. Artist-page releases printed the artist's own name under every release. | Unknown counts are omitted instead of fabricated; artist-page releases show the original year only when the API provides one. |
+| Album/Playlist detail | Before the detail response arrived the screen rendered a placeholder title, `0 songs` and an enabled play button. | Loading is shown until the entity exists; the real title, count, controls and play action appear only with loaded data. |
+| Playlist track rows | Two occurrences of the same Track both used `indexOf`, so tapping the second queued the first. | Rows are indexed and the tapped occurrence is queued. |
+| Search | A failed search rendered the "No matches yet" state. | A dedicated search error state shows a retry instead of an empty result. |
+| Counts | `1 albums`, `1 songs`, `1 tracks` were possible. | Shared singular/plural formatting is used for album, song, track and saved-song counts. |
+| Search Browse tiles | The tiles had a no-op click target. | They now open the album detail. |
+| Real-phone fixture tests | `MockWebServer` bound via `localhost` and the debug APK inherited the release cleartext ban, so every network-backed instrumentation test failed on the physical Samsung phone despite passing on the emulator. | The fixture server binds IPv4 `127.0.0.1`; a **debug-only** network security config permits cleartext to loopback. The release manifest still has `usesCleartextTraffic=false` and no network security override. |
+
+### 18.2 Checks run
+
+| # | Command | Outcome |
+|---|---|---|
+| 1 | `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` | **PASS** — `BUILD SUCCESSFUL`; `:core:test` 53/53 (task up-to-date from the unchanged core module), `:app:testDebugUnitTest` **81/81 executed, 0 failures/errors**; debug APK produced; lint **0 errors, 33 warnings** in the final run (the version/tooling notices described in §6; the final debug network-config change removed one) |
+| 2 | `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest` | **PASS** — `BUILD SUCCESSFUL in 1m 34s`; **23/23** instrumentation tests, 0 failures/errors on `Pixel_9_Pro_XL` (Android 17) |
+| 3 | `ANDROID_SERIAL=R5CT7231YFN ./gradlew :app:connectedDebugAndroidTest` | **PASS** — `BUILD SUCCESSFUL in 1m 34s`; **23/23** instrumentation tests, 0 failures/errors on a physical **Samsung SM-S901U1 (Android 16, API 36)** over USB |
+| 4 | First physical-phone attempt before the fixture/network fix | **FAILED** — 12 network-backed tests reported `Could not reach the Melodee server`; non-network tests passed. The emulator passed the same suite. Root cause was test transport policy (`usesCleartextTraffic=false` for the debug APK plus loopback resolution), not a product API regression; corrected by the IPv4 binding and debug-only loopback config above. |
+| 5 | First instrumentation attempt on the already-running emulator | **FAILED TO INSTALL** — stale package version code 100 was newer than the local debug version code 1 (`INSTALL_FAILED_VERSION_DOWNGRADE`). After `adb install -r -d app/build/outputs/apk/debug/app-debug.apk`, the suite ran and passed. This was test-environment state, not a product failure. |
+
+New automated cases:
+
+| Test | Coverage |
+|---|---|
+| `LiveCatalogMapperTest` (5) | summary refresh retains detail metadata; a bare summary invents no artist/release; primary artist beats an alphabetically earlier composer; multiple primary artists are joined; featured/other roles remain display fallbacks |
+| `TrackMetadataTextTest` (4) | artist preferred, release fallback, no brand/artist for a bare summary, singular/plural counts |
+| `LiveMusicCatalogTest.summaryCollectionsPreserveMetadataLearnedFromDetail` | after `albumTracks`, the tracks/favorites/search summary paths retain `Aurora` and `Northern Lights` instead of blanking them |
+| `LiveLibraryUiTest.searchTrackRowDoesNotUseProductNameAsArtist` | on a real Compose surface, searches and asserts the bare `Solar Wind` track row does not render the exact product name `Melodee` as its supporting artist |
+
+### 18.3 Remaining limits
+
+- `TrackDto` really has no artist or release fields. A first-seen search/song row may therefore
+  show only its title and duration. This is deliberate: displaying a fabricated artist or
+  running an unbounded per-row detail fetch would be worse than the honest summary. The
+  request graph remains bounded (no N+1 added); richer context appears when that Track was
+  already loaded through a release or detail response.
+- The fix was not exercised against a live server, DHU or a vehicle in this pass. The physical
+  Samsung phone ran the deterministic fixture suite only; fixture evidence is not live-server
+  or vehicle qualification.
+- The release artifact was rebuilt to verify that the debug loopback exception does not leak:
+  `usesCleartextTraffic=false` remains in the release manifest and no `networkSecurityConfig`
+  override is present.
+- Product chrome such as the `MELODEE SERVER` footer and the `STREAMING` label remains
+  intentionally unchanged; it is not Track/Artist/Release metadata.
+
+## 19. Catalog and user stats (2026-12-09)
+
+### 19.1 Placement and behavior
+
+The stats surface is a Home card titled **At a glance**, placed under the featured release
+and above the playlist/recent sections. This was the suggested placement because Home is the
+first screen after sign-in and the card stays in the same scroll context as the catalog it
+describes; Settings would hide live listening numbers behind an extra navigation step.
+
+The card combines three independently fetched sections:
+
+| Section | Source | Values |
+|---|---|---|
+| Your server | `GET /api/v1/stats/catalog` | Artists, releases, tracks, known-duration hours |
+| Your listening · last 30 days | `GET /api/v1/stats/listening?timezone=<IANA>&limit=10` | Plays, played hours, distinct artists, distinct releases, optional top artist/release |
+| Your library | `GET /api/v1/user-state/export` | Liked, rated, pinned, playlist counts (and disliked when non-zero) |
+
+The refresh control is in the card header. Every stats request carries
+`Cache-Control: no-cache, no-store` and `Pragma: no-cache`, so a refresh is a fresh
+server read rather than a cached app/intermediary response. The card shows the local time
+of the last successful read. A failed refresh keeps the previous values visible but labels
+the failure as stale; a first-load failure shows the error with the refresh action still
+available. Sections are nullable: a server without `/stats/catalog` still renders listening
+and library counts, and `/stats/catalog` is documented as a post-1.3.0 additive endpoint.
+
+### 19.2 Checks run
+
+| # | Command | Outcome |
+|---|---|---|
+| 1 | `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` | **PASS** — `BUILD SUCCESSFUL in 38s`; `:core:test` 53/53 (task up-to-date; unchanged core), `:app:testDebugUnitTest` **85/85 executed, 0 failures/errors**; debug APK produced; lint **0 errors, 33 warnings** |
+| 2 | `ANDROID_SERIAL=R5CT7231YFN ./gradlew :app:connectedDebugAndroidTest` | **PASS** — **25/25** instrumentation tests, 0 failures/errors on a physical **Samsung SM-S901U1 (Android 16, API 36)** over USB for this stats implementation. A later exact-final rerun was blocked because the phone had locked (`mWakefulness=Dozing`, `Bouncer` focus); Android UI tests require an unlocked screen. |
+| 3 | `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest` | **PASS** — `BUILD SUCCESSFUL in 1m 48s`; **25/25** instrumentation tests, 0 failures/errors on `Pixel_9_Pro_XL` (Android 17) as the final full-suite run |
+
+New automated cases:
+
+| Test | Coverage |
+|---|---|
+| `StatsApiTest` (1) | catalog/listening/user-state paths, query parameters, parsing, and `Cache-Control`/`Pragma` no-cache headers on every stats read |
+| `StatsMapperTest` (3) | catalog totals; listening totals and all three chart types; every portable-state array feeds the correct liked/rated/pinned/playlist count |
+| `LiveMusicCatalogTest.statsSnapshotMapsCatalogListeningAndPortableState` | one catalog call produces a three-section snapshot with the mock server's counts and per-section availability flags |
+| `LiveLibraryUiTest.homeStatsLoadAndRefreshFromServer` | scrolls Home to **At a glance**, asserts catalog/listening numbers render, clicks the refresh control, and observes a second set of all three stats requests |
+
+### 19.3 Limits
+
+- The physical phone ran the deterministic fixture server. No live deployment, DHU or
+  vehicle was used, so the stats card is not live-server or vehicle-qualified.
+- `GET /api/v1/stats/catalog` is not in the vendored 1.3.0 artifact. The client handles a
+  missing endpoint by omitting only the catalog section; a server must be 1.4.x or newer to
+  show that section.
+- `/api/v1/user-state/export` is a complete portable-state document, not a count endpoint.
+  Its size grows with the listener's favourites/ratings/pins/playlists; the client counts the
+  arrays and never persists them.
+- The 30-day listening window is the server default, not a user-selectable period in this
+  pass.
+- The physical phone passed the 25-test suite for this feature; the final code-level rerun
+  was blocked by the phone's secure lock screen. The final full suite was therefore run on
+  the emulator. A first emulator attempt immediately after cold boot ended in a system
+  low-memory process crash before the tests settled; the rerun after boot completed passed.
+  Neither is a product-code failure.
+
+## 20. Artist detail layout review (2026-12-09)
+
+Live phone review against `https://music.shildreth.com` after the device grant completed.
+
+### 20.1 Defect found and corrected
+
+| Defect | Cause | Correction |
+|---|---|---|
+| Long artist names wrapped one character per line and `0 albums · 1 song` split across words. | The three fixed-width action buttons (`favorite`, `dislike`, `pin`) shared the same row as the artist name/count column, leaving only a few dozen dp for text. | The artwork/name/count row now uses the full width. The three actions moved to their own end-aligned row below the header, followed by the rating row. Names wrap up to 3 lines and counts up to 2 lines with ellipsis. |
+
+### 20.2 Live observations
+
+- **Reba McEntire** — header now renders correctly: name, `0 albums · 1 song`, actions, rating. The server's artist detail returns no releases, so the screen shows `No albums`.
+- **Reba McEntire/Trisha Yearwood** — the long collaboration name now wraps over three readable lines instead of one character per line.
+- **5 Seconds Of Summer** — name, `5 albums · 66 songs`, actions and the release grid all render correctly.
+- Artist artwork for these three artists is the same generic server-provided image. This is the artwork owner route's placeholder for artists without ingested art, not a client crop/render bug. Release artwork varies normally.
+- The album cover for `5 Seconds Of Summer` visibly contains a `Not Found` placeholder; again this is the server's missing-art response, not a client error.
+
+### 20.3 Checks
+
+| Check | Result |
+|---|---|
+| `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest` | **PASS** — debug APK; lint 0 errors/33 warnings; 85/85 unit tests |
+| Physical phone review | **PASS** — fixed APK installed on SM-S901U1 (Android 16/API 36), signed in, artist screens inspected live |
+
+This was a live phone UI review, not a vehicle, Android Auto, endurance or production-qualification run. The placeholder-artwork and missing-release data are server catalog observations; the client displays the API response without inventing replacements.
+
+## 21. Release detail layout review (2026-12-09)
+
+Live phone review of `Wasted Feeling Remixes` by Abakus on
+`https://music.shildreth.com`.
+
+### 21.1 Defect found and corrected
+
+| Defect | Cause | Correction |
+|---|---|---|
+| `2010 · 1 song` collapsed into a narrow column and wrapped as `201` / `0 · 1` / `son`. | The count text shared a row with three fixed-width action buttons and the `Play album` button. | The count now occupies its own full-width line under the artist. The action row contains only the three icon buttons plus a weighted `Play album` button, so the count cannot be squeezed. Titles and supporting text are bounded to 3 lines. |
+
+### 21.2 Live observations
+
+- Artwork, `Wasted Feeling Remixes`, `Abakus`, `2010 · 1 song`, actions, `Play album` and the rating row all render correctly after the fix.
+- The single track row shows `Wasted Feeling (Kobana & Mario Hatchet Remix)` with artist `Abakus`.
+- The cover is the server's `Not Found` placeholder, not real release artwork. This is a server catalog/artwork issue, not a client layout bug.
+- The membership track has no duration in the release-detail contract, so no duration is shown on that row. The client does not add a per-track detail request just to fill it.
+- `Play album` is enabled for the one-track release and remains the primary action.
+
+### 21.3 Checks
+
+| Check | Result |
+|---|---|
+| `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest` | **PASS** — debug APK; lint 0 errors/33 warnings; 85/85 unit tests |
+| Physical phone review | **PASS** — fixed APK installed and the live release screen was inspected on SM-S901U1 (Android 16/API 36) |
+
+This was a live phone UI review, not a vehicle, Android Auto, endurance or production-qualification run. The `Not Found` artwork and missing release membership duration are server-contract observations.
+
+## 22. Now Playing title review (2026-12-09)
+
+Live phone review of `Songs In The Attic` / `Miami(Seen The Lights Go Out On Broadway)`.
+
+### 22.1 App-side layout correction
+
+| Defect | Cause | Correction |
+|---|---|---|
+| The long title wrapped into four narrow lines because it shared a row with the favorite/dislike/pin buttons. | The title column had `weight(1f)` beside three fixed-width 48 dp action buttons. | The title and artist now use the full player width. The three actions are in their own end-aligned row beneath the artist. The title is bounded to five lines with ellipsis. The live title now renders in two lines. |
+
+### 22.2 Title data observation
+
+The displayed title is exactly what the server returns:
+
+```text
+Miami(Seen The Lights Go Out On Broadway)
+```
+
+It is missing the space before `(` and the year `2017` from the commonly known title
+`Miami 2017 (Seen the Lights Go Out on Broadway)`. A live search for `Miami 2017` returned no
+matches, while the album membership and player both carry the malformed text. This is a
+catalog-metadata defect at the server/source-tag level, not client truncation or formatting.
+The app must not invent a missing year; the correct fix is to edit the Track/Release display
+title on the Melodee server. The corrected title will appear after the release/detail cache is
+refreshed.
+
+### 22.3 Checks
+
+| Check | Result |
+|---|---|
+| `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest` | **PASS** — debug APK; lint 0 errors/33 warnings; 85/85 unit tests |
+| Physical phone review | **PASS** — fixed APK installed and the live Now Playing screen inspected on SM-S901U1 (Android 16/API 36) |
+
+The player remains scrollable at this screen height; transport controls sit below the artwork,
+title, actions, rating and seek bar. No live reset of the malformed catalog title was possible
+from the app.
