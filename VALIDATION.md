@@ -1,6 +1,6 @@
 # Melodee Android — Validation
 
-**Last validated:** 2026-12-09 (metadata-display audit; the full migration run is 2026-12-06)
+**Last validated:** 2026-12-09 (metadata-display and stats audits; the full migration run is 2026-12-06)
 **Authoritative for:** checks actually executed. A feature description elsewhere is not evidence.
 
 ## 0. Evidence honesty
@@ -828,3 +828,63 @@ New automated cases:
   override is present.
 - Product chrome such as the `MELODEE SERVER` footer and the `STREAMING` label remains
   intentionally unchanged; it is not Track/Artist/Release metadata.
+
+## 19. Catalog and user stats (2026-12-09)
+
+### 19.1 Placement and behavior
+
+The stats surface is a Home card titled **At a glance**, placed under the featured release
+and above the playlist/recent sections. This was the suggested placement because Home is the
+first screen after sign-in and the card stays in the same scroll context as the catalog it
+describes; Settings would hide live listening numbers behind an extra navigation step.
+
+The card combines three independently fetched sections:
+
+| Section | Source | Values |
+|---|---|---|
+| Your server | `GET /api/v1/stats/catalog` | Artists, releases, tracks, known-duration hours |
+| Your listening · last 30 days | `GET /api/v1/stats/listening?timezone=<IANA>&limit=10` | Plays, played hours, distinct artists, distinct releases, optional top artist/release |
+| Your library | `GET /api/v1/user-state/export` | Liked, rated, pinned, playlist counts (and disliked when non-zero) |
+
+The refresh control is in the card header. Every stats request carries
+`Cache-Control: no-cache, no-store` and `Pragma: no-cache`, so a refresh is a fresh
+server read rather than a cached app/intermediary response. The card shows the local time
+of the last successful read. A failed refresh keeps the previous values visible but labels
+the failure as stale; a first-load failure shows the error with the refresh action still
+available. Sections are nullable: a server without `/stats/catalog` still renders listening
+and library counts, and `/stats/catalog` is documented as a post-1.3.0 additive endpoint.
+
+### 19.2 Checks run
+
+| # | Command | Outcome |
+|---|---|---|
+| 1 | `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` | **PASS** — `BUILD SUCCESSFUL in 38s`; `:core:test` 53/53 (task up-to-date; unchanged core), `:app:testDebugUnitTest` **85/85 executed, 0 failures/errors**; debug APK produced; lint **0 errors, 33 warnings** |
+| 2 | `ANDROID_SERIAL=R5CT7231YFN ./gradlew :app:connectedDebugAndroidTest` | **PASS** — **25/25** instrumentation tests, 0 failures/errors on a physical **Samsung SM-S901U1 (Android 16, API 36)** over USB for this stats implementation. A later exact-final rerun was blocked because the phone had locked (`mWakefulness=Dozing`, `Bouncer` focus); Android UI tests require an unlocked screen. |
+| 3 | `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest` | **PASS** — `BUILD SUCCESSFUL in 1m 48s`; **25/25** instrumentation tests, 0 failures/errors on `Pixel_9_Pro_XL` (Android 17) as the final full-suite run |
+
+New automated cases:
+
+| Test | Coverage |
+|---|---|
+| `StatsApiTest` (1) | catalog/listening/user-state paths, query parameters, parsing, and `Cache-Control`/`Pragma` no-cache headers on every stats read |
+| `StatsMapperTest` (3) | catalog totals; listening totals and all three chart types; every portable-state array feeds the correct liked/rated/pinned/playlist count |
+| `LiveMusicCatalogTest.statsSnapshotMapsCatalogListeningAndPortableState` | one catalog call produces a three-section snapshot with the mock server's counts and per-section availability flags |
+| `LiveLibraryUiTest.homeStatsLoadAndRefreshFromServer` | scrolls Home to **At a glance**, asserts catalog/listening numbers render, clicks the refresh control, and observes a second set of all three stats requests |
+
+### 19.3 Limits
+
+- The physical phone ran the deterministic fixture server. No live deployment, DHU or
+  vehicle was used, so the stats card is not live-server or vehicle-qualified.
+- `GET /api/v1/stats/catalog` is not in the vendored 1.3.0 artifact. The client handles a
+  missing endpoint by omitting only the catalog section; a server must be 1.4.x or newer to
+  show that section.
+- `/api/v1/user-state/export` is a complete portable-state document, not a count endpoint.
+  Its size grows with the listener's favourites/ratings/pins/playlists; the client counts the
+  arrays and never persists them.
+- The 30-day listening window is the server default, not a user-selectable period in this
+  pass.
+- The physical phone passed the 25-test suite for this feature; the final code-level rerun
+  was blocked by the phone's secure lock screen. The final full suite was therefore run on
+  the emulator. A first emulator attempt immediately after cold boot ended in a system
+  low-memory process crash before the tests settled; the rerun after boot completed passed.
+  Neither is a product-code failure.

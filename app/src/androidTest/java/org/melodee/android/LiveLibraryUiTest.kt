@@ -1,10 +1,14 @@
 package org.melodee.android
 
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,36 +45,62 @@ class LiveLibraryUiTest {
 
     @Test fun connectedLibraryRendersOnPhone() {
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         compose.onNodeWithText("Northern Lights").assertExists()
         assertTrue(compose.onAllNodesWithText("Melodee").fetchSemanticsNodes().isNotEmpty())
 
         runBlocking { app.container.session.logout() }
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Sign in to Melodee").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Sign in to Melodee").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         assertTrue(compose.onAllNodesWithText(server.url.trimEnd('/')).fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun searchTrackRowDoesNotUseProductNameAsArtist() {
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         compose.onNodeWithText("Search").performClick()
         compose.waitUntil(10_000) {
-            compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         compose.onNode(hasSetTextAction()).performTextInput("Aurora")
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithText("Solar Wind").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Solar Wind").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         // A bare TrackDto has no artist/release fields. The supporting line must be
         // absent, not the product name or a fabricated artist.
         assertTrue(
             "a bare track summary must not render the product name as its artist",
-            compose.onAllNodesWithText("Melodee").fetchSemanticsNodes().isEmpty(),
+            compose.onAllNodesWithText("Melodee").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty(),
         )
-        assertTrue(compose.onAllNodesWithText("Solar Wind").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithText("Solar Wind").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty())
+    }
+
+    @Test fun homeStatsLoadAndRefreshFromServer() {
+        compose.waitUntil(20_000) {
+            compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("At a glance"))
+        compose.waitUntil(20_000) {
+            compose.onAllNodesWithText("Your server").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() &&
+                compose.onAllNodesWithText("Your listening · last 30 days").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("135").assertExists()
+        compose.onNodeWithText("12").assertExists()
+
+        val before = statsRequestCount()
+        compose.onNodeWithContentDescription("Refresh statistics").performClick()
+        compose.waitUntil(10_000) { statsRequestCount() >= before + 3 }
+        compose.onNodeWithText("Your server").assertExists()
+    }
+
+    private fun statsRequestCount(): Int = synchronized(server.requests) {
+        server.requests.count {
+            it == "GET /api/v1/stats/catalog" ||
+                it == "GET /api/v1/stats/listening" ||
+                it == "GET /api/v1/user-state/export"
+        }
     }
 }

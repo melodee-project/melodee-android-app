@@ -31,6 +31,7 @@ import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.SearchResults
+import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
 import org.melodee.core.auth.AuthenticationState
 import org.melodee.core.paging.CursorPage
@@ -58,6 +59,9 @@ data class LibraryUiState(
     val signedIn: Boolean = false,
     val accountName: String? = null,
     val home: HomeFeed = HomeFeed(),
+    val stats: StatsSnapshot? = null,
+    val statsLoading: Boolean = false,
+    val statsError: String? = null,
     val albums: CursorPageState<Album> = CursorPageState(),
     val artists: CursorPageState<Artist> = CursorPageState(),
     val playlists: CursorPageState<Playlist> = CursorPageState(),
@@ -108,11 +112,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var controller: MediaController? = null
     private var libraryJob: Job? = null
+    private var statsJob: Job? = null
     private var searchJob: Job? = null
     private var selectionJob: Job? = null
     private var signInJob: Job? = null
     private val signInCancelled = AtomicBoolean(false)
     private var searchGeneration = 0L
+    private var statsGeneration = 0L
 
     private val albumPager = CursorPager<Album> { cursor ->
         activeCatalog.albums(cursor, PAGE_SIZE).asCursorPage()
@@ -201,11 +207,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun reloadLibrary() {
         libraryJob?.cancel()
+        statsJob?.cancel()
+        statsGeneration++
         libraryJob = viewModelScope.launch {
             mutableLibrary.value = mutableLibrary.value.copy(
                 loading = true, error = null, selectedAlbum = null, selectedPlaylist = null,
                 selectedArtist = null, selectedPlaylistTracks = emptyList(),
                 selectionLoading = false, selectionError = null,
+                stats = null, statsLoading = true, statsError = null,
             )
             try {
                 val account = container.session.currentAccount()
@@ -234,6 +243,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     credentialExpiresAtMillis = metadata.expiresAtMillis,
                     credentialScopes = metadata.scopes,
                 )
+                refreshStats()
                 firstPage(albumPager) { mutableLibrary.value = mutableLibrary.value.copy(albums = it) }
                 firstPage(artistPager) { mutableLibrary.value = mutableLibrary.value.copy(artists = it) }
                 firstPage(playlistPager) { mutableLibrary.value = mutableLibrary.value.copy(playlists = it) }
@@ -245,6 +255,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             } catch (error: Exception) {
                 mutableLibrary.value = mutableLibrary.value.copy(
                     loading = false, authChecked = true, error = libraryError(error),
+                )
+            }
+        }
+    }
+
+    /**
+     * Refresh catalog, listening and portable user-state counters.
+     *
+     * Each request carries no-cache headers, so this is a fresh server read rather
+     * than a cached envelope. The previous values stay visible if the refresh fails;
+     * [LibraryUiState.statsError] marks them as not current.
+     */
+    fun refreshStats() {
+        val generation = ++statsGeneration
+        statsJob?.cancel()
+        val catalog = activeCatalog
+        mutableLibrary.value = mutableLibrary.value.copy(statsLoading = true, statsError = null)
+        statsJob = viewModelScope.launch {
+            try {
+                val snapshot = catalog.stats()
+                if (generation != statsGeneration) return@launch
+                if (!snapshot.hasAny) {
+                    mutableLibrary.value = mutableLibrary.value.copy(
+                        statsLoading = false,
+                        statsError = "Could not load statistics. Tap refresh to try again.",
+                    )
+                } else {
+                    mutableLibrary.value = mutableLibrary.value.copy(
+                        stats = snapshot, statsLoading = false, statsError = null,
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation != statsGeneration) return@launch
+                mutableLibrary.value = mutableLibrary.value.copy(
+                    statsLoading = false,
+                    statsError = libraryError(error),
                 )
             }
         }

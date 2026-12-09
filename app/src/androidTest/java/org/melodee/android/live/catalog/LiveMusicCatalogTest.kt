@@ -166,6 +166,31 @@ class LiveMusicCatalogTest {
         assertEquals("Northern Lights", searched.albumTitle)
     }
 
+    @Test fun statsSnapshotMapsCatalogListeningAndPortableState() = runBlocking {
+        signIn()
+        val stats = catalog.stats()
+        val catalogStats = requireNotNull(stats.catalog)
+        val listening = requireNotNull(stats.listening)
+        val userState = requireNotNull(stats.userState)
+
+        assertEquals(135L, catalogStats.artists)
+        assertEquals(732L, catalogStats.tracks)
+        assertEquals(12L, listening.totals.plays)
+        assertEquals("Aurora", listening.topArtists.single().title)
+        assertEquals(4, userState.liked)
+        assertEquals(4, userState.pinned)
+        assertEquals(2, userState.playlists)
+        assertFalse(stats.catalogUnavailable)
+        assertFalse(stats.listeningUnavailable)
+        assertFalse(stats.userStateUnavailable)
+        assertTrue(stats.fetchedAtMillis > 0)
+
+        val paths = synchronized(server.requests) { server.requests.toList() }
+        assertTrue(paths.contains("GET /api/v1/stats/catalog"))
+        assertTrue(paths.contains("GET /api/v1/stats/listening"))
+        assertTrue(paths.contains("GET /api/v1/user-state/export"))
+    }
+
     @Test fun favoriteMutationIsSentAsPutAndDelete() = runBlocking {
         signIn()
         catalog.setFavorite("track-1", true)

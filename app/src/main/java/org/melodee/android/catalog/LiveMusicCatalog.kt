@@ -3,6 +3,10 @@ package org.melodee.android.catalog
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.melodee.android.BuildConfig
@@ -25,7 +29,10 @@ import org.melodee.android.live.catalog.streamIdentity
 import org.melodee.android.live.catalog.toAlbum
 import org.melodee.android.live.catalog.toEntries
 import org.melodee.android.live.catalog.toArtist
+import org.melodee.android.live.catalog.toCatalogStats
+import org.melodee.android.live.catalog.toListeningStats
 import org.melodee.android.live.catalog.toPlaylist
+import org.melodee.android.live.catalog.toUserStateSummary
 import org.melodee.android.live.catalog.toTrack
 import org.melodee.android.live.catalog.toTracks
 import org.melodee.android.model.Album
@@ -35,6 +42,7 @@ import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.SearchResults
+import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
 import org.melodee.android.model.ListenerState
 import org.melodee.core.auth.AccountScope
@@ -598,6 +606,58 @@ class LiveMusicCatalog(
             nextAlbumCursor = response.nextCursors.releases,
             nextArtistCursor = response.nextCursors.artists,
         )
+    }
+
+    /**
+     * Fetch the three stats sections independently.
+     *
+     * A deployment that predates `/stats/catalog` still returns listening and
+     * portable-state counts. Cancellation is never converted into a failed section.
+     */
+    override suspend fun stats(): StatsSnapshot {
+        val ctx = context()
+        return coroutineScope {
+            val timezone = listeningTimezone()
+            val catalog = async { statSection { api.catalogStats(ctx.origin, it) } }
+            val listening = async {
+                statSection { token ->
+                    api.listeningStats(ctx.origin, token, timezone = timezone, limit = 10)
+                }
+            }
+            val userState = async { statSection { api.userStateExport(ctx.origin, it) } }
+
+            val catalogResult = catalog.await()
+            val listeningResult = listening.await()
+            val userStateResult = userState.await()
+            StatsSnapshot(
+                catalog = catalogResult.getOrNull()?.toCatalogStats(),
+                listening = listeningResult.getOrNull()?.toListeningStats(),
+                userState = userStateResult.getOrNull()?.toUserStateSummary(),
+                catalogUnavailable = catalogResult.isFailure,
+                listeningUnavailable = listeningResult.isFailure,
+                userStateUnavailable = userStateResult.isFailure,
+                fetchedAtMillis = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    /**
+     * A PostgreSQL-recognised IANA name. Some devices report a fixed-offset id such as
+     * `GMT-06:00`, which the server rejects; UTC is the safe report timezone in that case.
+     */
+    private fun listeningTimezone(): String {
+        val id = ZoneId.systemDefault().id
+        return if (id.startsWith("GMT") || id.startsWith("UTC+") || id.startsWith("UTC-")) "UTC" else id
+    }
+
+    private suspend fun <T> statSection(
+        request: suspend (String) -> T,
+    ): Result<T> = try {
+        Result.success(session.authorized { _, token -> request(token) })
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 
     override suspend fun listenerState(trackId: String): ListenerState {

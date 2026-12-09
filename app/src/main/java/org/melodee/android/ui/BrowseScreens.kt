@@ -25,9 +25,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.DateFormat
+import java.text.NumberFormat
+import java.util.Date
+import java.util.Locale
 import org.melodee.android.model.Album
+import org.melodee.android.model.CatalogStats
+import org.melodee.android.model.ListeningStats
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.Track
+import org.melodee.android.model.UserStateSummary
 import org.melodee.android.playback.LibraryUiState
 import org.melodee.android.playback.PlaybackUiState
 import org.melodee.android.playback.PlayerViewModel
@@ -112,6 +119,7 @@ fun HomeScreen(
                 }
             }
         }
+        item { StatsPanel(library, vm::refreshStats) }
         val playlists = library.home.playlists.ifEmpty { library.playlists.items }.take(2)
         if (playlists.isNotEmpty()) {
             item {
@@ -137,6 +145,188 @@ fun HomeScreen(
         item { Spacer(Modifier.height(4.dp)) }
     }
 }
+
+@Composable
+private fun StatsPanel(library: LibraryUiState, onRefresh: () -> Unit) {
+    Surface(color = Surface, shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("At a glance", style = MaterialTheme.typography.titleLarge)
+                    Text("Catalog and listening totals", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+                if (library.statsLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp), color = Accent, strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                IconButton(onClick = onRefresh, enabled = !library.statsLoading) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        "Refresh statistics",
+                        tint = if (library.statsLoading) Muted else Accent,
+                    )
+                }
+            }
+            val stats = library.stats
+            when {
+                stats == null && library.statsLoading -> {
+                    StatsUnavailable("Fetching the latest numbers…")
+                }
+                stats == null -> {
+                    StatsUnavailable(library.statsError ?: "Statistics are unavailable right now.")
+                }
+                else -> {
+                    if (stats.catalog != null) {
+                        CatalogStatsBlock(stats.catalog)
+                    } else if (stats.catalogUnavailable) {
+                        StatsUnavailable("Server catalog totals aren’t available right now.")
+                    }
+                    if (stats.listening != null) {
+                        ListeningStatsBlock(stats.listening)
+                    } else if (stats.listeningUnavailable) {
+                        StatsUnavailable("Listening statistics aren’t available right now.")
+                    }
+                    if (stats.userState != null) {
+                        UserStateStatsBlock(stats.userState)
+                    } else if (stats.userStateUnavailable) {
+                        StatsUnavailable("Library statistics aren’t available right now.")
+                    }
+                    library.statsError?.let { StatsUnavailable("Last refresh failed: $it") }
+                    Text(
+                        "Updated ${formatStatUpdated(stats.fetchedAtMillis)}",
+                        color = Muted, style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogStatsBlock(stats: CatalogStats) {
+    StatsGroup(
+        title = "Your server",
+        values = listOf(
+            "Artists" to formatStatCount(stats.artists),
+            "Releases" to formatStatCount(stats.releases),
+            "Tracks" to formatStatCount(stats.tracks),
+            "Hours" to formatStatHours(stats.totalDurationMs),
+        ),
+    )
+}
+
+@Composable
+private fun ListeningStatsBlock(stats: ListeningStats) {
+    StatsGroup(
+        title = "Your listening · last 30 days",
+        values = listOf(
+            "Plays" to formatStatCount(stats.totals.plays),
+            "Hours" to formatStatHours(stats.totals.playedMillis),
+            "Artists" to formatStatCount(stats.totals.distinctArtists),
+            "Releases" to formatStatCount(stats.totals.distinctReleases),
+        ),
+    )
+    val topArtist = stats.topArtists.firstOrNull()
+    val topRelease = stats.topReleases.firstOrNull()
+    if (topArtist != null || topRelease != null) {
+        Column(Modifier.padding(top = 10.dp)) {
+            topArtist?.let {
+                Text(
+                    "Top artist · ${it.title} · ${formatPlayCount(it.plays)}",
+                    color = Muted, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            topRelease?.let {
+                Text(
+                    "Top release · ${it.title} · ${formatPlayCount(it.plays)}",
+                    color = Muted, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserStateStatsBlock(stats: UserStateSummary) {
+    StatsGroup(
+        title = "Your library",
+        values = listOf(
+            "Liked" to formatStatCount(stats.liked.toLong()),
+            "Rated" to formatStatCount(stats.rated.toLong()),
+            "Pinned" to formatStatCount(stats.pinned.toLong()),
+            "Playlists" to formatStatCount(stats.playlists.toLong()),
+        ),
+    )
+    if (stats.disliked > 0) {
+        Text(
+            "Disliked · ${formatStatCount(stats.disliked.toLong())}",
+            color = Muted, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun StatsGroup(title: String, values: List<Pair<String, String>>) {
+    Column(Modifier.padding(top = 16.dp)) {
+        Text(
+            title,
+            color = Accent,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+            values.forEach { (label, value) ->
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        value,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SoftWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        label,
+                        color = Muted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsUnavailable(message: String) {
+    Text(
+        message,
+        color = Muted,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(top = 12.dp),
+    )
+}
+
+private fun formatStatCount(value: Long): String =
+    NumberFormat.getIntegerInstance(Locale.getDefault()).format(value)
+
+private fun formatStatHours(milliseconds: Long): String =
+    NumberFormat.getNumberInstance(Locale.getDefault()).apply {
+        minimumFractionDigits = 1
+        maximumFractionDigits = 1
+    }.format(milliseconds / 3_600_000.0)
+
+private fun formatPlayCount(plays: Long): String =
+    "${formatStatCount(plays)} ${if (plays == 1L) "play" else "plays"}"
+
+private fun formatStatUpdated(epochMillis: Long): String =
+    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(epochMillis))
 
 @Composable
 private fun PlaylistTile(

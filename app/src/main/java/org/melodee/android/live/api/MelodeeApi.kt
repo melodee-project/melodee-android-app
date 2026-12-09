@@ -629,6 +629,49 @@ class MelodeeApi(
             RecentPageDto.serializer(),
         )
 
+    // -- Stats -------------------------------------------------------------
+
+    /**
+     * Instance-wide catalog totals.
+     *
+     * This operation was added after the audited 1.3.0 contract. A 404 means the
+     * connected server predates it; the stats panel treats that section as absent.
+     */
+    suspend fun catalogStats(origin: ServerOrigin, accessToken: String): CatalogStatsDto =
+        jsonResponse(
+            authorizedGet(origin, accessToken, "api/v1/stats/catalog", noCache = true),
+            CatalogStatsDto.serializer(),
+        )
+
+    /**
+     * Account-scoped listening totals and charts. Omit the range for the server's
+     * default 30-day window. The request bypasses caches so a manual refresh is
+     * an up-to-the-minute read rather than a stale envelope.
+     */
+    suspend fun listeningStats(
+        origin: ServerOrigin,
+        accessToken: String,
+        timezone: String,
+        fromMillis: Long? = null,
+        toMillis: Long? = null,
+        limit: Int = 10,
+    ): ListeningStatsDto = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/stats/listening", noCache = true) {
+            fromMillis?.let { addQueryParameter("fromMillis", it.toString()) }
+            toMillis?.let { addQueryParameter("toMillis", it.toString()) }
+            addQueryParameter("timezone", timezone)
+            addQueryParameter("limit", limit.toString())
+        },
+        ListeningStatsDto.serializer(),
+    )
+
+    /** Complete account listener state; only its array sizes feed the stats panel. */
+    suspend fun userStateExport(origin: ServerOrigin, accessToken: String): UserStateExportDto =
+        jsonResponse(
+            authorizedGet(origin, accessToken, "api/v1/user-state/export", noCache = true),
+            UserStateExportDto.serializer(),
+        )
+
     suspend fun playlists(
         origin: ServerOrigin,
         accessToken: String,
@@ -728,10 +771,15 @@ class MelodeeApi(
         origin: ServerOrigin,
         accessToken: String,
         path: String,
+        noCache: Boolean = false,
         query: HttpUrl.Builder.() -> Unit = {},
     ): Request {
         val url = origin.api(path).newBuilder().apply(query).build()
-        return authorized(origin, accessToken, url).get().build()
+        val builder = authorized(origin, accessToken, url).get()
+        if (noCache) {
+            builder.header("Cache-Control", "no-cache, no-store").header("Pragma", "no-cache")
+        }
+        return builder.build()
     }
 
     private fun authorized(origin: ServerOrigin, accessToken: String, url: HttpUrl): Request.Builder {

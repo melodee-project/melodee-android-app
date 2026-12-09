@@ -1,0 +1,25 @@
+{
+  "_note": "GET /api/v1/stats/listening?timezone=America%2FChicago&limit=10. Account-scoped; omitted range means the server's 30-day window. The Android client sends Cache-Control: no-cache for an explicit refresh.",
+  "fromMillis": 1790000000000,
+  "toMillis": 1792592000000,
+  "timezone": "America/Chicago",
+  "totals": {
+    "plays": 42,
+    "playedMillis": 7200000,
+    "distinctTracks": 10,
+    "distinctArtists": 3,
+    "distinctReleases": 2
+  },
+  "days": [
+    { "date": "2026-12-08", "plays": 10, "playedMillis": 1800000 }
+  ],
+  "topTracks": [
+    { "trackId": "<track-public-id>", "title": "Solar Wind", "plays": 5, "playedMillis": 1000000 }
+  ],
+  "topArtists": [
+    { "artistId": "<artist-public-id>", "name": "Aurora", "plays": 6, "playedMillis": 1800000 }
+  ],
+  "topReleases": [
+    { "releaseId": "<release-public-id>", "title": "Northern Lights", "plays": 5, "playedMillis": 1500000 }
+  ]
+}

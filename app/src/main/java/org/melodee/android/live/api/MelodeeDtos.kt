@@ -422,6 +422,108 @@ data class PlayResponseDto(
 )
 
 // ---------------------------------------------------------------------------
+// Stats dashboard
+// ---------------------------------------------------------------------------
+
+/**
+ * `GET /api/v1/stats/catalog` — instance-wide totals.
+ *
+ * The current server publishes this additively after contract 1.3.0. Older servers
+ * return 404 and the client simply omits the catalog section.
+ */
+@Serializable
+data class CatalogStatsDto(
+    @Serializable(with = FlexibleLongSerializer::class) val plays: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val artists: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val releases: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val tracks: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val totalDurationMs: Long = 0,
+)
+
+@Serializable
+data class ListeningTotalsDto(
+    @Serializable(with = FlexibleLongSerializer::class) val plays: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val playedMillis: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val distinctTracks: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val distinctArtists: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val distinctReleases: Long = 0,
+)
+
+@Serializable
+data class ListeningDayDto(
+    val date: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val plays: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val playedMillis: Long = 0,
+)
+
+@Serializable
+data class TrackChartRowDto(
+    val trackId: String = "",
+    val title: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val plays: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val playedMillis: Long = 0,
+)
+
+@Serializable
+data class ArtistChartRowDto(
+    val artistId: String = "",
+    val name: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val plays: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val playedMillis: Long = 0,
+)
+
+@Serializable
+data class ReleaseChartRowDto(
+    val releaseId: String = "",
+    val title: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val plays: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val playedMillis: Long = 0,
+)
+
+/** `GET /api/v1/stats/listening` — account-scoped, timezone-aware report. */
+@Serializable
+data class ListeningStatsDto(
+    @Serializable(with = FlexibleLongSerializer::class) val fromMillis: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val toMillis: Long = 0,
+    val timezone: String = "UTC",
+    val totals: ListeningTotalsDto = ListeningTotalsDto(),
+    val days: List<ListeningDayDto> = emptyList(),
+    val topTracks: List<TrackChartRowDto> = emptyList(),
+    val topArtists: List<ArtistChartRowDto> = emptyList(),
+    val topReleases: List<ReleaseChartRowDto> = emptyList(),
+)
+
+/**
+ * `GET /api/v1/user-state/export` — the account's complete portable listener state.
+ *
+ * Only the array sizes matter for the stats panel, so the members stay opaque
+ * `JsonElement`s. Unknown/new categories cannot break the whole export.
+ */
+@Serializable
+data class UserStateExportDto(
+    val document: UserStateDocumentDto = UserStateDocumentDto(),
+    val digest: String = "",
+)
+
+@Serializable
+data class UserStateDocumentDto(
+    val schema: String = "",
+    val favorites: List<JsonElement> = emptyList(),
+    val ratings: List<JsonElement> = emptyList(),
+    val dislikes: List<JsonElement> = emptyList(),
+    val artistFavorites: List<JsonElement> = emptyList(),
+    val artistRatings: List<JsonElement> = emptyList(),
+    val releaseFavorites: List<JsonElement> = emptyList(),
+    val releaseRatings: List<JsonElement> = emptyList(),
+    val artistDislikes: List<JsonElement> = emptyList(),
+    val releaseDislikes: List<JsonElement> = emptyList(),
+    val trackPins: List<JsonElement> = emptyList(),
+    val artistPins: List<JsonElement> = emptyList(),
+    val releasePins: List<JsonElement> = emptyList(),
+    val playlists: List<JsonElement> = emptyList(),
+)
+
+// ---------------------------------------------------------------------------
 // Playlists
 // ---------------------------------------------------------------------------
 

@@ -1,0 +1,33 @@
+{
+  "_note": "GET /api/v1/user-state/export. Only array sizes feed the stats panel; the Android DTOs keep members opaque so new categories remain additive.",
+  "digest": "<sha256-hex>",
+  "document": {
+    "schema": "melodee-user-state/1",
+    "source": { "namespace": "melodee", "instance": "<server-id>", "exportedAtMillis": 1792592000000 },
+    "favorites": [
+      { "track": { "trackId": "<track-public-id>", "title": "Solar Wind" } }
+    ],
+    "ratings": [
+      { "track": { "trackId": "<track-public-id>", "title": "Solar Wind" }, "rating": 4 }
+    ],
+    "dislikes": [],
+    "artistFavorites": [
+      { "artist": { "artistId": "<artist-public-id>", "name": "Aurora" } }
+    ],
+    "artistRatings": [],
+    "releaseFavorites": [
+      { "release": { "releaseId": "<release-public-id>", "title": "Northern Lights" } }
+    ],
+    "releaseRatings": [],
+    "artistDislikes": [],
+    "releaseDislikes": [],
+    "trackPins": [],
+    "artistPins": [],
+    "releasePins": [],
+    "history": { "events": [], "summaries": [] },
+    "playlists": [
+      { "id": "<playlist-public-id>", "title": "Evening", "kind": "static" }
+    ],
+    "preferences": null
+  }
+}
