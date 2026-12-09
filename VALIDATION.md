@@ -943,3 +943,40 @@ Live phone review of `Wasted Feeling Remixes` by Abakus on
 | Physical phone review | **PASS** — fixed APK installed and the live release screen was inspected on SM-S901U1 (Android 16/API 36) |
 
 This was a live phone UI review, not a vehicle, Android Auto, endurance or production-qualification run. The `Not Found` artwork and missing release membership duration are server-contract observations.
+
+## 22. Now Playing title review (2026-12-09)
+
+Live phone review of `Songs In The Attic` / `Miami(Seen The Lights Go Out On Broadway)`.
+
+### 22.1 App-side layout correction
+
+| Defect | Cause | Correction |
+|---|---|---|
+| The long title wrapped into four narrow lines because it shared a row with the favorite/dislike/pin buttons. | The title column had `weight(1f)` beside three fixed-width 48 dp action buttons. | The title and artist now use the full player width. The three actions are in their own end-aligned row beneath the artist. The title is bounded to five lines with ellipsis. The live title now renders in two lines. |
+
+### 22.2 Title data observation
+
+The displayed title is exactly what the server returns:
+
+```text
+Miami(Seen The Lights Go Out On Broadway)
+```
+
+It is missing the space before `(` and the year `2017` from the commonly known title
+`Miami 2017 (Seen the Lights Go Out on Broadway)`. A live search for `Miami 2017` returned no
+matches, while the album membership and player both carry the malformed text. This is a
+catalog-metadata defect at the server/source-tag level, not client truncation or formatting.
+The app must not invent a missing year; the correct fix is to edit the Track/Release display
+title on the Melodee server. The corrected title will appear after the release/detail cache is
+refreshed.
+
+### 22.3 Checks
+
+| Check | Result |
+|---|---|
+| `./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest` | **PASS** — debug APK; lint 0 errors/33 warnings; 85/85 unit tests |
+| Physical phone review | **PASS** — fixed APK installed and the live Now Playing screen inspected on SM-S901U1 (Android 16/API 36) |
+
+The player remains scrollable at this screen height; transport controls sit below the artwork,
+title, actions, rating and seek bar. No live reset of the malformed catalog title was possible
+from the app.
