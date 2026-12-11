@@ -1,258 +1,211 @@
-# Melodee for Android
+<p align="center">
+  <img src="design/branding/melodee-circular-badge-1024.png" alt="Melodee circular badge logo" width="144">
+</p>
 
-<img src="design/branding/melodee-circular-badge-1024.png" alt="Melodee circular badge" width="144">
+<h1 align="center">Melodee for Android</h1>
 
-**A greenfield native Android music application with Android Auto built into its architecture.**
+<p align="center">
+  A greenfield native Android and Android Auto streaming client for <a href="https://github.com/melodee-project/melodee">Melodee</a>, built with Kotlin, Jetpack Compose, and Media3.
+</p>
 
-The installed app is named **Melodee** and uses the supplied Melodee logo. It implements the
-selected dark, artwork-led visual direction with one service-owned Media3 player, Android Auto,
-the current native Melodee API v1, secure credential storage and a bounded temporary streaming
-cache.
+<p align="center">
+  <a href="https://github.com/melodee-project/melodee-android-app/actions/workflows/android.yml"><img src="https://github.com/melodee-project/melodee-android-app/actions/workflows/android.yml/badge.svg?branch=main" alt="Android CI build"></a>
+  <a href="https://github.com/melodee-project/melodee-android-app/releases/latest"><img src="https://img.shields.io/github/v/release/melodee-project/melodee-android-app" alt="Latest release"></a>
+  <a href="app/build.gradle.kts"><img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%E2%80%9336)-3DDC84?logo=android&logoColor=white" alt="Android 10+ (API 29-36)"></a>
+  <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.4"></a>
+  <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3"></a>
+  <a href="docs/api/README.md"><img src="https://img.shields.io/badge/Melodee%20API-v1%20(OpenAPI%201.6.0)-8B5CF6" alt="Melodee API v1 OpenAPI 1.6.0"></a>
+</p>
 
-> **Authentication is mandatory.** There is no offline catalog, demo library or download
-> feature. On launch the app checks for a saved credential and otherwise presents the Melodee
-> sign-in screen. Once signed in, every browsing screen uses the connected server's catalog;
-> if the server has no content the app shows an honest empty state.
->
-> **Status:** migrated to the native API v1 contract (`melodee` commit `3929300`,
-> OpenAPI 1.6.0; prior audited baseline `9495ab1`, OpenAPI 1.3.0). Device-authorization
-> sign-in, cursor-paged catalog/search, direct authenticated streaming, bounded prefetch,
-> artwork caching, idempotent play reporting and account-scoped queue persistence are
-> implemented and verified against deterministic fixture servers on an emulator. Artist,
-> Release and Track detail responses carry the caller's
-> embedded `listenerState` (favorite, rating, dislike, pin); the phone and player expose all
-> four controls and the hearted-Artist list. The 1.3.0 listener-state and dislike/pin
-> controls were exercised on a physical Pixel 9 Pro XL over USB on 2026-12-06. A 2026-12-05 physical-phone run against the local development stack verified live device
-> sign-in, catalog/artwork browsing, playback, queue restoration and
-> server-qualified play reporting. Android Auto was also exercised through DHU 2.0 on a
-> Pixel 9 Pro XL with a real Auto 18.1 install, including browse, search, queue and transport.
-> **Not yet qualified:** an authorised production deployment, a physical vehicle, a multi-hour
-> soak, dead zones and Play Store publication. A signed sideload APK is published on the
-> [releases page](https://github.com/melodee-project/melodee-android-app/releases); see
-> [VALIDATION.md](VALIDATION.md) §12–§13 and §16–§17.
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#server-prerequisites">Server setup</a> ·
+  <a href="#android-auto">Android Auto</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#development">Development</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
-## Install a published release
+---
 
-Signed APK releases are built from tags by
-[`.github/workflows/release.yml`](.github/workflows/release.yml). Maintainer steps and the
-required secret names are documented in [docs/RELEASING.md](docs/RELEASING.md).
+**Melodee** is a calm, artwork-led native Android music player designed to work seamlessly on your phone and in your car. Phone UI, lock-screen controls, and Android Auto all operate one service-owned Media3 `ExoPlayer` and authoritative queue.
 
-1. On an Android 10 (API 29) or newer phone, open the
-   [latest release](https://github.com/melodee-project/melodee-android-app/releases/latest).
-2. Download `melodee-<version>.apk`; `SHA256SUMS` is attached if you want to verify it.
-3. Allow the browser or file manager to install unknown apps, open the APK and tap
-   **Install**. A debug-enabled phone can also install it with `adb install`.
-4. Launch **Melodee**, enter your server's HTTPS origin, and approve the device code in the
-   browser page that opens.
+> [!IMPORTANT]
+> **Streaming-only & authentication required.** There is no offline library, demo catalog, or user-managed download feature. On first launch, Melodee requires signing in to a Melodee server via browser device approval. Temporary, bounded, account-scoped audio caching is used solely for uninterrupted playback.
 
-The release APK is signed for sideloading with the project release key, so later releases
-install over it without uninstalling. It still requires a Melodee server that registers the
-`melodee-android` client, as described below.
+## Status
 
-## Open and run in Android Studio
+- **API contract:** Native Melodee API v1, vendored at **OpenAPI 1.6.0** (`melodee` commit `3929300`, tag `v1.6.0`).
+- **Verified:** Deterministic fixture tests, 168 JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack phone playback/play-reporting (Pixel 9 Pro XL, 2026-12-05/06), and Android Auto projection via DHU 2.0 (Android Auto 18.1).
+- **Not yet qualified:** Authorised production deployment, physical vehicle road testing, multi-hour soak/dead-zone endurance, and Google Play Store publication. See [VALIDATION.md](VALIDATION.md) for exact evidence.
 
-1. Open the **`melodee-android-app` directory** containing `settings.gradle.kts`. Do not open
-   only `app/`.
-2. Use Android Studio **Rabbit 2 (2026.2.2) or newer**, the minimum release that supports AGP
-   9.5. Install and select **JDK 21** for Gradle; the build requires it. Gradle **9.6.1** is
-   supplied by the checked-in wrapper.
-3. Install **Android SDK Platform 36** and Build Tools **36.0.0**. Let Gradle sync download the
-   pinned dependencies; the first sync requires internet access to the standard
-   Android/Maven/Gradle repositories.
-4. In Device Manager, create a phone emulator running **API 29 or newer**; API 36 is the
-   recommended first test.
-5. Select the **app** run configuration and press **Run**.
-6. On first launch, enter your server's HTTPS origin and choose **Continue with browser**.
-   Melodee asks your server for a device code, opens the server's approval page in your
-   browser, and completes sign-in when you approve the code there. The app never asks for
-   your password and never sees browser cookies.
-7. After sign-in, test the mini-player, Now Playing, queue, Search, Library and artist/album
-   pages. Playback streams real audio from the server; there is no user-managed download or
-   offline-library feature.
+## Features
 
-Android Studio normally creates the machine-specific `local.properties` SDK path. That file
-stays untracked. No Firebase project or signing key is needed for development; release
-signing and publication are covered in [docs/RELEASING.md](docs/RELEASING.md). A Melodee
-server and account are required.
+### Listening & browsing
+- **Phone navigation:** Clean dark Material 3 UI with **Home**, **Search**, **Library**, and **Settings** (no separate Car tab).
+- **Home dashboard:** Featured album, **Shuffle mix** (`GET /api/v1/tracks/random`), **At a glance** server catalog / 30-day listening / library totals with explicit no-cache refresh, playlists, and recently played tracks.
+- **Catalog & discovery:** Opaque cursor-paged Artists, Releases, Tracks, Playlists, Favorites, and per-type debounced Search with superseded-request cancellation.
+- **Rich detail views:** Artist Detail with **Related artists** (`GET /api/v1/artists/{artist_id}/relationships`, graceful 404 fallback on pre-1.6.0 servers), Release Detail, and Playlist Detail preserving entry order and duplicate tracks.
+- **Listener state:** Track, Artist, and Release favorites (hearts), 1–5 star ratings, dislikes, and pins from embedded detail state, with instant in-place updates.
 
-### Server prerequisites
+### Playback, caching & reporting
+- **Single player authority:** One service-owned Media3 `ExoPlayer` and `MediaLibrarySession` shared across phone, notification, and Android Auto.
+- **Direct authenticated streaming:** Per-connection bearer resolution on `GET /api/v1/tracks/{id}/stream`, `Range`/`If-Range` ETag validation, `416` asset-change handling, `401` single-flight recovery, and content-addressed cache keys.
+- **Context-aware prefetch:** Targets remaining album tracks in playback order (including shuffled traversal order) and uses a bounded rolling window for large playlists, bounded by a shared temporary disk cache.
+- **Durable queue & play reporting:** Account-scoped Room queue/position/shuffle restoration and an idempotent play outbox (`POST /api/v1/plays`) with single-flight flushing and exponential backoff.
 
-The Android client is a **public** device-authorization client with the id `melodee-android`
-and no secret. A deployment must:
+### Authentication & security
+- **Browser device authorization:** Public client `melodee-android` with least-privilege scopes; the app never collects your password or sees browser cookies.
+- **Encrypted atomic storage:** Keystore-backed AES-256-GCM credential storage in no-backup app storage with full cloud-backup/device-transfer exclusion.
+- **Strict origin boundaries:** Bearer headers are attached only to same-origin API and artwork requests; HTTP redirects are never followed.
 
-1. register the client id:
-   `MELODEE_DEVICE_CLIENT_IDS=melodee-cli,meloamp,melodee-android`
-   (setting the list replaces the defaults, which contain only `melodee-cli` and `meloamp`);
-2. serve the Auth UI approval page at `{MELODEE_PUBLIC_BASE_URL}/auth/device`;
-3. allow the five least-privilege scopes the app requests: `catalog.read`,
-   `catalog.favorite.write`, `listener.read`, `listener.write`, `playback.report`.
+## Install
 
-Until the client id is registered, sign-in fails with an actionable message naming
-`MELODEE_DEVICE_CLIENT_IDS`. The app never impersonates `meloamp` or `melodee-cli`.
+Signed sideload APKs are built from version tags by [`.github/workflows/release.yml`](.github/workflows/release.yml) and published on [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases).
 
-The credential the grant issues is a **scoped automation credential with a 30-day absolute
-lifetime**. It is deliberately **not renewable**: there is no silent refresh, and when it ends
-the app asks you to approve the device again. See
-[ADR-0014](docs/adr/0014-native-api-v1-device-authorization.md).
+1. On an **Android 10 (API 29) or newer** device, open the [latest release](https://github.com/melodee-project/melodee-android-app/releases/latest).
+2. Download `melodee-<version>.apk` (and optionally `SHA256SUMS` to verify integrity with `sha256sum -c SHA256SUMS`).
+3. Allow installing unknown apps if prompted, open the APK, and tap **Install**—or install via ADB:
+   ```bash
+   adb install melodee-<version>.apk
+   ```
+4. Launch **Melodee**, enter your server's `https://` origin, and approve the device code in your browser.
 
-### Command-line build
+All releases are signed with the same project sideload key so future updates install in place without losing settings or queue state. See [docs/RELEASING.md](docs/RELEASING.md) for signing fingerprint verification and maintainer steps.
 
-From the repository root with an Android SDK and JDK 21 configured:
+## Server prerequisites
 
-```bash
-./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
-./gradlew :app:connectedDebugAndroidTest   # needs a running emulator or device
-./gradlew :app:installDebug
-```
+Melodee for Android is a **public** device-authorization client (`melodee-android`) with no embedded secret. Your Melodee server must:
 
-On Windows, use `gradlew.bat` in place of `./gradlew`. The debug APK is generated under
-`app/build/outputs/apk/debug/`. A local `:app:assembleRelease` without the signing
-environment variables produces an unsigned APK; use [docs/RELEASING.md](docs/RELEASING.md)
-or the Release workflow when you need an installable signed build.
+1. Register `melodee-android` in `MELODEE_DEVICE_CLIENT_IDS` (note that setting this variable replaces the defaults `melodee-cli,meloamp`):
+   ```bash
+   MELODEE_DEVICE_CLIENT_IDS=melodee-cli,meloamp,melodee-android
+   ```
+2. Serve the Auth UI device approval page at `{MELODEE_PUBLIC_BASE_URL}/auth/device`.
+3. Permit the five least-privilege scopes requested by the app:
+   `catalog.read`, `catalog.favorite.write`, `listener.read`, `listener.write`, `playback.report`.
 
-## What is included
+The issued device credential has a **30-day absolute lifetime** and is intentionally non-renewable; when it expires, Melodee prompts you to approve the device again ([ADR-0014](docs/adr/0014-native-api-v1-device-authorization.md)).
 
-| Area | Included |
-|---|---|
-| Phone experience | Home, Search, Library, Settings, album/playlist/artist details, Now Playing, queue, device-approval sign-in with the last successful server remembered, liked songs, hearted artists, **track/artist/release** hearts, 1–5 ratings, dislikes and pins from embedded detail state, and a Home **At a glance** card for server catalog, 30-day listening and library counters with an explicit fresh-data refresh |
-| Audio | One service-owned ExoPlayer and shared MediaLibrarySession, direct authenticated streaming, bounded temporary playback buffer, queue/position/shuffle restoration |
-| Authentication | Device-authorization grant with a public client id and least-privilege scopes, Keystore-backed AES-GCM record, atomic replacement, honest non-renewable lifecycle, rotating-session coordinator retained for renewable credentials |
-| Android Auto | Live MediaLibraryService hierarchy (`Home`, `Library`, `Playlists`, `Favorites`), cursor→page bridge, search, album expansion and one shared queue |
-| Catalog | Releases/Tracks/Artists with opaque cursor pages, per-type search cursors, debounce and superseded-request cancellation |
-| Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, shared bounded cache for playback and prefetch |
-| Reporting | Durable idempotent play outbox with locally qualified events |
-| Artwork | Owner artwork routes, bounded memory/disk caches, ETag/304/`no-store` handling |
-| Core logic | Pure-Kotlin credential kinds, coordinator, device polling, cursor pager, play qualification and stream request policy, all Android independent |
-| Preferences | DataStore-backed playback preferences, non-secret account metadata, last successful server origin |
-| Product documentation | PRD, SPEC, phased IMPLEMENTATION plan, fourteen ADRs, UX/design rules, audited contract, migration matrix and sanitised fixtures |
-| Design references | Exact supplied logo and selected concept image, with superseded mockup text documented |
-| Build | Gradle wrapper, version catalog and reproducible native project structure |
+### Verify a server before connecting
 
-The application has no user-managed download feature or offline library. The streaming cache
-is temporary, bounded and account-scoped; it is not a browsable offline collection. Bundled
-audio remains an automated-test fixture and is never presented as an app library.
-
-## Product foundations
-
-1. **Streaming-only consumption** — temporary playback caching, no downloadable music
-   collection.
-2. **Context-aware prefetch** — target the remaining album; use a bounded rolling window for
-   large playlists.
-3. **Transparent authentication** — one shared credential authority outside the UI, with
-   concurrency and explicit failure states.
-
-The phone, car and Android system controls operate one service-owned player and queue. There
-is no Car bottom tab. Android Auto controls how its host surface appears and when media is
-selected or resumed.
-
-## Repository map
-
-```text
-app/                  Android application, Compose UI, Media3 service and live catalog adapters
-core/                 Pure Kotlin auth, paging, stream-policy, reporting and prefetch foundations
-gradle/               Wrapper and pinned dependency catalog
-design/branding/      Supplied Melodee logo
-design/reference/     Selected mockup and supersession notes
-docs/adr/             Architecture decision records
-docs/api/             Audited OpenAPI artifact, provenance, migration matrix, contract, fixtures
-docs/design/          Design system and screen behaviour
-PRD.md                Product requirements and acceptance scenarios
-SPEC.md               Technical architecture and contracts
-IMPLEMENTATION.md     Authenticated implementation status and phased delivery plan
-CODING_AGENT_PROMPT.md Instructions for the next coordinated implementation
-AGENTS.md             Repository collaboration rules
-VALIDATION.md         Actual checks, evidence and remaining validation
-```
-
-### Important source entry points
-
-- `app/src/main/java/org/melodee/android/playback/PlaybackService.kt` — sole player/session
-  owner, live browse/search callbacks, play sampling and queue restoration.
-- `app/src/main/java/org/melodee/android/playback/PlayerViewModel.kt` — phone MediaController,
-  cursor-paged library state and search/detail loading.
-- `app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt` — authenticated catalog,
-  cursor chains and the Android Auto page bridge.
-- `app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt` — the whole request graph.
-- `app/src/main/java/org/melodee/android/live/auth/LiveSessionManager.kt` — shared
-  account/session boundary and the device-authorization flow.
-- `app/src/main/java/org/melodee/android/live/auth/KeystoreSessionStore.kt` — encrypted atomic
-  credential record.
-- `app/src/main/java/org/melodee/android/live/cache/MelodeeStreamDataSource.kt` — per-connection
-  credentialed streaming with range/validator handling.
-- `app/src/main/java/org/melodee/android/live/report/PlayReporter.kt` — durable play outbox.
-- `app/src/main/java/org/melodee/android/artwork/ArtworkImageLoader.kt` — bounded artwork caches.
-- `app/src/main/java/org/melodee/android/data/PlaybackDatabase.kt` — account-scoped queue
-  snapshot and play outbox (database v3).
-- `core/src/main/kotlin/org/melodee/core/auth/SessionCoordinator.kt` — credential kinds,
-  single-flight rotation and the unknown-outcome model.
-- `core/src/main/kotlin/org/melodee/core/paging/CursorPager.kt` — cursor paging policy.
-- `core/src/main/kotlin/org/melodee/core/stream/StreamRequestPolicy.kt` — per-connection header
-  and validator rules.
-
-The bundled 32-second Ogg previews are used by automated transport/service tests. They are not
-an in-app music library and are not shown to signed-in users.
-
-## Android Auto development
-
-The app uses a media-library service, so Android Auto consumes browsable/playable content and
-the same media session as the phone. The live roots are Home, Library, Playlists and Favorites.
-The car host sends page numbers; the catalog answers them from per-node cursor chains without
-downloading the whole library.
-
-Follow Google's [Desktop Head Unit setup](https://developer.android.com/training/cars/testing/dhu)
-with a supported Android Auto test environment. A phone emulator run alone is **not** Android
-Auto qualification. DHU 2.0 was exercised on a Pixel 9 Pro XL with Android Auto 18.1 on
-2026-12-05; physical-vehicle qualification remains outstanding for this revision.
-
-## Before connecting a real server
-
-1. Register the `melodee-android` device client id (see **Server prerequisites**).
-2. Serve the Auth UI approval page at `{MELODEE_PUBLIC_BASE_URL}/auth/device`.
-3. Confirm the deployment's contract version and streaming behaviour before relying on it.
-
-The vendored contract is [docs/api/openapi-v1.json](docs/api/openapi-v1.json), the condensed
-contract is [docs/api/CONTRACT.md](docs/api/CONTRACT.md), the per-request mapping is
-[docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md) and provenance plus documented
-upstream discrepancies are in [docs/api/README.md](docs/api/README.md).
-
-For a read-only production check that never mints or rotates credentials:
+Run the read-only smoke script (never mints or rotates credentials, never prints tokens):
 
 ```bash
 MELODEE_BASE_URL=https://music.example.com \
   python3 scripts/melodee_prod_smoke.py
 
-# With a device credential obtained out of band (never commit it):
-MELODEE_BASE_URL=https://music.example.com MELODEE_DEVICE_TOKEN='…' \
+# With an out-of-band device token (never commit tokens):
+MELODEE_BASE_URL=https://music.example.com MELODEE_DEVICE_TOKEN='...' \
   python3 scripts/melodee_prod_smoke.py --authenticated
 ```
 
-The script checks readiness, the public auth-capability document, the deployed OpenAPI version,
-and (with `--authenticated`) the principal, a release page, a release detail, a stream `HEAD`
-plus a `Range` GET with `If-Range`, and that `/auth/preferences` correctly refuses a device
-credential. It prints no token or transport URL.
+## Android Auto
 
-## Stack and compatibility
+`PlaybackService` extends Media3 `MediaLibraryService`, exposing **Home**, **Library**, **Playlists**, and **Favorites** roots over the same media session and queue as the phone UI. Android Auto's page-number requests are bridged onto Melodee's opaque server cursors without fetching the whole library.
 
-Kotlin • Compose/Material 3 • Navigation Compose • Media3 • OkHttp • kotlinx.serialization •
-Coil • Room • DataStore • coroutines/Flow • manual dependency injection. The client uses a
-small typed OkHttp layer rather than Retrofit; exact versions live in
-`gradle/libs.versions.toml`.
+- **Verified:** Desktop Head Unit (DHU 2.0) on a Pixel 9 Pro XL with Android Auto 18.1 (browse, search, queue, and transport).
+- **Remaining:** Physical-vehicle qualification. Follow Google's [Desktop Head Unit setup](https://developer.android.com/training/cars/testing/dhu) when testing changes.
 
-The build baseline is AGP 9.5.3 with AGP built-in Kotlin, Gradle 9.6.1, Kotlin 2.4.21, KSP
-2.3.14, JDK 21 and compile/target SDK 36. See
-[ADR-0010](docs/adr/0010-modern-build-toolchain.md).
+## Architecture
 
-`org.melodee.android` is the application ID; confirm namespace ownership and distribution
-policy before publication. Minimum API 29 is retained by ADR-0010.
+```mermaid
+flowchart TD
+    Phone["Phone Compose UI (MediaController)"] --> Session["MediaLibrarySession (PlaybackService)"]
+    Auto["Android Auto Host"] --> Session
+    System["System Media Controls"] --> Session
+    Session --> Player["Service-owned ExoPlayer"]
+    Session --> Catalog["LiveMusicCatalog (Bounded LRU + Cursor Bridge)"]
+    Session --> Prefetch["PrefetchPlanner and PrefetchExecutor"]
+    Session --> Reporter["PlayReporter (Room Outbox)"]
+    Player --> Cache["Shared AudioCache (SimpleCache + MelodeeStreamDataSource)"]
+    Prefetch --> Cache
+    Cache --> Auth["LiveSessionManager and SessionCoordinator (KeystoreSessionStore)"]
+    Catalog --> Auth
+    Reporter --> Auth
+    Auth --> API["MelodeeApi (OkHttp + kotlinx.serialization)"]
+```
 
-The default build uses a 2 GiB Gradle heap, two workers and in-process Kotlin compilation to
-keep Android Studio and an emulator usable alongside it.
+### Repository layout
 
-## Design references and asset notes
+```text
+app/                  Android app: Compose UI, Media3 service, Room/DataStore, live API & cache
+core/                 Pure-Kotlin auth coordinator, cursor pager, prefetch planner & stream policy
+gradle/               Gradle 9.6.1 wrapper and pinned version catalog (libs.versions.toml)
+docs/adr/             Architecture Decision Records (ADR-0001 through ADR-0014)
+docs/api/             Vendored OpenAPI 1.6.0 spec, contract summary, migration matrix & fixtures
+docs/design/          Design system tokens and screen UX specifications
+design/               Official branding assets and reference notes
+scripts/              Read-only server smoke script and test audio fixture generator
+```
 
-The concept image contains superseded names and offline/download copy. Current PRD/ADRs take
-precedence; see [reference notes](design/reference/README.md). Preserve the look while
-implementing **Melodee**, streaming-only behavior and host-controlled Android Auto connection.
+### Key source entry points
 
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) records bundled tooling and asset provenance.
-The project license remains an owner decision.
+- [PlaybackService.kt](app/src/main/java/org/melodee/android/playback/PlaybackService.kt) — sole `ExoPlayer`/`MediaLibrarySession` owner, Android Auto browse/search, play sampling, and queue restoration.
+- [PlayerViewModel.kt](app/src/main/java/org/melodee/android/playback/PlayerViewModel.kt) — `MediaController` state, cursor-paged library, search, detail screens, and stats refresh.
+- [LiveMusicCatalog.kt](app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt) — authenticated catalog, bounded LRU caches, and Android Auto cursor→page bridge.
+- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (OpenAPI 1.6.0).
+- [LiveSessionManager.kt](app/src/main/java/org/melodee/android/live/auth/LiveSessionManager.kt) & [KeystoreSessionStore.kt](app/src/main/java/org/melodee/android/live/auth/KeystoreSessionStore.kt) — device-authorization flow and encrypted atomic credential store.
+- [MelodeeStreamDataSource.kt](app/src/main/java/org/melodee/android/live/cache/MelodeeStreamDataSource.kt) & [AudioCache.kt](app/src/main/java/org/melodee/android/live/cache/AudioCache.kt) — per-connection credentialed streaming, `401`/`416` handling, and shared bounded cache.
+- [SessionCoordinator.kt](core/src/main/kotlin/org/melodee/core/auth/SessionCoordinator.kt) & [PrefetchPlanner.kt](core/src/main/kotlin/org/melodee/core/cache/PrefetchPlanner.kt) — Android-independent `:core` policy modules.
+
+## Development
+
+### Prerequisites
+
+| Tool | Requirement |
+|---|---|
+| Android Studio | **Rabbit 2 (2026.2.2)** or newer (for AGP 9.5) |
+| JDK | **JDK 21** (required to run Gradle; bytecode target 17) |
+| Android SDK | **Platform 36** and **Build Tools 36.0.0** (min API 29) |
+| Gradle | **9.6.1** via checked-in `./gradlew` wrapper |
+
+### Open in Android Studio
+
+1. Open the repository root containing `settings.gradle.kts` (not `app/`).
+2. Configure Gradle to use **JDK 21** and ensure Android SDK Platform 36 is installed.
+3. Select the **app** run configuration and run on an **API 29–36** emulator or device.
+
+### Command-line build & test
+
+```bash
+# Run all pure-Kotlin and Android JVM unit tests, lint, and build debug APK
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+
+# Assemble minified release APK (unsigned locally unless signing env vars are set)
+./gradlew :app:assembleRelease
+
+# Run instrumentation tests on a connected emulator or device
+./gradlew :app:connectedDebugAndroidTest
+```
+
+On Windows, use `gradlew.bat` instead of `./gradlew`.
+
+### Stack & toolchain
+
+| Layer | Technology |
+|---|---|
+| Language & build | Kotlin 2.4.21, AGP 9.5.3 (built-in Kotlin), Gradle 9.6.1, KSP 2.3.14 ([ADR-0010](docs/adr/0010-modern-build-toolchain.md)) |
+| UI | Jetpack Compose (BOM 2026.06.01), Material 3, Navigation Compose 2.9.8, Coil 3.5.0 |
+| Media | AndroidX Media3 1.11.1 (`ExoPlayer`, `MediaLibrarySession`, `SimpleCache`) |
+| Networking & data | Typed OkHttp 5.4.0, `kotlinx.serialization` 1.13.0, Room 2.8.5, DataStore 1.3.0, Coroutines 1.11.0 |
+
+Exact pinned versions live in [gradle/libs.versions.toml](gradle/libs.versions.toml).
+
+## Documentation
+
+- [CHANGELOG.md](CHANGELOG.md) — CalVer release history (`YYYY.MM.MICRO`)
+- [PRD.md](PRD.md) — Product requirements and acceptance scenarios
+- [SPEC.md](SPEC.md) — Technical architecture and subsystem contracts
+- [IMPLEMENTATION.md](IMPLEMENTATION.md) — Phased implementation status
+- [VALIDATION.md](VALIDATION.md) — Executed verification commands and evidence
+- [docs/RELEASING.md](docs/RELEASING.md) — Signed sideload release and verification guide
+- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.6.0 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
+- [docs/adr/README.md](docs/adr/README.md) — Architecture Decision Records
+- [docs/design/DESIGN-SYSTEM.md](docs/design/DESIGN-SYSTEM.md) & [docs/design/UX-SPEC.md](docs/design/UX-SPEC.md) — Visual design tokens and UX behavior
+- [AGENTS.md](AGENTS.md) — Repository engineering and collaboration rules
+
+## License & notices
+
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) records bundled tooling and asset provenance. The project license remains an owner decision (no root `LICENSE` file is currently committed).
