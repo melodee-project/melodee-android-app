@@ -210,6 +210,44 @@ data class ArtistDetailDto(
     val listenerState: ListenerStateDto? = null,
 )
 
+/**
+ * `GET /api/v1/artists/{artist_id}/relationships` (contract 1.6.0).
+ *
+ * The server exposes only verified factual relationships on the public route.
+ * Provenance/evidence fields remain in the admin representation; unknown additive
+ * fields are ignored by [MelodeeJson].
+ */
+@Serializable
+data class ArtistRelationshipDto(
+    val id: String = "",
+    val direction: String = "",
+    val relationshipType: String = "",
+    val label: String = "",
+    val sourceArtistId: String = "",
+    val targetArtistId: String = "",
+    val relatedArtistId: String = "",
+    val relatedArtistName: String = "",
+    val relatedArtistRetired: Boolean = false,
+    val startYear: Int? = null,
+    val startMonth: Int? = null,
+    val startDay: Int? = null,
+    val endYear: Int? = null,
+    val endMonth: Int? = null,
+    val endDay: Int? = null,
+    val ended: Boolean = false,
+    val verificationStatus: String = "",
+    val verifiedBy: String? = null,
+    val verifiedAtMillis: Long? = null,
+    val notes: String? = null,
+    @Serializable(with = FlexibleLongSerializer::class) val createdAtMillis: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val updatedAtMillis: Long = 0,
+)
+
+@Serializable
+data class ArtistRelationshipListDto(
+    val items: List<ArtistRelationshipDto> = emptyList(),
+)
+
 @Serializable
 data class ReleaseDto(
     val id: String = "",

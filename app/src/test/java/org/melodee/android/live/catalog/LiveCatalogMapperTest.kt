@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.melodee.android.live.api.ArtistRelationshipDto
 import org.melodee.android.live.api.ListenerStateDto
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.api.TrackCreditDto
@@ -161,5 +162,27 @@ class LiveCatalogMapperTest {
             ),
         )
         assertEquals("ensemble", other.toTrack(origin).artist)
+    }
+
+    @Test fun `artist relationship mapping keeps the navigable target and readable label`() {
+        val relationship = ArtistRelationshipDto(
+            id = "relationship-1",
+            relationshipType = "member_of",
+            relatedArtistId = "artist-2",
+            relatedArtistName = "Borealis",
+            relatedArtistRetired = true,
+            ended = true,
+            startYear = 2001,
+            endYear = 2010,
+        ).toArtistRelationship()
+
+        assertEquals("relationship-1", relationship.id)
+        assertEquals("artist-2", relationship.relatedArtistId)
+        assertEquals("Borealis", relationship.relatedArtistName)
+        assertEquals("member of", relationship.label)
+        assertTrue(relationship.relatedArtistRetired)
+        assertTrue(relationship.ended)
+        assertEquals(2001, relationship.startYear)
+        assertEquals(2010, relationship.endYear)
     }
 }

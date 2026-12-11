@@ -3,6 +3,7 @@ package org.melodee.android.catalog
 import androidx.media3.common.MediaItem
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artist
+import org.melodee.android.model.ArtistRelationship
 import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
@@ -60,11 +61,18 @@ interface MusicCatalog {
     suspend fun artist(id: String): Artist?
     suspend fun artistReleases(id: String, cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Album>
 
+    /** Verified factual relationships for an artist; empty on pre-1.6.0 servers. */
+    suspend fun artistRelationships(artistId: String): List<ArtistRelationship>
+
     suspend fun playlists(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Playlist>
     suspend fun playlist(id: String): Playlist?
     suspend fun playlistTracks(id: String): List<Track>
 
     suspend fun tracks(cursor: String? = null, limit: Int = DEFAULT_LIMIT, query: String? = null): Page<Track>
+
+    /** One-shot server-random eligible tracks for a shuffle mix. */
+    suspend fun randomTracks(limit: Int = DEFAULT_LIMIT): List<Track>
+
     suspend fun favorites(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Track>
     suspend fun favoriteArtists(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Artist>
 

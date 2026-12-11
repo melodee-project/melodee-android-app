@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.melodee.android.BuildConfig
 import org.melodee.android.R
+import org.melodee.android.live.api.ApiException
 import org.melodee.android.live.api.ArtistDto
 import org.melodee.android.live.api.MelodeeApi
 import org.melodee.android.live.api.OriginPolicy
@@ -29,6 +30,7 @@ import org.melodee.android.live.catalog.streamIdentity
 import org.melodee.android.live.catalog.toAlbum
 import org.melodee.android.live.catalog.toEntries
 import org.melodee.android.live.catalog.toArtist
+import org.melodee.android.live.catalog.toArtistRelationship
 import org.melodee.android.live.catalog.toCatalogStats
 import org.melodee.android.live.catalog.toListeningStats
 import org.melodee.android.live.catalog.toPlaylist
@@ -38,6 +40,7 @@ import org.melodee.android.live.catalog.toTracks
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Artist
+import org.melodee.android.model.ArtistRelationship
 import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
@@ -46,6 +49,32 @@ import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
 import org.melodee.android.model.ListenerState
 import org.melodee.core.auth.AccountScope
+
+/**
+ * Small access-ordered LRU map for browse metadata.
+ *
+ * Reads refresh recency, so every access must be made under
+ * `synchronized(this)` in [LiveMusicCatalog].
+ */
+internal class BoundedLruMap<K, V>(val maxEntries: Int) : LinkedHashMap<K, V>(
+    (maxEntries / 0.75f).toInt() + 1,
+    0.75f,
+    true,
+) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
+        size > maxEntries
+}
+
+internal object CatalogCacheLimits {
+    const val TRACKS = 2_000
+    const val ALBUMS = 500
+    const val ARTISTS = 500
+    const val PLAYLISTS = 500
+    const val ALBUM_TRACKS = 100
+    const val PLAYLIST_TRACKS = 100
+    const val NODE_CHAINS = 64
+    const val SEARCH_CHAINS = 64
+}
 
 /**
  * Authenticated native-v1 catalog.
@@ -67,15 +96,15 @@ class LiveMusicCatalog(
     private var origin: ServerOrigin? = null
     private var account: AccountScope? = null
 
-    private val tracksById = LinkedHashMap<String, Track>()
-    private val albumsById = LinkedHashMap<String, Album>()
-    private val artistsById = LinkedHashMap<String, Artist>()
-    private val playlistsById = LinkedHashMap<String, Playlist>()
-    private val albumTracks = HashMap<String, List<Track>>()
-    private val playlistTracks = HashMap<String, List<Track>>()
+    private val tracksById = BoundedLruMap<String, Track>(CatalogCacheLimits.TRACKS)
+    private val albumsById = BoundedLruMap<String, Album>(CatalogCacheLimits.ALBUMS)
+    private val artistsById = BoundedLruMap<String, Artist>(CatalogCacheLimits.ARTISTS)
+    private val playlistsById = BoundedLruMap<String, Playlist>(CatalogCacheLimits.PLAYLISTS)
+    private val albumTracks = BoundedLruMap<String, List<Track>>(CatalogCacheLimits.ALBUM_TRACKS)
+    private val playlistTracks = BoundedLruMap<String, List<Track>>(CatalogCacheLimits.PLAYLIST_TRACKS)
 
-    private val nodeChains = HashMap<String, CursorChain>()
-    private val searchChains = HashMap<String, SearchChain>()
+    private val nodeChains = BoundedLruMap<String, CursorChain>(CatalogCacheLimits.NODE_CHAINS)
+    private val searchChains = BoundedLruMap<String, SearchChain>(CatalogCacheLimits.SEARCH_CHAINS)
 
     private val homeArtwork = resourceArtwork(R.drawable.ic_auto_home)
     private val libraryArtwork = resourceArtwork(R.drawable.ic_auto_library)
@@ -109,27 +138,37 @@ class LiveMusicCatalog(
             scopeKey = null
             origin = null
             account = null
-            tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
-            albumTracks.clear(); playlistTracks.clear()
-            nodeChains.clear(); searchChains.clear()
+            clearCachesLocked()
         }
     }
 
     private suspend fun context(): Ctx = lock.withLock {
         val live = session.currentAccount() ?: throw NotSignedInException()
         val key = "${live.serverId}|${live.accountId}"
-        if (scopeKey != key) {
-            tracksById.clear(); albumsById.clear(); artistsById.clear(); playlistsById.clear()
-            albumTracks.clear(); playlistTracks.clear()
-            nodeChains.clear(); searchChains.clear()
-            scopeKey = key
-        }
         val serverOrigin = OriginPolicy.normalize(live.serverId, allowInsecureLoopback).getOrElse {
             throw NotSignedInException()
         }
-        account = AccountScope(live.serverId, live.accountId)
-        origin = serverOrigin
-        Ctx(AccountScope(live.serverId, live.accountId), serverOrigin)
+        synchronized(this) {
+            if (scopeKey != key) {
+                clearCachesLocked()
+                scopeKey = key
+            }
+            account = AccountScope(live.serverId, live.accountId)
+            origin = serverOrigin
+            Ctx(AccountScope(live.serverId, live.accountId), serverOrigin)
+        }
+    }
+
+    /** Caller must hold `synchronized(this)`. */
+    private fun clearCachesLocked() {
+        tracksById.clear()
+        albumsById.clear()
+        artistsById.clear()
+        playlistsById.clear()
+        albumTracks.clear()
+        playlistTracks.clear()
+        nodeChains.clear()
+        searchChains.clear()
     }
 
     private fun currentScope(): AccountScope? = synchronized(this) { account }
@@ -501,6 +540,27 @@ class LiveMusicCatalog(
         return detail.releases.mapPage { dto: ReleaseDto -> dto.toAlbum(ctx.origin).also(::rememberAlbum) }
     }
 
+    /**
+     * Verified factual relationships for one artist.
+     *
+     * `GET /artists/{id}/relationships` was added after contract 1.5.0. A server that
+     * predates it answers 404, which means "no relationship data", not a selection
+     * failure, so the phone UI can keep rendering the artist normally.
+     */
+    override suspend fun artistRelationships(artistId: String): List<ArtistRelationship> {
+        val ctx = context()
+        val response = try {
+            session.authorized { _, token -> api.artistRelationships(ctx.origin, token, artistId) }
+        } catch (error: ApiException) {
+            if (error.statusCode == 404) return emptyList()
+            throw error
+        }
+        return response.items
+            .map { it.toArtistRelationship() }
+            .filter { it.relatedArtistId.isNotBlank() }
+            .distinctBy(ArtistRelationship::id)
+    }
+
     override suspend fun playlists(cursor: String?, limit: Int): Page<Playlist> {
         val ctx = context()
         val page = session.authorized { _, token ->
@@ -575,6 +635,26 @@ class LiveMusicCatalog(
             },
             page.nextCursor,
         )
+    }
+
+    /**
+     * A one-shot random selection from the server's eligible set.
+     *
+     * This is intentionally not paged or cached: a "shuffle mix" is a fresh read, and
+     * the caller decides what to do when the server has no eligible tracks.
+     */
+    override suspend fun randomTracks(limit: Int): List<Track> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.randomTracks(
+                ctx.origin,
+                token,
+                limit = limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+            )
+        }
+        return page.items.map { dto: TrackDto ->
+            dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+        }
     }
 
     override suspend fun favorites(cursor: String?, limit: Int): Page<Track> {

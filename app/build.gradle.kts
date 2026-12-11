@@ -26,8 +26,8 @@ android {
         applicationId = "org.melodee.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = melodeeVersionCode ?: 1
-        versionName = melodeeVersionName ?: "0.1.0-starter"
+        versionCode = melodeeVersionCode ?: 20261201
+        versionName = melodeeVersionName ?: "2026.12.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -98,6 +98,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)

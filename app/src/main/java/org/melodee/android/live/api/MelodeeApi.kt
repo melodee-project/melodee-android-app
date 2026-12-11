@@ -267,6 +267,21 @@ class MelodeeApi(
         ArtistDetailDto.serializer(),
     )
 
+    /**
+     * Verified factual artist relationships (contract 1.6.0).
+     *
+     * A pre-1.6.0 deployment answers 404; callers that want additive compatibility
+     * translate that status into an empty list.
+     */
+    suspend fun artistRelationships(
+        origin: ServerOrigin,
+        accessToken: String,
+        artistId: String,
+    ): ArtistRelationshipListDto = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/artists/${artistId.encoded()}/relationships"),
+        ArtistRelationshipListDto.serializer(),
+    )
+
     suspend fun releases(
         origin: ServerOrigin,
         accessToken: String,
@@ -311,6 +326,25 @@ class MelodeeApi(
             authorizedGet(origin, accessToken, "api/v1/tracks/${id.encoded()}"),
             TrackDetailDto.serializer(),
         )
+
+    /**
+     * One-shot random eligible tracks (contract 1.6.0).
+     *
+     * The response is a [ListDto] because the server types it as `PageTrack`, but the
+     * endpoint is not paged and returns at most [limit] tracks.
+     */
+    suspend fun randomTracks(
+        origin: ServerOrigin,
+        accessToken: String,
+        limit: Int = 25,
+        excludeDisliked: Boolean = true,
+    ): ListDto<TrackDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/tracks/random") {
+            addQueryParameter("limit", limit.toString())
+            addQueryParameter("excludeDisliked", excludeDisliked.toString())
+        },
+        ListDto.serializer(TrackDto.serializer()),
+    )
 
     /**
      * Cursor-paged grouped search. `type` is `all`, `artists`, `releases` or

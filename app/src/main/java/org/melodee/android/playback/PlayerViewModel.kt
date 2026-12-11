@@ -21,15 +21,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.melodee.android.MelodeeApplication
+import org.melodee.android.catalog.LiveMediaItems
 import org.melodee.android.catalog.MusicCatalog
 import org.melodee.android.data.UserSettings
 import org.melodee.android.live.auth.DeviceLoginPrompt
 import org.melodee.android.live.auth.LiveLoginResult
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artist
+import org.melodee.android.model.ArtistRelationship
 import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
+import org.melodee.android.model.QueueContext
 import org.melodee.android.model.SearchResults
 import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
@@ -71,6 +74,7 @@ data class LibraryUiState(
     val selectedAlbum: Album? = null,
     val selectedPlaylist: Playlist? = null,
     val selectedArtist: Artist? = null,
+    val selectedArtistRelationships: List<ArtistRelationship> = emptyList(),
     val selectedAlbumTracks: List<Track> = emptyList(),
     val selectedPlaylistTracks: List<Track> = emptyList(),
     val artistReleases: CursorPageState<Album> = CursorPageState(),
@@ -88,6 +92,33 @@ data class LibraryUiState(
     val credentialScopes: Set<String> = emptySet(),
     val error: String? = null,
 )
+
+/**
+ * Applies one authoritative favorite toggle to every loaded view of a track.
+ *
+ * This deliberately avoids a library reload: the server toggle has already
+ * succeeded, so only the matching summaries and the favorites page change. Detail
+ * selections and their tracks stay intact, and unloaded cursor pages remain
+ * unloaded.
+ */
+internal fun LibraryUiState.withTrackFavorite(track: Track, favorite: Boolean): LibraryUiState {
+    fun List<Track>.updated(): List<Track> = map { item ->
+        if (item.id == track.id) item.copy(favorite = favorite) else item
+    }
+    val favoritesItems = if (favorite) {
+        listOf(track.copy(favorite = true)) + favorites.items.filter { it.id != track.id }
+    } else {
+        favorites.items.filter { it.id != track.id }
+    }
+    return copy(
+        favorites = favorites.copy(items = favoritesItems),
+        tracks = tracks.copy(items = tracks.items.updated()),
+        selectedAlbumTracks = selectedAlbumTracks.updated(),
+        selectedPlaylistTracks = selectedPlaylistTracks.updated(),
+        home = home.copy(recentTracks = home.recentTracks.updated()),
+        search = search.copy(tracks = search.tracks.updated()),
+    )
+}
 
 private const val PAGE_SIZE = 25
 private const val SEARCH_DEBOUNCE_MS = 300L
@@ -212,7 +243,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         libraryJob = viewModelScope.launch {
             mutableLibrary.value = mutableLibrary.value.copy(
                 loading = true, error = null, selectedAlbum = null, selectedPlaylist = null,
-                selectedArtist = null, selectedPlaylistTracks = emptyList(),
+                selectedArtist = null, selectedArtistRelationships = emptyList(),
+                selectedPlaylistTracks = emptyList(),
                 selectionLoading = false, selectionError = null,
                 stats = null, statsLoading = true, statsError = null,
             )
@@ -404,10 +436,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun play(tracks: List<Track>, index: Int = 0) {
+    fun play(
+        tracks: List<Track>,
+        index: Int = 0,
+        context: QueueContext = QueueContext.MANUAL,
+        contextId: String? = null,
+    ) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
             val items = activeCatalog.mediaItemsFor(tracks)
+                .map { LiveMediaItems.withQueueContext(it, context, contextId) }
             if (items.isEmpty()) {
                 mutableState.value = mutableState.value.copy(error = "That music is no longer available.")
                 return@launch
@@ -423,12 +461,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playAlbum(id: String, index: Int = 0) = viewModelScope.launch {
         val tracks = runCatching { activeCatalog.albumTracks(id) }.getOrElse { emptyList() }
-        if (tracks.isNotEmpty()) play(tracks, index)
+        if (tracks.isNotEmpty()) play(tracks, index, QueueContext.ALBUM, id)
     }
 
     fun playPlaylist(id: String) = viewModelScope.launch {
         val tracks = runCatching { activeCatalog.playlistTracks(id) }.getOrElse { emptyList() }
-        if (tracks.isNotEmpty()) play(tracks, 0)
+        if (tracks.isNotEmpty()) play(tracks, 0, QueueContext.PLAYLIST, id)
+    }
+
+    /**
+     * Starts a fresh server-random mix.
+     *
+     * The endpoint is additive in contract 1.6.0. An empty selection, a 404 and a
+     * transient failure all surface as a short message instead of an empty queue.
+     */
+    fun playRandomTracks() = viewModelScope.launch {
+        val tracks = try {
+            activeCatalog.randomTracks()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val message = if (
+                error is org.melodee.android.live.api.ApiException && error.statusCode == 404
+            ) {
+                "Shuffle mix isn't available on this server yet."
+            } else {
+                libraryError(error)
+            }
+            mutableState.value = mutableState.value.copy(error = message)
+            return@launch
+        }
+        if (tracks.isEmpty()) {
+            mutableState.value = mutableState.value.copy(
+                error = "No songs are available for a shuffle mix yet.",
+            )
+            return@launch
+        }
+        play(tracks, 0, QueueContext.RADIO, "random")
     }
 
     fun togglePlay() {
@@ -453,20 +522,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun favorite(trackId: String) {
         viewModelScope.launch {
+            val loaded = mutableLibrary.value
             val liked = favoriteOverrides[trackId]
-                ?: mutableLibrary.value.favorites.items.firstOrNull { it.id == trackId }?.favorite
+                ?: loaded.favorites.items.firstOrNull { it.id == trackId }?.favorite
                 ?: mutableState.value.current?.takeIf { it.id == trackId }?.favorite
                 ?: false
             val target = !liked
+            val knownTrack = sequenceOf(
+                loaded.selectedAlbumTracks,
+                loaded.selectedPlaylistTracks,
+                loaded.tracks.items,
+                loaded.home.recentTracks,
+                loaded.search.tracks,
+                loaded.favorites.items,
+            ).flatten().firstOrNull { it.id == trackId }
+                ?: mutableState.value.current?.takeIf { it.id == trackId }
             runCatching { activeCatalog.setFavorite(trackId, target) }
                 .onSuccess {
-                    // Queue metadata is a snapshot; keep the toggle authoritative even
-                    // when the track is not on the loaded favorites page.
+                    // Queue metadata is a snapshot; keep the toggle authoritative and
+                    // update every already-loaded view without refetching the library.
                     favoriteOverrides[trackId] = target
+                    if (knownTrack != null) {
+                        mutableLibrary.value = mutableLibrary.value.withTrackFavorite(knownTrack, target)
+                    }
                     update()
                 }
                 .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
-            reloadLibrary()
         }
     }
 
@@ -805,6 +886,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         selectionJob = viewModelScope.launch {
             mutableLibrary.value = mutableLibrary.value.copy(
                 selectedAlbum = null, selectedPlaylist = null, selectedArtist = null,
+                selectedArtistRelationships = emptyList(),
                 selectedPlaylistTracks = emptyList(), artistReleases = CursorPageState(),
                 selectionLoading = true, selectionError = null,
             )
@@ -836,6 +918,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         selectionJob = viewModelScope.launch {
             mutableLibrary.value = mutableLibrary.value.copy(
                 selectedAlbum = null, selectedPlaylist = null, selectedArtist = null,
+                selectedArtistRelationships = emptyList(),
                 selectedPlaylistTracks = emptyList(), artistReleases = CursorPageState(),
                 selectionLoading = true, selectionError = null,
             )
@@ -857,11 +940,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun openArtist(id: String) {
+    /** Opens one artist and fills the related-artists section when the server supports it. */
+    fun selectArtist(id: String) {
         selectionJob?.cancel()
         selectionJob = viewModelScope.launch {
             mutableLibrary.value = mutableLibrary.value.copy(
                 selectedAlbum = null, selectedPlaylist = null, selectedArtist = null,
+                selectedArtistRelationships = emptyList(),
                 selectedPlaylistTracks = emptyList(), artistReleases = CursorPageState(),
                 selectionLoading = true, selectionError = null,
             )
@@ -875,6 +960,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 firstPage(artistReleasePager) {
                     mutableLibrary.value = mutableLibrary.value.copy(artistReleases = it)
                 }
+                val relationships = try {
+                    activeCatalog.artistRelationships(id)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Relationships are additive. A pre-1.6.0 server, a transient
+                    // failure or an empty result must not hide the artist itself.
+                    emptyList()
+                }
+                if (mutableLibrary.value.selectedArtist?.id == id) {
+                    mutableLibrary.value = mutableLibrary.value.copy(
+                        selectedArtistRelationships = relationships,
+                    )
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -884,6 +983,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
+
+    /** Kept for existing browse call sites; [selectArtist] is the authoritative path. */
+    fun openArtist(id: String) = selectArtist(id)
 
     private fun libraryError(error: Throwable): String = when (error) {
         is org.melodee.android.live.auth.NotSignedInException ->

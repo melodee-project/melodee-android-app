@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Calendar Versioning (CalVer)](https://calver.org/)
+using `YYYY.MM.MICRO` (for example `2026.12.1`). Releases prior to adopting
+CalVer retain their original tags (`0.1.0`, `1.0.0`).
+
+## [Unreleased]
+
+## [2026.12.1] - 2026-12-11
+
+### Added
+- Vendored Melodee native API OpenAPI **1.6.0** contract (`melodee` commit `3929300`, tag `v1.6.0`), updating provenance and documentation.
+- Support for OpenAPI 1.6.0 `GET /api/v1/artists/{artist_id}/relationships` (ADR-0063), rendering a **Related artists** section on Artist Detail with graceful 404 fallback on older servers.
+- Support for OpenAPI 1.6.0 `GET /api/v1/tracks/random`, adding a **Shuffle mix** action on Home (`QueueContext.RADIO`).
+- Unit test coverage for shuffled prefetch ordering, phone `QueueContext` propagation, stream `401` recovery, in-place favorite state, `finishCurrentPlay` transition timing, `PlayReporter` backoff, bounded LRU catalog caches, and the new 1.6.0 endpoints.
+- Root `CHANGELOG.md` following Keep a Changelog 1.0.0 with CalVer (`YYYY.MM.MICRO`).
+
+### Changed
+- Bounded `LiveMusicCatalog` in-memory caches with LRU eviction and unified cache synchronization.
+- Serialized `PlayReporter.flush()` with a mutex and enforced exponential backoff using `lastAttemptAtMillis`.
+- Updated `Media3TrackDownloader` budget checks to enforce `maxBytes` even when stream `requestLength` is unknown (`C.LENGTH_UNSET`).
+- Updated Now Playing favorite state to read `track.favorite` directly and applied track favorite toggles in-place without triggering a full library reload.
+- Updated runtime and test dependencies to the newest stable releases compatible with compileSdk 36: Compose BOM `2026.06.01` (Compose UI `1.11.4`), Activity `1.13.0`, Navigation Compose `2.9.8`, core-ktx `1.18.0`, Media3 `1.11.1`, coroutines `1.11.0`, Room `2.8.5`, DataStore `1.3.0` and Robolectric `4.18.1`; migrated the deprecated Media3 1.11 playback-resumption callback without changing restoration behavior.
+- Held Compose BOM `2026.12.00`, Lifecycle `2.11.1`, Navigation Compose `2.10.2`, core-ktx `1.19.1`, OkHttp `5.5.1` and Coil `3.6.3` at their newest compileSdk-36-compatible versions because those releases require compileSdk 37.
+- Aligned `README.md`, `PRD.md`, `SPEC.md`, `IMPLEMENTATION.md`, and `docs/api/README.md` with OpenAPI 1.6.0 and recorded DHU validation.
+
+### Fixed
+- Shuffled queues now pass actual shuffled traversal order (`actualOrder()`) to `PrefetchPlanner` instead of unshuffled timeline order.
+- Phone album and playlist playback now propagates `QueueContext.ALBUM` and `QueueContext.PLAYLIST` to `PlaybackService` instead of defaulting to `QueueContext.MANUAL`.
+- `MelodeeStreamDataSource` now routes HTTP `401` responses through `SessionCoordinator` (retrying once on session rotation and marking revoked device credentials for reauthentication) while leaving `403` untouched.
+- `PlaybackService.finishCurrentPlay()` no longer mis-samples the next track's position or drops play events when transitioning to `null`.
+- Library bottom-navigation tab now remains selected when viewing Artist detail routes (`artist/{id}`).
+
+## [1.0.0] - 2026-12-09
+
+### Added
+- Home **At a glance** card displaying server catalog totals (`/stats/catalog`), 30-day listening totals (`/stats/listening`), and portable library counters (`/user-state/export`) with explicit no-cache refresh.
+
+### Fixed
+- Display only entity-appropriate catalog metadata so Track summaries never fabricate artist or release names.
+- Give Artist detail headers, Release detail metadata, and Now Playing titles full width without squeezing beside action controls.
+
+## [0.1.0] - 2026-12-06
+
+### Added
+- Initial signed sideload APK release and GitHub Actions release workflow (`.github/workflows/release.yml`).
+- Migration to the audited Melodee native API v1 contract (OpenAPI 1.3.0), including device-authorization sign-in (`melodee-android`), Keystore-backed AES-256-GCM atomic session storage, and mandatory authentication gate.
+- Embedded `listenerState` support across Artists, Releases, and Tracks (favorites, 1–5 ratings, dislikes, pins) and hearted-Artist list.
+- One service-owned Media3 `ExoPlayer` and `MediaLibrarySession` shared by phone UI, system controls, and Android Auto (verified via DHU 2.0 on Pixel 9 Pro XL / Auto 18.1).
+- Direct authenticated streaming (`GET /api/v1/tracks/{id}/stream`) with per-connection credentials, `Range`/`If-Range` validation, shared bounded `AudioCache`, and context-aware `PrefetchPlanner`.
+- Durable idempotent play outbox (`POST /api/v1/plays`), bounded Coil artwork caches, and account-scoped Room queue snapshots.
+
+[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.1...HEAD
+[2026.12.1]: https://github.com/melodee-project/melodee-android-app/compare/v1.0.0...v2026.12.1
+[1.0.0]: https://github.com/melodee-project/melodee-android-app/compare/v0.1.0...v1.0.0
+[0.1.0]: https://github.com/melodee-project/melodee-android-app/releases/tag/v0.1.0

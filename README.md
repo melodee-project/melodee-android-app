@@ -14,11 +14,12 @@ cache.
 > sign-in screen. Once signed in, every browsing screen uses the connected server's catalog;
 > if the server has no content the app shows an honest empty state.
 >
-> **Status:** migrated to the audited native API v1 contract (`melodee` commit `9495ab1`,
-> OpenAPI 1.3.0). Device-authorization sign-in, cursor-paged catalog/search, direct
-> authenticated streaming, bounded prefetch, artwork caching, idempotent play reporting and
-> account-scoped queue persistence are implemented and verified against deterministic fixture
-> servers on an emulator. Artist, Release and Track detail responses carry the caller's
+> **Status:** migrated to the native API v1 contract (`melodee` commit `3929300`,
+> OpenAPI 1.6.0; prior audited baseline `9495ab1`, OpenAPI 1.3.0). Device-authorization
+> sign-in, cursor-paged catalog/search, direct authenticated streaming, bounded prefetch,
+> artwork caching, idempotent play reporting and account-scoped queue persistence are
+> implemented and verified against deterministic fixture servers on an emulator. Artist,
+> Release and Track detail responses carry the caller's
 > embedded `listenerState` (favorite, rating, dislike, pin); the phone and player expose all
 > four controls and the hearted-Artist list. The 1.3.0 listener-state and dislike/pin
 > controls were exercised on a physical Pixel 9 Pro XL over USB on 2026-12-06. A 2026-12-05 physical-phone run against the local development stack verified live device
@@ -200,7 +201,8 @@ downloading the whole library.
 
 Follow Google's [Desktop Head Unit setup](https://developer.android.com/training/cars/testing/dhu)
 with a supported Android Auto test environment. A phone emulator run alone is **not** Android
-Auto qualification. No DHU or physical-vehicle run has been executed for this revision.
+Auto qualification. DHU 2.0 was exercised on a Pixel 9 Pro XL with Android Auto 18.1 on
+2026-12-05; physical-vehicle qualification remains outstanding for this revision.
 
 ## Before connecting a real server
 

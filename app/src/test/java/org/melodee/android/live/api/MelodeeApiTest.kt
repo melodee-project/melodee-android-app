@@ -154,6 +154,50 @@ class MelodeeApiTest {
         assertTrue(detail.listenerState?.pinned == false)
     }
 
+    @Test fun `artist relationships parse verified facts and ignore additive fields`() = runTest {
+        server.enqueue(json("""
+            {"items":[{
+              "id":"relationship-1","direction":"source","relationshipType":"member_of",
+              "label":"Member of","sourceArtistId":"artist-1","targetArtistId":"artist-2",
+              "relatedArtistId":"artist-2","relatedArtistName":"Borealis",
+              "relatedArtistRetired":false,"startYear":2001,"startMonth":4,
+              "ended":false,"verificationStatus":"verified","verifiedAtMillis":100,
+              "createdAtMillis":101,"updatedAtMillis":102,
+              "evidence":[{"sourceKind":"official_site","sourceRef":"https://example.test"}],
+              "additiveFutureField":"ignored"
+            }]}
+        """))
+        val relationships = api.artistRelationships(origin, "token", "artist-1")
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/artists/artist-1/relationships", request.path)
+        assertEquals("Bearer token", request.getHeader("Authorization"))
+        val relationship = relationships.items.single()
+        assertEquals("relationship-1", relationship.id)
+        assertEquals("member_of", relationship.relationshipType)
+        assertEquals("Member of", relationship.label)
+        assertEquals("artist-2", relationship.relatedArtistId)
+        assertEquals("Borealis", relationship.relatedArtistName)
+        assertEquals(2001, relationship.startYear)
+        assertEquals(102, relationship.updatedAtMillis)
+    }
+
+    @Test fun `random tracks send the eligible-set query and parse a bounded page`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"track-1","title":"Solar Wind","durationMs":198000,"favorite":false}],
+             "nextCursor":null}
+        """))
+        val page = api.randomTracks(origin, "token", limit = 7, excludeDisliked = false)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertTrue(request.path!!.startsWith("/api/v1/tracks/random?"))
+        assertTrue(request.path!!.contains("limit=7"))
+        assertTrue(request.path!!.contains("excludeDisliked=false"))
+        assertEquals("Bearer token", request.getHeader("Authorization"))
+        assertEquals("track-1", page.items.single().id)
+        assertNull(page.nextCursor)
+    }
+
     @Test fun `search is a get with q type limit and cursor`() = runTest {
         server.enqueue(json("""
             {"artists":[{"id":"artist-1","name":"Dune"}],"releases":[],"tracks":[]

@@ -77,7 +77,7 @@ class MelodeeStreamDataSource(
         val origin = OriginPolicy.normalize(identity.serverId, allowInsecureLoopback).getOrElse {
             throw IOException("The Melodee server address is not valid", it)
         }
-        val bearer = try {
+        var bearer = try {
             runBlocking {
                 withTimeout(resolveTimeoutMillis) {
                     (session.accessToken() as? AccessResult.Available)?.accessToken
@@ -89,49 +89,82 @@ class MelodeeStreamDataSource(
 
         val url: HttpUrl = api.streamUrl(origin, identity.trackId, identity.assetId.ifBlank { null })
         val cacheKey = identity.cacheKey()
-        val plan = StreamRequestPolicy.plan(
+        var plan = StreamRequestPolicy.plan(
             bearer = bearer,
             position = dataSpec.position,
             knownValidator = validators.get(cacheKey),
         )
+        var retriedAfterUnauthorized = false
 
-        val request = dataSpec.buildUpon()
-            .setUri(url.toString().toUri())
-            .setHttpRequestHeaders(plan.headers)
-            .build()
-        val length = try {
-            upstream.open(request)
-        } catch (error: HttpDataSource.InvalidResponseCodeException) {
-            if (error.responseCode == HTTP_RANGE_NOT_SATISFIABLE) {
-                // The server no longer agrees that this range exists in this asset.
-                validators.remove(cacheKey)
-                onAssetChanged(identity)
-                throw AssetChangedException(
-                    "The server no longer serves the requested byte range for this asset",
-                    error,
-                )
-            }
-            throw error
-        }
-        val responseValidator = upstream.responseHeaders["ETag"]?.firstOrNull()
-            ?: identity.validator
-        when (val check = StreamRequestPolicy.check(plan.sentValidator, responseValidator)) {
-            is StreamResponseCheck.AssetChanged -> {
-                validators.remove(cacheKey)
-                onAssetChanged(identity)
-                throw AssetChangedException(
-                    "The server returned different bytes for a cached range; reloading",
-                )
-            }
-            is StreamResponseCheck.Consistent -> {
-                val validator = check.validator
-                if (validator != null) {
-                    validators.put(cacheKey, validator)
-                    onValidated(identity, validator)
+        while (true) {
+            val request = dataSpec.buildUpon()
+                .setUri(url.toString().toUri())
+                .setHttpRequestHeaders(plan.headers)
+                .build()
+            val length = try {
+                upstream.open(request)
+            } catch (error: HttpDataSource.InvalidResponseCodeException) {
+                when {
+                    error.responseCode == HTTP_RANGE_NOT_SATISFIABLE -> {
+                        // The server no longer agrees that this range exists in this asset.
+                        validators.remove(cacheKey)
+                        onAssetChanged(identity)
+                        throw AssetChangedException(
+                            "The server no longer serves the requested byte range for this asset",
+                            error,
+                        )
+                    }
+
+                    error.responseCode == HTTP_UNAUTHORIZED && !retriedAfterUnauthorized -> {
+                        // Only a 401 is a credential-recovery signal. Ask the one
+                        // coordinator for a replacement, passing the rejected value so a
+                        // concurrent rotation is reused rather than repeated.
+                        val recovered = try {
+                            runBlocking {
+                                withTimeout(resolveTimeoutMillis) {
+                                    session.accessToken(rejectedAccessToken = bearer)
+                                }
+                            }
+                        } catch (recoveryError: Exception) {
+                            throw IOException("Sign in to stream this track", recoveryError)
+                        }
+                        val available = recovered as? AccessResult.Available
+                            ?: throw IOException("Sign in to stream this track", error)
+                        runCatching { upstream.close() }
+                        bearer = available.accessToken
+                        plan = StreamRequestPolicy.plan(
+                            bearer = bearer,
+                            position = dataSpec.position,
+                            knownValidator = validators.get(cacheKey),
+                        )
+                        retriedAfterUnauthorized = true
+                        continue
+                    }
+
+                    // 403 is a permission decision: no rotation, no replay.
+                    else -> throw error
                 }
             }
+            val responseValidator = upstream.responseHeaders["ETag"]?.firstOrNull()
+                ?: identity.validator
+            when (val check = StreamRequestPolicy.check(plan.sentValidator, responseValidator)) {
+                is StreamResponseCheck.AssetChanged -> {
+                    validators.remove(cacheKey)
+                    onAssetChanged(identity)
+                    throw AssetChangedException(
+                        "The server returned different bytes for a cached range; reloading",
+                    )
+                }
+                is StreamResponseCheck.Consistent -> {
+                    val validator = check.validator
+                    if (validator != null) {
+                        validators.put(cacheKey, validator)
+                        onValidated(identity, validator)
+                    }
+                }
+            }
+            return length
         }
-        return length
     }
 
     override fun getUri(): Uri? = upstream.uri
@@ -141,6 +174,7 @@ class MelodeeStreamDataSource(
     override fun close() = upstream.close()
 
     companion object {
+        const val HTTP_UNAUTHORIZED = 401
         const val HTTP_RANGE_NOT_SATISFIABLE = 416
     }
 }

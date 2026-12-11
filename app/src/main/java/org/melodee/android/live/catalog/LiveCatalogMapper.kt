@@ -3,6 +3,7 @@ package org.melodee.android.live.catalog
 import org.melodee.android.R
 import org.melodee.android.live.api.ArtistDetailDto
 import org.melodee.android.live.api.ArtistDto
+import org.melodee.android.live.api.ArtistRelationshipDto
 import org.melodee.android.live.api.ListDto
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.api.MembershipDto
@@ -19,6 +20,7 @@ import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Artist
+import org.melodee.android.model.ArtistRelationship
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.PlaylistEntry
@@ -73,6 +75,20 @@ internal fun ArtistDetailDto.toArtist(origin: ServerOrigin): Artist = Artist(
     rating = listenerState?.rating ?: 0,
     disliked = listenerState?.disliked ?: false,
     pinned = listenerState?.pinned ?: false,
+)
+
+internal fun ArtistRelationshipDto.toArtistRelationship(): ArtistRelationship = ArtistRelationship(
+    id = id,
+    relationshipType = relationshipType,
+    label = label.ifBlank {
+        relationshipType.replace('_', ' ').trim().ifBlank { "Related artist" }
+    },
+    relatedArtistId = relatedArtistId,
+    relatedArtistName = relatedArtistName.ifBlank { "Unknown artist" },
+    relatedArtistRetired = relatedArtistRetired,
+    ended = ended,
+    startYear = startYear?.takeIf { it > 0 },
+    endYear = endYear?.takeIf { it > 0 },
 )
 
 internal fun ReleaseDto.toAlbum(origin: ServerOrigin, trackIds: List<String> = emptyList()): Album = Album(
