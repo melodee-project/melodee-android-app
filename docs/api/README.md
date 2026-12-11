@@ -1,7 +1,7 @@
 # Melodee native API — audited contract reference
 
 This directory vendors the Melodee **native v1** OpenAPI document and records the
-provenance of the audit the Android client was migrated against.
+provenance of the contract the Android client targets.
 
 ## Files
 
@@ -19,20 +19,21 @@ provenance of the audit the Android client was migrated against.
 |---|---|
 | Source repository | `melodee-project/melodee` (single consolidated repository) |
 | Source path | `api/openapi/v1/openapi.json` |
-| Audited commit | `9495ab1a218eccb4416b7417503bf3099a3b9edd` ("feat(api)!: embed listener state in catalog detail responses (contract 1.3.0)") |
-| Capture origin | The committed artifact in that commit, not a running server |
+| Audited commit | `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (tag `v1.6.0` / `api-v1.6.0`) |
+| Prior audited baseline | `9495ab1a218eccb4416b7417503bf3099a3b9edd` (OpenAPI 1.3.0) |
+| Capture origin | The committed artifact at tag `v1.6.0`, not a running server |
 | OpenAPI version | **3.1.0** |
-| Contract `info.version` | **1.3.0** |
-| Paths / operations / schemas | 212 / 257 / 304 |
-| Vendored file SHA-256 | `b88136758de534d5d3d4de785922d3d7bc7f7cf65e1014e3c505b8fa396c0f5e` |
-| Vendored file size | 672,767 bytes |
+| Contract `info.version` | **1.6.0** |
+| Paths / operations / schemas | 222 / 275 / 331 |
+| Vendored file SHA-256 | `6990fd53df470d09e22a5d3ae2c8d36cba4a3d6e559eabff908ee8126193c98e` |
+| Vendored file size | 741,770 bytes |
 | Publication status | `not-published` (upstream `PROVENANCE.json`) |
 | Production qualification | `not-qualified` (upstream `PROVENANCE.json`) |
 
 The copy is byte-for-byte identical to upstream. The Android project does not add,
 remove or rewrite any operation.
 
-## Verification performed
+## Verification performed (1.3.0 audit)
 
 The OpenAPI document was **not** trusted on its own. It was checked against the
 current route table, middleware, handlers, DTO structs and integration tests:
@@ -77,11 +78,11 @@ implemented behaviour.
 
 ## Contract refresh — 1.3.0 (2026-12-06)
 
-The audited artifact is the committed `9495ab1` contract. It is **additive at the wire
-level** and adds seven paths (212 vs 205), fifteen operations (257 vs 242) and seventeen
-schemas (304 vs 287), with no operation removed.
+The 1.3.0 audited artifact was the committed `9495ab1` contract. It is **additive at the
+wire level** and adds seven paths (212 vs 205), fifteen operations (257 vs 242) and
+seventeen schemas (304 vs 287), with no operation removed.
 
-The Android-relevant change is that catalog detail responses now include the caller's
+The Android-relevant change was that catalog detail responses now include the caller's
 account-scoped state directly:
 
 - `ArtistDetail.listenerState`
@@ -102,7 +103,7 @@ same contract also exposes per-entity listener-state, dislike and pin resources:
 The client uses the embedded detail state; it does not scan the rated lists to render a
 detail screen. The per-entity listener-state resources remain available for refresh.
 
-Refresh procedure (from the audited commit):
+Refresh procedure (from the 1.3.0 commit):
 
 ```bash
 cd /path/to/melodee
@@ -112,16 +113,48 @@ sha256sum <android>/docs/api/openapi-v1.json
 python3 -c 'import json;d=json.load(open("<android>/docs/api/openapi-v1.json"));print(d["openapi"],d["info"]["version"],len(d["paths"]))'
 ```
 
-## Post-1.3.0 stats endpoint
+## Contract refresh — 1.6.0 (2026-12-10)
 
-The audited 1.3.0 artifact contains `GET /api/v1/stats/listening` and
-`GET /api/v1/user-state/export`. The current upstream server (1.4.9 at `e00ab80`) also
-publishes `GET /api/v1/stats/catalog`, which was added after 1.3.0. The Android Home
-stats card calls it additively: a server that returns `404` simply omits the catalog
-section while listening and portable-state sections remain visible. The vendored JSON is
-not edited to hide this difference. The endpoint returns instance-wide totals and
-`Cache-Control: no-store`; the client still sends `Cache-Control: no-cache` on all stats
-reads for an explicit refresh.
+The vendored artifact is now the committed `3929300` contract (tags `v1.6.0` and
+`api-v1.6.0`). The refresh is **additive at the wire level**: 222 paths, 275 operations
+and 331 schemas versus 212 / 257 / 304 at the 1.3.0 baseline (`9495ab1`), with no path,
+operation or schema removed. Ten paths and eighteen operations are new.
+
+- `GET /api/v1/stats/catalog` — instance-wide catalog and qualified-play totals. It was
+  added after 1.3.0 and is now formally part of the contract; the Home stats card still
+  treats a `404` as an unavailable section so pre-1.6.0 servers keep working.
+- `GET /api/v1/artists/{artist_id}/relationships` — verified factual Artist-to-Artist
+  relationships, added by upstream ADR-0063. The Android client maps the list to
+  `ArtistRelationship` and treats a `404` as an empty list so a pre-1.6.0 server keeps
+  rendering the artist normally.
+- `GET /api/v1/tracks/random` — uniformly random, unpaged selection from Tracks eligible
+  for automatic playback. The client requests a bounded `limit` with `excludeDisliked`
+  for the Home "Shuffle mix" action.
+- `GET /api/v1/profile` — interactive-session-only self-service account profile with device
+  inventory; an automation credential is not permitted.
+
+The six new admin routes are `/api/v1/admin/accounts/{account_id}/avatar`,
+`/api/v1/admin/accounts/{account_id}/profile`,
+`/api/v1/admin/artists/{artist_id}/relationships`,
+`/api/v1/admin/artist-relationships/{relationship_id}`, `/api/v1/admin/now-playing` and
+`/api/v1/admin/reports/completeness`. Four further admin mutations were added to existing
+account/Artist/Release/Track paths. `OwnerArtwork.role` is now required (`primary` or
+`additional`).
+
+This is an artifact and provenance refresh. The route/handler findings above are the 1.3.0
+audit; the 1.6.0 artifact was verified by SHA-256, byte size and OpenAPI counts against tag
+`v1.6.0`. The client's request graph now adds exactly the two catalog operations above;
+everything else remains on the previously audited 1.3.0 route set.
+
+Refresh procedure (from the tagged commit):
+
+```bash
+cd /path/to/melodee
+git show 3929300:api/openapi/v1/openapi.json > /tmp/openapi-v1.json
+cp /tmp/openapi-v1.json <android>/docs/api/openapi-v1.json
+sha256sum <android>/docs/api/openapi-v1.json
+python3 -c 'import json;d=json.load(open("<android>/docs/api/openapi-v1.json"));print(d["openapi"],d["info"]["version"],len(d["paths"]),len(d["components"]["schemas"]))'
+```
 
 ## Usage rules
 

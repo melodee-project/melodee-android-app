@@ -87,6 +87,34 @@ fun HomeScreen(
                 Text("Your library, ready for the road.", color = Muted, modifier = Modifier.padding(top = 7.dp))
             }
         }
+        item {
+            Surface(
+                color = Raised,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().clickable(enabled = playback.connected) {
+                    vm.playRandomTracks()
+                },
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Rounded.Shuffle,
+                        contentDescription = null,
+                        tint = if (playback.connected) Accent else Muted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        "Shuffle mix",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (playback.connected) SoftWhite else Muted,
+                        modifier = Modifier.padding(start = 10.dp).weight(1f),
+                    )
+                    Text("A random mix", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
         if (library.albums.initialLoading() && featured == null) {
             item { LoadingPanel("Fetching your catalog…") }
         }
@@ -780,8 +808,9 @@ fun ArtistScreen(
     id: String,
     onBack: () -> Unit,
     onAlbum: (String) -> Unit,
+    onArtist: (String) -> Unit,
 ) {
-    LaunchedEffect(id) { vm.openArtist(id) }
+    LaunchedEffect(id) { vm.selectArtist(id) }
     val artist = library.selectedArtist
     val releases = library.artistReleases
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -870,6 +899,24 @@ fun ArtistScreen(
                 item { ErrorPanel(releases.error!!) { vm.openArtist(id) } }
             } else {
                 item { EmptyPanel("No albums", "This artist has no readable releases for this account.") }
+            }
+            val relationships = library.selectedArtistRelationships
+            if (relationships.isNotEmpty()) {
+                item { SectionHeader("Related artists") }
+                items(relationships, key = { "related-artist-${it.id}" }) { relationship ->
+                    val subtitle = listOfNotNull(
+                        relationship.label.takeIf { it.isNotBlank() },
+                        "Retired".takeIf { relationship.relatedArtistRetired },
+                        "Ended".takeIf { relationship.ended },
+                    ).joinToString(" · ").ifBlank { null }
+                    SettingRow(
+                        icon = Icons.Rounded.Person,
+                        title = relationship.relatedArtistName,
+                        subtitle = subtitle,
+                        onClick = { onArtist(relationship.relatedArtistId) },
+                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                    )
+                }
             }
         }
     }

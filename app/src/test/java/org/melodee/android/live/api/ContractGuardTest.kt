@@ -44,6 +44,7 @@ class ContractGuardTest {
         "api/v1/releases",
         "api/v1/artists",
         "api/v1/tracks",
+        "api/v1/tracks/random",
         "api/v1/search",
         "api/v1/favorites",
         "api/v1/favorites/artists",

@@ -267,14 +267,20 @@ class PlaybackService : MediaLibraryService() {
             playTracker.cancel()
             return
         }
-        val track = currentTrack()
-        samplePlayback()
+        val currentTrackId = currentTrack()?.id
+        // onMediaItemTransition runs after the player has already moved to the new
+        // item. Sampling then would credit the new track's position to the finished one.
+        if (shouldSampleOnFinish(currentTrackId, playTracker.currentTrackId)) {
+            samplePlayback()
+        }
         val event = playTracker.finish(
             endedNaturally = endedNaturally,
             nowMillis = System.currentTimeMillis(),
             factory = playEventFactory,
         )
-        if (event != null && track != null) {
+        // The tracker, not the player, owns the finished identity: on a transition the
+        // player already points at the next item and may even be empty.
+        if (event != null) {
             playPostedForItem = true
             val knownAccount = accountScope
             if (knownAccount != null) {
@@ -298,8 +304,16 @@ class PlaybackService : MediaLibraryService() {
             container.prefetchExecutor.cancel()
             return
         }
-        val tracks = (0 until player.mediaItemCount).mapNotNull { index ->
-            catalog.trackFromMediaItem(player.getMediaItemAt(index))
+        val queue = orderedPrefetchQueue(
+            itemCount = player.mediaItemCount,
+            currentIndex = player.currentMediaItemIndex,
+            shuffleModeEnabled = player.shuffleModeEnabled,
+            shuffledOrder = if (player.shuffleModeEnabled) actualOrder() else emptyList(),
+            trackAt = { index -> catalog.trackFromMediaItem(player.getMediaItemAt(index)) },
+        )
+        if (queue == null) {
+            container.prefetchExecutor.cancel()
+            return
         }
         val context = when (queueContext) {
             QueueContext.ALBUM -> PlaybackContext.ALBUM
@@ -308,7 +322,7 @@ class PlaybackService : MediaLibraryService() {
             QueueContext.RADIO -> PlaybackContext.RADIO
             QueueContext.MANUAL -> PlaybackContext.MANUAL
         }
-        container.prefetchExecutor.schedule(tracks, player.currentMediaItemIndex.coerceAtLeast(0), context)
+        container.prefetchExecutor.schedule(queue.tracks, queue.currentIndex, context)
     }
 
     private suspend fun catalog(): MusicCatalog {
@@ -545,14 +559,24 @@ class PlaybackService : MediaLibraryService() {
                 throw IllegalArgumentException("No matching media")
             }
             val index = if (resolved.isEmpty()) 0 else startIndex.coerceIn(resolved.indices)
-            queueContext = QueueContext.MANUAL
-            queueContextId = null
+            if (expanded == null) {
+                val selection = queueContextSelection(resolved)
+                queueContext = selection.context
+                queueContextId = selection.contextId
+            } else {
+                queueContext = QueueContext.MANUAL
+                queueContextId = null
+            }
             MediaSession.MediaItemsWithStartPosition(resolved, index, normalizedPosition(startPositionMs))
         }
 
+        // Media3 1.11 added the isForPlayback overload and deprecated the two-argument
+        // method. Both requests restore the same full queue, so metadata-only resumption
+        // (isForPlayback = false) reports the queue the user will actually resume.
         override fun onPlaybackResumption(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
             initialStateReady.await()
             if (player.mediaItemCount > 0) {
@@ -597,7 +621,7 @@ class PlaybackService : MediaLibraryService() {
         private suspend fun resolveItems(catalog: MusicCatalog, items: List<MediaItem>): List<MediaItem> =
             items.flatMap { item ->
                 val query = item.requestMetadata.searchQuery
-                when {
+                val resolved = when {
                     query != null -> catalog.search(query, 1, 100)
                     item.mediaId.startsWith(LiveMusicCatalog.TRACK_PREFIX) ->
                         catalog.mediaItems(listOf(item.mediaId.removePrefix(LiveMusicCatalog.TRACK_PREFIX)))
@@ -608,6 +632,9 @@ class PlaybackService : MediaLibraryService() {
                     }
                     else -> catalog.mediaItems(listOf(item.mediaId))
                 }
+                // Resolution rebuilds metadata from ids; keep the queue context the
+                // phone attached so the session can apply album/playlist prefetch.
+                resolved.map { LiveMediaItems.carryQueueContext(item, it) }
             }
 
         private fun <T> future(block: suspend () -> T): ListenableFuture<T> {
@@ -627,4 +654,58 @@ class PlaybackService : MediaLibraryService() {
             return result
         }
     }
+}
+
+/** Tracks in the order the player will actually traverse them, plus that current position. */
+internal data class OrderedPrefetchQueue(val tracks: List<Track>, val currentIndex: Int)
+
+/**
+ * Rebuilds the prefetch queue from the player's authoritative traversal order.
+ *
+ * With shuffle enabled [shuffledOrder] must be `Player`'s actual window order; the
+ * player's media-item index is meaningless to [org.melodee.core.cache.PrefetchPlanner]
+ * until it is translated into that order. Returns `null` when the order is incomplete
+ * so prefetch never falls back to an incorrect (unshuffled) sequence.
+ */
+internal fun orderedPrefetchQueue(
+    itemCount: Int,
+    currentIndex: Int,
+    shuffleModeEnabled: Boolean,
+    shuffledOrder: List<Int>,
+    trackAt: (Int) -> Track?,
+): OrderedPrefetchQueue? {
+    if (itemCount <= 0) return null
+    val order = if (shuffleModeEnabled) {
+        shuffledOrder.filter { it in 0 until itemCount }.distinct()
+    } else {
+        (0 until itemCount).toList()
+    }
+    if (order.size != itemCount) return null
+    val tracks = order.map { index -> trackAt(index) ?: return null }
+    val orderedCurrent = order.indexOf(currentIndex)
+    if (orderedCurrent < 0) return null
+    return OrderedPrefetchQueue(tracks, orderedCurrent)
+}
+
+/**
+ * A finish may sample only when the player still points at the tracked item.
+ * During a natural/automatic transition it already points at the next item, and
+ * the completed listen is carried by [PlaySessionTracker.finish] instead.
+ */
+internal fun shouldSampleOnFinish(currentTrackId: String?, trackedTrackId: String?): Boolean =
+    currentTrackId != null && currentTrackId == trackedTrackId
+
+internal data class QueueContextSelection(val context: QueueContext, val contextId: String?)
+
+/**
+ * Reads the queue context carried by phone-supplied media items. Items without the
+ * metadata (older Auto selections and manual queues) fall back to MANUAL.
+ */
+internal fun queueContextSelection(items: List<MediaItem>): QueueContextSelection {
+    val item = items.firstOrNull { LiveMediaItems.queueContext(it) != null }
+        ?: return QueueContextSelection(QueueContext.MANUAL, null)
+    return QueueContextSelection(
+        context = LiveMediaItems.queueContext(item) ?: QueueContext.MANUAL,
+        contextId = LiveMediaItems.queueContextId(item),
+    )
 }

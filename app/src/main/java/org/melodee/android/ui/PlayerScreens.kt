@@ -20,11 +20,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import org.melodee.android.model.Track
 import org.melodee.android.playback.PlaybackUiState
 import org.melodee.android.playback.PlayerViewModel
 
+/**
+ * The authoritative player item already carries listener state. The favorites list
+ * is cursor-paged, so its first page is not a safe source for a heart toggle.
+ */
+internal fun nowPlayingLiked(track: Track): Boolean = track.favorite
+
 @Composable
-fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: Set<String>, onBack: () -> Unit, onQueue: () -> Unit) {
+fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, onBack: () -> Unit, onQueue: () -> Unit) {
     val track = state.current
     if (track == null) {
         Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -77,7 +84,7 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, favoriteIds: S
                     modifier = Modifier.padding(top = 5.dp),
                 )
             }
-            val liked = track.id in favoriteIds
+            val liked = nowPlayingLiked(track)
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.End,

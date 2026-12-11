@@ -3,6 +3,8 @@ package org.melodee.android.live.report
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.melodee.android.data.PendingPlayDao
 import org.melodee.android.data.PendingPlayEntity
 import org.melodee.android.live.api.ApiException
@@ -60,12 +62,20 @@ class PlayReporter(
         }
     }
 
+    private val flushMutex = Mutex()
+
     /**
      * Sends pending events for the signed-in account, oldest first.
      *
+     * Concurrent callers are serialized so one outbox row cannot be sent twice or
+     * have its attempt counter incremented by two overlapping flushes.
+     *
      * @return number of events the server acknowledged.
      */
-    suspend fun flush(limit: Int = MAX_BATCH): Int {
+    suspend fun flush(limit: Int = MAX_BATCH): Int =
+        flushMutex.withLock { flushLocked(limit) }
+
+    private suspend fun flushLocked(limit: Int): Int {
         val account = session.currentAccount() ?: return 0
         val scope = AccountScope(account.serverId, account.accountId)
         var acknowledged = 0
@@ -75,6 +85,10 @@ class PlayReporter(
                 // Give up honestly rather than retrying forever; the play is lost.
                 runCatching { dao.delete(row.eventId) }
                 continue
+            }
+            if (row.attempts > 0) {
+                val backoffMs = RETRY_BASE_MS * (1L shl (row.attempts - 1).coerceAtMost(MAX_BACKOFF_SHIFT))
+                if (now() - row.lastAttemptAtMillis < backoffMs) continue
             }
             val request = PlayRequestDto(
                 eventId = row.eventId,
@@ -114,5 +128,7 @@ class PlayReporter(
     private companion object {
         const val MAX_BATCH = 25
         const val MAX_ATTEMPTS = 5
+        const val RETRY_BASE_MS = 30_000L
+        const val MAX_BACKOFF_SHIFT = 4
     }
 }

@@ -81,8 +81,8 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
                     NavigationBar(containerColor = Ink, tonalElevation = 0.dp) {
                         destinations.forEach { item ->
                             NavigationBarItem(
-                                selected = route == item.route || (item.route == "library" &&
-                                    (route.startsWith("album") || route.startsWith("playlist"))),
+                                selected = route == item.route ||
+                                    (item.route == "library" && isLibraryContext(route)),
                                 onClick = {
                                     nav.navigate(item.route) {
                                         popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -129,11 +129,11 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
             }
             composable("artist/{id}") { entry ->
                 ArtistScreen(vm, playback, library, entry.arguments?.getString("id").orEmpty(),
-                    { nav.popBackStack() }, { navigate("album/$it") })
+                    { nav.popBackStack() }, { navigate("album/$it") }, { navigate("artist/$it") })
             }
             composable("player") {
                 NowPlayingScreen(
-                    vm, playback, library.favorites.items.map { it.id }.toSet(),
+                    vm, playback,
                     { nav.popBackStack() }, { navigate("queue") },
                 )
             }
@@ -141,3 +141,8 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
         }
     }
 }
+
+/** Detail routes reached from Library keep the Library tab selected. */
+internal fun isLibraryContext(route: String): Boolean =
+    route == "library" || route.startsWith("album") ||
+        route.startsWith("playlist") || route.startsWith("artist")

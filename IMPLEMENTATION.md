@@ -1,6 +1,6 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-09 • **App:** 0.1
+**Date:** 2026-12-11 • **App:** 2026.12.1
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
@@ -15,13 +15,13 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list; entity-appropriate metadata (a Track summary never masquerades as an artist or release); Home “At a glance” catalog/listening/library counters with explicit refresh | Accessibility/performance audit and final visual review |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, Home “Shuffle mix” random selection; entity-appropriate metadata (a Track summary never masquerades as an artist or release); Home “At a glance” catalog/listening/library counters with explicit refresh | Accessibility/performance audit and final visual review |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
-| Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache | Real disk-full/large-FLAC/throughput/eviction measurements |
+| Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache, including an unknown-content-length byte ceiling | Real disk-full/large-FLAC/throughput/eviction measurements |
 | Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Live grant exercised on the local dev stack; every deployment must still register `melodee-android` |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
-| Play reporting | Durable idempotent outbox, local qualification, server re-qualification | Live completed/qualified play observed; delayed outbox flush across a reboot observed |
+| Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification | Live completed/qualified play observed; delayed outbox flush across a reboot observed |
 | Artwork | Bounded Coil memory/disk caches, ETag/304/no-store handling, credential scoped to same-origin artwork | Live artist/release artwork loads observed; repeat-open produced no artwork request |
 | Docs | Migration matrix, audited contract provenance, condensed contract, fixtures, ADRs, validation | Update with evidence after every phase |
 
@@ -58,11 +58,11 @@ the GitHub Release. The v0.1.0 artifact and install evidence are in
 | Item | Value |
 |---|---|
 | Upstream repository | `/home/steven/src/melodee-project/melodee` |
-| Upstream commit | `9495ab1a218eccb4416b7417503bf3099a3b9edd` |
-| Contract | OpenAPI 3.1.0, `info.version` 1.3.0, 212 paths, 257 operations |
-| Contract sha256 | `b88136758de534d5d3d4de785922d3d7bc7f7cf65e1014e3c505b8fa396c0f5e` |
-| Vendored copy | [docs/api/openapi-v1.json](docs/api/openapi-v1.json) (byte-identical) |
-| Recorded prior baseline | `1.2.0` at `2ab4d6d` (sha256 `2ea3992…`, 205 paths); superseded additively at wire level by `1.3.0` (7 new paths, 15 new operations, 17 new schemas, 0 removals). |
+| Upstream commit | `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (tag `v1.6.0` / `api-v1.6.0`) |
+| Contract | OpenAPI 3.1.0, `info.version` 1.6.0, 222 paths, 275 operations, 331 schemas |
+| Contract sha256 | `6990fd53df470d09e22a5d3ae2c8d36cba4a3d6e559eabff908ee8126193c98e` |
+| Vendored copy | [docs/api/openapi-v1.json](docs/api/openapi-v1.json) (byte-identical, 741,770 bytes) |
+| Recorded prior baseline | `1.3.0` at `9495ab1a218eccb4416b7417503bf3099a3b9edd` (sha256 `b8813675…`, 212 paths / 257 operations / 304 schemas); superseded additively at wire level by `1.6.0` (10 new paths, 18 new operations, 27 new schemas, 0 removals). |
 
 Per-request mapping, credential/scope, pagination, caching, error behaviour, status and
 test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
@@ -74,7 +74,7 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 | 0 Baseline | Complete | Repository revisions and pre-change validation recorded in [VALIDATION.md](VALIDATION.md). |
 | 1 Contract audit | Complete for the committed contract | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests. Twelve documentation discrepancies are recorded in [docs/api/README.md](docs/api/README.md). |
 | 2 Auth and networking | Device authorization implemented; live grant exercised; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. A real device grant was completed on the local dev stack (2026-12-05). Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Every deployment must register the client id.** |
-| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks summaries display only API-provided fields; detail metadata already known from a release/credit response is carried forward without per-row N+1 hydration. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. |
+| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks summaries display only API-provided fields; detail metadata already known from a release/credit response is carried forward without per-row N+1 hydration. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. The 1.6.0 additions load `/artists/{id}/relationships` on the artist screen (404 is empty) and `/tracks/random` for the Home shuffle mix. |
 | 4 Playback and streams | Implemented; live playback verified on a physical phone | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. A live 400 caused by sending `asset=preferred` was found and fixed; codec matrix and endurance remain unqualified. |
 | 5 Prefetch | Planner + executor implemented | Shared cache and data source, hard byte ceiling, current-first, bounded forward window, no backward backfill. Real throughput/disk measurements remain. |
 | 6 Android Auto | Live hierarchy and cursor bridge implemented; DHU verified on Pixel 9 Pro XL | Same service/session; page-number bridging without whole-library fetch. A real Auto 18.1 install on a Pixel 9 Pro XL projected to DHU 2.0 and was browsed, searched and played. An Auto queue-expansion race was found and fixed; physical-vehicle qualification remains. |
@@ -156,8 +156,9 @@ The Home screen carries an **At a glance** card under the featured release. It c
 independently nullable sections so one unavailable endpoint never hides the others:
 
 - **Your server** — instance-wide artists, releases, tracks and known-duration hours from
-  `GET /api/v1/stats/catalog`. This path was added after the vendored 1.3.0 contract; a server
-  that returns 404 simply omits this section.
+  `GET /api/v1/stats/catalog`. The path was absent from the prior 1.3.0 artifact and is now
+  formally in the vendored 1.6.0 contract; a server that returns 404 still simply omits this
+  section.
 - **Your listening · last 30 days** — qualified plays, played hours, distinct artists and
   releases from `GET /api/v1/stats/listening`, plus the top artist/release when present.
   The request carries the device IANA timezone and the server's default 30-day window.
@@ -174,6 +175,22 @@ turned into a failed section.
 Where the counts come from is deliberately explicit: `/stats/catalog` and `/stats/listening`
 are server-aggregated facts, while the library counts are array sizes from the portable user
 state. The app does not scan cursor pages or present loaded-page counts as totals.
+
+### 6.3 Contract 1.6.0 catalog additions
+
+Two additive OpenAPI 1.6.0 operations are now part of the live catalog:
+
+- **Artist relationships** — `GET /api/v1/artists/{artist_id}/relationships` returns
+  `{items:[ArtistRelationship]}`. The client maps only the display/navigation facts into
+  `ArtistRelationship`, filters blank targets, de-duplicates by relationship id and renders
+  a "Related artists" section on the artist screen. A `404` means the deployment predates
+  1.6.0 and is treated as an empty list; any other failure is non-fatal for the artist
+  screen and leaves the loaded artist and releases visible.
+- **Shuffle mix** — `GET /api/v1/tracks/random` returns an unpaged `PageTrack`. Home offers
+  an understated "Shuffle mix" action that requests a bounded `limit` with
+  `excludeDisliked=true`, then starts the result with `QueueContext.RADIO`. An empty
+  selection or a `404`/unavailable response produces a short message rather than an empty
+  queue.
 
 ## 7. Phase 4 — Streaming and recovery
 

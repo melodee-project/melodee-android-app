@@ -76,6 +76,25 @@ data class Artist(
     val pinned: Boolean = false,
 )
 
+/**
+ * One verified factual connection between two artists.
+ *
+ * [relatedArtistId] is the artist to navigate to; [label] is the server's
+ * human-readable relationship name and falls back to a readable form of
+ * [relationshipType] when a deployment omits it.
+ */
+data class ArtistRelationship(
+    val id: String,
+    val relationshipType: String,
+    val label: String,
+    val relatedArtistId: String,
+    val relatedArtistName: String,
+    val relatedArtistRetired: Boolean = false,
+    val ended: Boolean = false,
+    val startYear: Int? = null,
+    val endYear: Int? = null,
+)
+
 data class Playlist(
     val id: String,
     val title: String,

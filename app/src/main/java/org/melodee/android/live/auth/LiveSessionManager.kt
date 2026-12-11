@@ -282,7 +282,13 @@ class LiveSessionManager(
         }
     }
 
-    suspend fun accessToken(): AccessResult = coordinator.accessToken()
+    /**
+     * Resolve a credential for a request. Pass the bearer a stream request was
+     * rejected with so a late 401 reuses an already-rotated token instead of
+     * rotating again.
+     */
+    suspend fun accessToken(rejectedAccessToken: String? = null): AccessResult =
+        coordinator.accessToken(rejectedAccessToken)
 
     /**
      * Reads the published play policy and page-size bound with the active credential.

@@ -1,5 +1,7 @@
 package org.melodee.android.live.report
 
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -31,10 +33,11 @@ class PlayReporterTest {
     private lateinit var server: MockWebServer
     private lateinit var api: MelodeeApi
     private lateinit var dao: FakePendingPlayDao
+    private var nowMillis = 1_000L
 
     @Before fun setUp() {
         server = MockWebServer().apply { start() }
-        api = MelodeeApi(OkHttpClient.Builder().build())
+        api = MelodeeApi(OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build())
         dao = FakePendingPlayDao()
     }
 
@@ -67,7 +70,7 @@ class PlayReporterTest {
             nowMillis = { 1_000L },
             sleep = { },
         )
-        return PlayReporter(dao, session, api, scope, now = { 1_000L })
+        return PlayReporter(dao, session, api, scope, now = { nowMillis })
     }
 
     private fun play(id: String = "event-1") = PendingPlay(
@@ -101,6 +104,8 @@ class PlayReporterTest {
         assertEquals(1, dao.rows.size)
         assertEquals(1, dao.rows.values.single().attempts)
 
+        // The failed attempt owns a 30 s retry window.
+        nowMillis += 30_000L
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"eventId":"event-1","recorded":false}"""))
         assertEquals(1, reporter.flush())
         assertTrue(dao.rows.isEmpty())
@@ -126,6 +131,60 @@ class PlayReporterTest {
         val restarted = reporter(this)
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"eventId":"event-1","recorded":true}"""))
         assertEquals(1, restarted.flush())
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test fun `a failed attempt is not retried before its backoff elapses`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"code":"unavailable","message":"x"}}"""))
+        val reporter = reporter(this)
+        reporter.enqueue(AccountScope(server.url("/").toString().trimEnd('/'), "account-1"), play())
+        assertEquals(0, reporter.flush())
+        assertEquals(1, server.requestCount)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"eventId":"event-1","recorded":false}"""))
+        nowMillis += 29_999L
+        assertEquals(0, reporter.flush())
+        assertEquals(1, server.requestCount)
+        assertEquals(1, dao.rows.values.single().attempts)
+
+        nowMillis += 1L
+        assertEquals(1, reporter.flush())
+        assertTrue(dao.rows.isEmpty())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun `retry backoff grows after a second failed attempt`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"code":"unavailable","message":"x"}}"""))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"code":"unavailable","message":"x"}}"""))
+        val reporter = reporter(this)
+        reporter.enqueue(AccountScope(server.url("/").toString().trimEnd('/'), "account-1"), play())
+
+        assertEquals(0, reporter.flush())
+        nowMillis += 30_000L
+        assertEquals(0, reporter.flush())
+        assertEquals(2, server.requestCount)
+        assertEquals(2, dao.rows.values.single().attempts)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"eventId":"event-1","recorded":false}"""))
+        nowMillis += 59_999L
+        assertEquals(0, reporter.flush())
+        assertEquals(2, server.requestCount)
+
+        nowMillis += 1L
+        assertEquals(1, reporter.flush())
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun `concurrent flushes serialize and send one request per event`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"eventId":"event-1","recorded":true}"""))
+        val reporter = reporter(this)
+        reporter.enqueue(AccountScope(server.url("/").toString().trimEnd('/'), "account-1"), play())
+
+        val first = async { reporter.flush() }
+        val second = async { reporter.flush() }
+
+        assertEquals(1, first.await() + second.await())
+        assertEquals(1, server.requestCount)
         assertTrue(dao.rows.isEmpty())
     }
 

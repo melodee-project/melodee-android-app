@@ -15,6 +15,13 @@ import org.melodee.core.auth.AccountScope
 import org.melodee.core.cache.CachedTrack
 
 /**
+ * A download is over budget when the declared length is known and too large, or
+ * when a chunked/unknown-length stream has already written past the limit.
+ */
+internal fun exceedsDownloadBudget(requestLength: Long, bytesCached: Long, maxBytes: Long): Boolean =
+    (requestLength > 0 && requestLength > maxBytes) || bytesCached > maxBytes
+
+/**
  * CacheWriter implementation over the same cache and authenticated data source as
  * playback, so a prefetched track is later a playback cache hit and two downloads of
  * the same bytes are deduplicated by the shared cache key.
@@ -50,8 +57,8 @@ class Media3TrackDownloader(
             .build()
         var writer: CacheWriter? = null
         var cancelledForBudget = false
-        val progress = CacheWriter.ProgressListener { requestLength, _, newBytesCached ->
-            if (requestLength > maxBytes) {
+        val progress = CacheWriter.ProgressListener { requestLength, bytesCached, newBytesCached ->
+            if (exceedsDownloadBudget(requestLength, bytesCached, maxBytes)) {
                 cancelledForBudget = true
                 writer?.cancel()
             } else {

@@ -7,6 +7,7 @@ import androidx.media3.common.MediaMetadata
 import org.melodee.android.R
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Artwork
+import org.melodee.android.model.QueueContext
 import org.melodee.android.model.Track
 
 /**
@@ -31,6 +32,8 @@ object LiveMediaItems {
     private const val KEY_RATING = "melodee.rating"
     private const val KEY_DISLIKED = "melodee.disliked"
     private const val KEY_PINNED = "melodee.pinned"
+    private const val KEY_QUEUE_CONTEXT = "melodee.queueContext"
+    private const val KEY_QUEUE_CONTEXT_ID = "melodee.queueContextId"
 
     fun mediaItem(track: Track, identity: StreamIdentity): MediaItem = MediaItem.Builder()
         .setMediaId(MEDIA_ID_PREFIX + track.id)
@@ -62,6 +65,42 @@ object LiveMediaItems {
                 .build(),
         )
         .build()
+
+    /**
+     * Carries the phone's playback context across `MediaController` IPC.
+     *
+     * `MediaMetadata.extras` is part of the stable Media3 metadata contract and, unlike
+     * `RequestMetadata.extras`, survives controller-to-session transport. The context is
+     * queue-scoped metadata, so every item in one `setMediaItems` call carries the same
+     * value and the session can read it after resolving the items.
+     */
+    fun withQueueContext(item: MediaItem, context: QueueContext, contextId: String?): MediaItem {
+        val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply {
+            putString(KEY_QUEUE_CONTEXT, context.name)
+            if (contextId.isNullOrBlank()) {
+                remove(KEY_QUEUE_CONTEXT_ID)
+            } else {
+                putString(KEY_QUEUE_CONTEXT_ID, contextId)
+            }
+        }
+        return item.buildUpon()
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build())
+            .build()
+    }
+
+    fun queueContext(item: MediaItem): QueueContext? =
+        item.mediaMetadata.extras?.getString(KEY_QUEUE_CONTEXT)?.let { name ->
+            runCatching { QueueContext.valueOf(name) }.getOrNull()
+        }
+
+    fun queueContextId(item: MediaItem): String? =
+        item.mediaMetadata.extras?.getString(KEY_QUEUE_CONTEXT_ID)?.takeIf { it.isNotBlank() }
+
+    /** Re-applies a source item's queue context when resolution rebuilds its metadata. */
+    fun carryQueueContext(from: MediaItem, to: MediaItem): MediaItem {
+        val context = queueContext(from) ?: return to
+        return withQueueContext(to, context, queueContextId(from))
+    }
 
     /** Rebuild metadata from a controller-owned item without any network access. */
     fun trackFrom(item: MediaItem): Track? {

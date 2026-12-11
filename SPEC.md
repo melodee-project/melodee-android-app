@@ -8,7 +8,7 @@
 
 This repository is an authenticated native Android client for **Melodee**. Its Android application has a Compose UI, a Media3 playback service, a live native API catalog and a mandatory sign-in gate. Bundled audio previews are automated-test fixtures only; the app never presents a demo/offline library to a signed-in user.
 
-The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-05 the client is migrated to the audited native API v1 contract (`melodee` commit `ae031b0`, OpenAPI 1.1.0): device-authorization sign-in, cursor-paged catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. An authorised live deployment (including a registered `melodee-android` device client), real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
+The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-10 the client is migrated to the audited native API v1 contract (`melodee` commit `3929300`, OpenAPI 1.6.0): device-authorization sign-in, cursor-paged catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. An authorised live deployment (including a registered `melodee-android` device client), real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
 
 ## 2. Build and project identity
 
@@ -22,9 +22,9 @@ The full production architecture below is a target specification. A Kotlin polic
 | Gradle | 9.6.1 with checked-in wrapper and official distribution checksum |
 | Android Gradle Plugin | 9.5.3 with built-in Kotlin and the public `android` DSL |
 | Kotlin | 2.4.21 (Kotlin Gradle Plugin); KSP 2.3.14 |
-| Compose BOM | 2025.10.01 |
-| Media3 | 1.8.0 |
-| Navigation | Navigation Compose 2.9.5 |
+| Compose BOM | 2026.06.01 (Compose UI 1.11.4; newest stable BOM compatible with compileSdk 36) |
+| Media3 | 1.11.1 |
+| Navigation | Navigation Compose 2.9.8 (newest stable compatible with compileSdk 36) |
 
 These are a deliberately pinned, coherent compatibility baseline, **not a claim to be the latest versions**. Authoritative dependency values live in `gradle/libs.versions.toml`. Upgrade as a reviewed change with compatibility/build evidence. Navigation 3 remains a future evaluation; it is not silently mixed with Navigation Compose in the starter. See ADR-0004, the superseded ADR-0007 and the current ADR-0010.
 
@@ -193,7 +193,11 @@ Do not infer an OAuth/OIDC flow, HLS endpoint or server queue feature merely bec
 - Artwork types/sizes, cache validators and missing-image behavior.
 - Listening history and `POST /api/v1/plays` qualification/idempotency.
 
-Retrofit + OkHttp + kotlinx.serialization are the planned network stack. Add dependencies when implementing tested adapters, not merely to satisfy an architectural checklist. A shared auth coordinator is authoritative; an OkHttp Authenticator is only an adapter and must not recursively invoke itself, deadlock its dispatcher or retry unsafe mutations without a replay policy.
+Typed OkHttp calls plus kotlinx.serialization are the implemented network stack; the client
+decodes responses directly without Retrofit. Add dependencies when implementing tested
+adapters, not merely to satisfy an architectural checklist. A shared auth coordinator is
+authoritative; an OkHttp Authenticator is only an adapter and must not recursively invoke
+itself, deadlock its dispatcher or retry unsafe mutations without a replay policy.
 
 Direct progressive streaming is the initial path. Evaluate original formats and optional server transcoding from real capabilities. Do not require HLS packaging or a CDN to run a personal Melodee server.
 

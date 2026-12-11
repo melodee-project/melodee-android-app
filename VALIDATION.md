@@ -1,6 +1,6 @@
 # Melodee Android — Validation
 
-**Last validated:** 2026-12-09 (metadata-display and stats audits; the full migration run is 2026-12-06)
+**Last validated:** 2026-12-11 (dependency upgrade sweep, OpenAPI 1.6.0 reliability review and metadata audits; the full migration run is 2026-12-06)
 **Authoritative for:** checks actually executed. A feature description elsewhere is not evidence.
 
 ## 0. Evidence honesty
@@ -980,3 +980,156 @@ refreshed.
 The player remains scrollable at this screen height; transport controls sit below the artwork,
 title, actions, rating and seek bar. No live reset of the malformed catalog title was possible
 from the app.
+
+## 23. Review-fix unit coverage (2026-12-11)
+
+Targeted corrections for shuffled prefetch ordering, phone `QueueContext` transport,
+stream `401` recovery, Now Playing favorite state, play-transition reporting and
+Library-tab selection.
+
+### 23.1 Checks
+
+| Check | Result |
+|---|---|
+| `./gradlew :core:test :app:testDebugUnitTest` | **PASS** — `BUILD SUCCESSFUL`; 53 core + 102 app unit tests, 0 failures/errors/skips |
+| `./gradlew :app:lintDebug` | **PASS** — `BUILD SUCCESSFUL`; no lint errors |
+
+The test runs used a workspace `GRADLE_USER_HOME` and a sandbox-only Gradle init script
+because the session home directory was read-only; neither is a repository change.
+
+### 23.2 New unit coverage
+
+| Area | Cases |
+|---|---|
+| `OrderedPrefetchQueueTest` | unshuffled media order; shuffled traversal order and translated current index; incomplete shuffled order rejected |
+| `QueueContextMediaItemTest` | album context round-trips through `MediaMetadata.extras`; resolution preserves playlist context; absent context defaults to `MANUAL`/`null` |
+| `MelodeeStreamDataSourceTest` | device `401` → `REAUTHENTICATION_REQUIRED` with no retry; session `401` rotates once and retries with the new bearer; `403` neither rotates nor retries; `416` still reports an asset change |
+| `FavoriteStateTest` | Now Playing heart uses authoritative `Track.favorite`; in-place unfavorite updates favorites and all loaded summaries without clearing detail selections; in-place favorite inserts the track |
+| `PlaybackFinishTimingTest` | an already-advanced player is not sampled for the finished track; the finish event keeps the tracker-owned track id |
+| `LibraryNavigationTest` | album/playlist/artist detail routes keep Library selected; unrelated destinations do not |
+
+These are JVM unit tests with a Robolectric Android runtime for Media3/`Bundle` and
+`DataSpec` contracts. They do not qualify live streaming, a vehicle, DHU, endurance or a
+production server.
+
+## 24. Reliability and OpenAPI 1.6.0 adoption (2026-12-11)
+
+### 24.1 Implemented corrections
+
+| Area | Change |
+|---|---|
+| `LiveMusicCatalog` | The eight browse caches are now bounded, access-ordered `LinkedHashMap` LRUs (2,000 tracks; 500 albums/artists/playlists; 100 album/playlist track lists; 64 node/search chains). All cache reads and mutations, including scope resets in `context()`, are under `synchronized(this)`. |
+| `PlayReporter` | `flush()` is guarded by a `Mutex` so concurrent callers cannot replay one outbox row or double-increment attempts. Rows with `attempts > 0` now respect 30 s, 60 s, 120 s, 240 s and 480 s exponential backoff based on `lastAttemptAtMillis`. |
+| `Media3TrackDownloader` | The prefetch byte ceiling now applies when `requestLength == C.LENGTH_UNSET` by checking cumulative cached bytes as well as the declared length. |
+| Artist relationships | `ArtistRelationshipDto`/`ArtistRelationshipListDto`, `MelodeeApi.artistRelationships`, `ArtistRelationship`, mapper, catalog method, `LibraryUiState.selectedArtistRelationships`, artist-screen section and related-artist navigation. Catalog treats HTTP 404 as `emptyList()`. |
+| Random tracks | `MelodeeApi.randomTracks` with `limit` and `excludeDisliked`, catalog `randomTracks`, `PlayerViewModel.playRandomTracks` using `QueueContext.RADIO`, and the Home "Shuffle mix" action. |
+
+### 24.2 Unit coverage added or extended
+
+| Test | Cases |
+|---|---|
+| `MelodeeApiTest` | artist-relationship list parsing and path/credential; `tracks/random?limit=7&excludeDisliked=false` query and response parsing |
+| `LiveMusicCatalogTest` | relationship mapping; 404 → empty list; random request query and Track summarization; all eight caches have the documented capacity and evict the oldest entry; access refreshes LRU recency |
+| `LiveCatalogMapperTest` | relationship fallback label, target artist, retirement/ended flags and years |
+| `PlayReporterTest` | premature retry skipped at 29,999 ms and sent at 30,000 ms; second failure waits 60 s; concurrent flushes issue one request and one attempt |
+| `Media3TrackDownloaderTest` | unknown length bounded by cached bytes; known length bounded by request length |
+
+### 24.3 Gate results
+
+The sandbox makes `$HOME` read-only for test processes. The first run of the requested
+command reached the Robolectric runner and failed only because it tried to create
+`/home/steven/.robolectric-download-lock`. The repository was not changed for this
+environment constraint; the final run redirected the test JVM home and Maven cache to the
+writable `/home/steven/.gradle` area.
+
+```bash
+GRADLE_USER_HOME=/home/steven/.gradle \
+JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk \
+JAVA_TOOL_OPTIONS='-Duser.home=/home/steven/.gradle -Dmaven.repo.local=/home/steven/.gradle/robolectric-m2' \
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug
+```
+
+| Gate | Result |
+|---|---|
+| `:core:test` | **PASS** — task up-to-date in the gate run; forced re-run below executed **53/53**, 0 failures/errors/skips |
+| `:app:testDebugUnitTest` | **PASS** — **115/115** executed, 0 failures/errors/skips |
+| `:app:lintDebug` | **PASS** — 0 errors, 34 warnings; no new lint errors introduced |
+| Overall | `BUILD SUCCESSFUL in 55s`, 47 actionable tasks (13 executed, 34 up-to-date) |
+| Extra compile check | `:app:compileDebugAndroidTestKotlin` **PASS** — instrumentation sources compile against the extended `MusicCatalog` interface (test APK not run) |
+
+A separate `:core:test :app:testDebugUnitTest --rerun-tasks` run executed all 168 tests
+without cache (`BUILD SUCCESSFUL in 43s`; 53 core + 115 app, 0 failures/errors/skips).
+
+These are JVM unit tests with a Robolectric runtime for the Media3 tests where required.
+They do not qualify live-server behavior, Android Auto, a vehicle or endurance. The two
+new endpoints were exercised against MockWebServer only; no live 1.6.0 server or live
+relationship/random-selection data was verified in this session.
+
+## 25. Runtime and test dependency upgrade (2026-12-11)
+
+### 25.1 Scope and selections
+
+AGP lint advisories prompted a stable-only dependency sweep. The ADR-0010 build
+baseline was not changed: AGP 9.5.3, Gradle 9.6.1, Kotlin 2.4.21, KSP 2.3.14,
+compileSdk/targetSdk 36 and minSdk 29 remain pinned. A trial with the requested
+newest targets failed `:app:checkDebugAarMetadata` with **23** compileSdk 37
+issues covering Navigation 2.10.2, Coil 3.6.3, Compose 1.13.1/Material3 1.5.0
+transitives, core 1.19.1, Lifecycle 2.11.1 and `okhttp-android` 5.5.1. The
+compatible set below was then re-checked successfully on compileSdk 36.
+
+| Catalog key | Before | Selected | Notes |
+|---|---|---|---|
+| `compose-bom` | 2025.10.01 | **2026.06.01** | Newest stable BOM whose artifacts compile on compileSdk 36. BOM 2026.06.01 resolves Compose UI/foundation/animation 1.11.4 (`minCompileSdk=35`) and Material3 1.4.0. The requested 2026.12.00 resolves Compose UI 1.13.1 (`minCompileSdk=37`); BOM 2026.08.00 and newer already require 37. |
+| `activity` | 1.11.0 | **1.13.0** | `activity`/`activity-compose` 1.13.0 require `minCompileSdk=36`. |
+| `lifecycle` | 2.10.0 | **2.10.0** | Held. `lifecycle-runtime-compose` 2.11.0/2.11.1 requires `minCompileSdk=37`; 2.10.0 is the newest 2.10.x stable. |
+| `navigation` | 2.9.5 | **2.9.8** | Held back from 2.10.2. `navigation-compose` 2.10.0–2.10.2 require `minCompileSdk=37`; 2.9.8 is the newest 2.9.x stable (`minCompileSdk=35`). |
+| `core-ktx` | 1.17.0 | **1.18.0** | Held back from 1.19.1. 1.19.0/1.19.1 require `minCompileSdk=37`; 1.18.0 requires 36. |
+| `media3` | 1.8.0 | **1.11.1** | `media3-exoplayer`/`media3-session` 1.11.1 require `minCompileSdk=36`. |
+| `coroutines` | 1.10.2 | **1.11.0** | Latest stable. |
+| `room` | 2.8.3 | **2.8.5** | `room-runtime` 2.8.5 requires `minCompileSdk=34`; schemas unchanged. |
+| `datastore` | 1.1.7 | **1.3.0** | `datastore-preferences` 1.3.0 requires `minCompileSdk=34`. |
+| `okhttp` | 5.4.0 | **5.4.0** | Held. `okhttp-android` 5.5.0/5.5.1 require `minCompileSdk=37`; 5.4.0 requires 36. |
+| `coil` | 3.5.0 | **3.5.0** | Held. `coil-compose-android` 3.6.0–3.6.3 (and 3.7.0) require `minCompileSdk=37`; 3.5.0 requires 36. |
+| `robolectric` | 4.16.1 | **4.18.1** | Latest stable; JVM test runtime only. |
+
+Other catalog entries were checked against Maven metadata and were already at
+their newest stable versions: `junit` 4.13.2, `androidx-test-ext` 1.3.0,
+`androidx-test-runner` 1.7.0, `espresso` 3.7.0 and `serialization` 1.13.0.
+
+### 25.2 Code and schema effects
+
+- Media3 1.11 added `MediaSession.Callback.onPlaybackResumption(session, controller, isForPlayback)` and deprecated the two-argument overload. `PlaybackService` now overrides the three-argument overload and runs the same full-queue restoration for both metadata-only (`isForPlayback = false`) and playback requests. No queue, persistence or resumption behavior changed.
+- Room 2.8.5 KSP generation produced no changes under `app/schemas/org.melodee.android.data.PlaybackDatabase/`; `git status --short app/schemas` and `git diff --stat app/schemas` are empty. No migration or destructive fallback was added.
+- No Android manifest, player/session ownership, cache/auth policy or Android Auto declaration changed.
+
+### 25.3 Verification
+
+Command, exactly as requested:
+
+```bash
+GRADLE_USER_HOME=/home/steven/.gradle \
+JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk \
+JAVA_TOOL_OPTIONS='-Duser.home=/home/steven/.gradle -Dmaven.repo.local=/home/steven/.gradle/robolectric-m2' \
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+```
+
+| Gate | Result |
+|---|---|
+| `:app:checkDebugAarMetadata` / `:app:checkReleaseAarMetadata` | **PASS** — both variants accepted on compileSdk 36 after holding the six compileSdk-37 dependencies |
+| `:core:test` | **PASS** — 53 tests, 0 failures/errors/skips |
+| `:app:testDebugUnitTest` | **PASS** — 115 tests, 0 failures/errors/skips |
+| `:app:lintDebug` | **PASS** — 0 errors, 22 warnings (`abortOnError` satisfied) |
+| `:app:assembleDebug` | **PASS** — `app/build/outputs/apk/debug/app-debug.apk` (118,587,349 bytes) |
+| `:app:assembleRelease` | **PASS** — minified `app/build/outputs/apk/release/app-release-unsigned.apk` (5,671,181 bytes) via R8 |
+| `:app:compileDebugAndroidTestKotlin` | **PASS** — instrumentation sources compiled; test APK 2,925,800 bytes |
+| Overall | `BUILD SUCCESSFUL in 2m 28s`; 125 actionable tasks (76 executed, 4 from cache, 45 up-to-date) |
+
+The 22 remaining lint warnings are 7 `VectorRaster` (pre-existing Auto icons), 7
+`NewerVersionAvailable` (Kotlin 2.5.0 and the held OkHttp/Coil releases), 6
+`GradleDependency` (compileSdk 37 plus the held Compose/Lifecycle/Navigation/core
+releases), 1 `OldTargetApi` (targetSdk 36 baseline) and 1
+`AndroidGradlePluginVersion` (Gradle 9.9.3 advisory). The dependency advisories
+for held modules are the deliberate compileSdk 36 compatibility pins above.
+
+These are JVM/Robolectric and build gates. No live server, DHU, vehicle or
+endurance qualification was performed in this dependency-only change.
