@@ -17,18 +17,26 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
 import org.melodee.android.live.api.MelodeeApi
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.auth.AccountMetadataStore
 import org.melodee.android.live.auth.CredentialMetadata
 import org.melodee.android.live.auth.LiveAccount
 import org.melodee.android.live.auth.LiveSessionManager
+import org.melodee.android.model.Artwork
+import org.melodee.android.model.Playlist
+import org.melodee.android.model.isDynamicPlaylist
 import org.melodee.core.auth.AccountScope
 import org.melodee.core.auth.Credential
 import org.melodee.core.auth.CredentialKind
 import org.melodee.core.auth.SessionStore
 import org.melodee.core.auth.StoredCredential
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class LiveMusicCatalogTest {
     private lateinit var server: MockWebServer
     private lateinit var scope: CoroutineScope
@@ -121,6 +129,103 @@ class LiveMusicCatalogTest {
         assertTrue(request.path!!.contains("excludeDisliked=true"))
         assertEquals("track-1", tracks.single().id)
         assertEquals(198_000, tracks.single().durationMs)
+    }
+
+    @Test fun `public catalog dynamic playlists are mapped with kind and zero entry count`() = runTest {
+        server.enqueue(
+            json(
+                """
+                {"items":[
+                  {"id":"playlist-dynamic","ownerId":"owner-1","title":"Fresh Finds",
+                   "kind":"dynamic","visibility":"public","entryCount":0,"owned":false,"revision":4},
+                  {"id":"playlist-static","ownerId":"owner-1","title":"Road Mix",
+                   "kind":"static","visibility":"private","entryCount":4,"owned":true,"revision":2}
+                ],"nextCursor":null}
+                """,
+            ),
+        )
+
+        val page = catalog.playlists()
+
+        val request = server.takeRequest()
+        assertTrue(request.path!!.startsWith("/api/v1/playlists?"))
+        assertEquals(2, page.items.size)
+        val dynamic = page.items.first { it.id == "playlist-dynamic" }
+        assertEquals("dynamic", dynamic.kind)
+        assertEquals(0, dynamic.entryCount)
+        assertEquals("public", dynamic.visibility)
+        assertTrue(dynamic.isDynamicPlaylist())
+        assertFalse(page.items.first { it.id == "playlist-static" }.isDynamicPlaylist())
+    }
+
+    @Test fun `dynamic playlist tracks re-evaluate on every call while static tracks stay cached`() = runTest {
+        // Two dynamic evaluations: the second open must issue its own server read and
+        // use the newly evaluated membership, not the first cached list.
+        server.enqueue(
+            json(
+                """
+                {"id":"playlist-dynamic","title":"Fresh Finds","kind":"dynamic",
+                 "visibility":"public","entryCount":0,
+                 "entries":[],
+                 "evaluated":{"items":[{"id":"track-1","title":"First"},{"id":"track-2","title":"Second"}]}}
+                """,
+            ),
+        )
+        val first = catalog.playlistTracks("playlist-dynamic")
+        server.enqueue(
+            json(
+                """
+                {"id":"playlist-dynamic","title":"Fresh Finds","kind":"dynamic",
+                 "visibility":"public","entryCount":0,
+                 "entries":[],
+                 "evaluated":{"items":[{"id":"track-3","title":"Third"}]}}
+                """,
+            ),
+        )
+        val second = catalog.playlistTracks("playlist-dynamic")
+
+        assertEquals(listOf("track-1", "track-2"), first.map { it.id })
+        assertEquals(listOf("track-3"), second.map { it.id })
+        assertEquals(2, server.requestCount)
+        assertEquals("/api/v1/playlists/playlist-dynamic?limit=100", server.takeRequest().path)
+        assertEquals("/api/v1/playlists/playlist-dynamic?limit=100", server.takeRequest().path)
+
+        // A static playlist has stored entries and remains a cached first read.
+        server.enqueue(
+            json(
+                """
+                {"id":"playlist-static","title":"Road Mix","kind":"static",
+                 "visibility":"private","entryCount":2,
+                 "entries":[
+                   {"id":"entry-1","trackId":"track-a","title":"Alpha","position":1,"available":true},
+                   {"id":"entry-2","trackId":"track-b","title":"Beta","position":2,"available":true}
+                 ]}
+                """,
+            ),
+        )
+        val staticFirst = catalog.playlistTracks("playlist-static")
+        val staticSecond = catalog.playlistTracks("playlist-static")
+
+        assertEquals(listOf("track-a", "track-b"), staticFirst.map { it.id })
+        assertEquals(staticFirst, staticSecond)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun `dynamic playlist browse nodes report a dynamic label instead of zero songs`() {
+        val dynamic = Playlist(
+            id = "playlist-dynamic", title = "Fresh Finds", description = null,
+            artwork = Artwork.Local(0), entryCount = 0, kind = "dynamic",
+            visibility = "public", owned = false, revision = 1,
+        )
+        val described = dynamic.copy(description = "Fresh every morning")
+        val static = dynamic.copy(
+            id = "playlist-static", title = "Road Mix", kind = "static",
+            visibility = "private", entryCount = 4, description = null,
+        )
+
+        assertEquals("Dynamic playlist", catalog.playlistNode(dynamic).mediaMetadata.subtitle.toString())
+        assertEquals("Fresh every morning", catalog.playlistNode(described).mediaMetadata.subtitle.toString())
+        assertEquals("4 songs", catalog.playlistNode(static).mediaMetadata.subtitle.toString())
     }
 
     @Test fun `catalog caches are bounded LRU maps with the documented capacities`() {

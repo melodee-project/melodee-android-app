@@ -15,7 +15,7 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, Home “Shuffle mix” random selection; entity-appropriate metadata (a Track summary never masquerades as an artist or release); Home “At a glance” catalog/listening/library counters with explicit refresh | Accessibility/performance audit and final visual review |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, Home “Shuffle mix” random selection; entity-appropriate metadata (a Track summary never masquerades as an artist or release); Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home with dynamic-playlist labels | Accessibility/performance audit and final visual review |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache, including an unknown-content-length byte ceiling | Real disk-full/large-FLAC/throughput/eviction measurements |
@@ -74,7 +74,7 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 | 0 Baseline | Complete | Repository revisions and pre-change validation recorded in [VALIDATION.md](VALIDATION.md). |
 | 1 Contract audit | Complete for the committed contract | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests. Twelve documentation discrepancies are recorded in [docs/api/README.md](docs/api/README.md). |
 | 2 Auth and networking | Device authorization implemented; live grant exercised; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. A real device grant was completed on the local dev stack (2026-12-05). Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Every deployment must register the client id.** |
-| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks summaries display only API-provided fields; detail metadata already known from a release/credit response is carried forward without per-row N+1 hydration. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. The 1.6.0 additions load `/artists/{id}/relationships` on the artist screen (404 is empty) and `/tracks/random` for the Home shuffle mix. |
+| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Library/Home targeted playlist refresh appears without a process restart, dynamic playlists show a dynamic label rather than `0 songs`, and dynamic membership is re-evaluated on each open. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks summaries display only API-provided fields; detail metadata already known from a release/credit response is carried forward without per-row N+1 hydration. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. The 1.6.0 additions load `/artists/{id}/relationships` on the artist screen (404 is empty) and `/tracks/random` for the Home shuffle mix. |
 | 4 Playback and streams | Implemented; live playback verified on a physical phone | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. A live 400 caused by sending `asset=preferred` was found and fixed; codec matrix and endurance remain unqualified. |
 | 5 Prefetch | Planner + executor implemented | Shared cache and data source, hard byte ceiling, current-first, bounded forward window, no backward backfill. Real throughput/disk measurements remain. |
 | 6 Android Auto | Live hierarchy and cursor bridge implemented; DHU verified on Pixel 9 Pro XL | Same service/session; page-number bridging without whole-library fetch. A real Auto 18.1 install on a Pixel 9 Pro XL projected to DHU 2.0 and was browsed, searched and played. An Auto queue-expansion race was found and fixed; physical-vehicle qualification remains. |
@@ -191,6 +191,40 @@ Two additive OpenAPI 1.6.0 operations are now part of the live catalog:
   `excludeDisliked=true`, then starts the result with `QueueContext.RADIO`. An empty
   selection or a `404`/unavailable response produces a short message rather than an empty
   queue.
+
+### 6.4 Playlist refresh and dynamic evaluation
+
+`GET /api/v1/playlists` returns personal playlists and public catalog dynamic playlists
+(`kind = "dynamic"`, `visibility = "public"`, `entryCount = 0`), but a library reload used
+to run only at sign-in or from an error retry. A playlist created while the process was
+alive therefore stayed invisible until relaunch. The playlist surface now behaves as
+follows:
+
+- `PlayerViewModel.refreshPlaylists()` is a targeted first-page read. It cancels a prior
+  targeted refresh, takes a monotonic generation token, resets `playlistPager` for the new
+  page chain, and writes the result only while that token is current. It updates both
+  `playlists` and `home.playlists`; the previous rows and the rest of the library remain
+  intact on failure, with the error surfaced through `CursorPageState.error`. A full
+  `refresh()` still performs the complete library reload.
+- `LibraryScreen` calls `refreshPlaylists()` when the listener switches to the
+  **Playlists** tab and exposes an explicit refresh control that targets the active tab.
+  Home exposes the same targeted playlist refresh, and its "Your playlists" row reads
+  `home.playlists`, so it stays in sync. Show-more results are ignored when their playlist
+  generation was superseded.
+- `playlistSubtitle(playlist)` is the shared label rule. Dynamic playlists prefer a
+  non-blank server description on Home tiles/Auto and otherwise say `Dynamic playlist`;
+  the compact Library row always says `Dynamic playlist`. Static playlists keep the
+  honest `countLabel(entryCount, "song")` text. The Home tile eyebrow reads
+  `DYNAMIC PLAYLIST` when applicable.
+- `LiveMusicCatalog.playlistTracks(id)` never serves or pins a dynamic playlist's
+  evaluated tracks in the in-memory cache, so a subsequent open performs a fresh server
+  evaluation (including random ordering). Static/concert playlists remain cached.
+  `playPlaylist(id)` reuses the evaluation already visible on the open detail screen
+  instead of evaluating a dynamic playlist a second time.
+
+Verification for this work is in [VALIDATION.md](VALIDATION.md) §26. It is
+MockWebServer/JVM unit evidence only; no live 1.6.0 server, phone, DHU or vehicle was
+exercised for these playlist changes.
 
 ## 7. Phase 4 — Streaming and recovery
 

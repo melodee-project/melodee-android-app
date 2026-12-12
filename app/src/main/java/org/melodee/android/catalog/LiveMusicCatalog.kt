@@ -48,6 +48,8 @@ import org.melodee.android.model.SearchResults
 import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
 import org.melodee.android.model.ListenerState
+import org.melodee.android.model.isDynamicPlaylist
+import org.melodee.android.model.playlistSubtitle
 import org.melodee.core.auth.AccountScope
 
 /**
@@ -582,14 +584,24 @@ class LiveMusicCatalog(
      * Static/concert playlists return their ordered entries in the detail response;
      * dynamic playlists are evaluated by the server with its own cursor. Entry order
      * and duplicate occurrences are preserved exactly.
+     *
+     * A dynamic playlist is deliberately never served from [playlistTracks] and never
+     * pinned there: its membership (and order, for random-ordered playlists) is a new
+     * server evaluation on every open. Static/concert playlists remain cached because
+     * their stored entry rows cannot change without a new revision.
      */
     override suspend fun playlistTracks(id: String): List<Track> {
-        synchronized(this) { playlistTracks[id] }?.let { return it }
+        val knownDynamic = knownPlaylist(id)?.isDynamicPlaylist() == true
+        if (knownDynamic) {
+            synchronized(this) { playlistTracks.remove(id) }
+        } else {
+            synchronized(this) { playlistTracks[id] }?.let { return it }
+        }
         val ctx = context()
         val detail = session.authorized { _, token -> api.playlist(ctx.origin, token, id) }
         val playlist = detail.toPlaylist(ctx.origin)
         rememberPlaylist(playlist)
-        val tracks: List<Track> = if (detail.kind == "dynamic") {
+        val tracks: List<Track> = if (playlist.isDynamicPlaylist()) {
             val items = detail.evaluated?.items.orEmpty()
             items.map { dto ->
                 dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
@@ -612,7 +624,11 @@ class LiveMusicCatalog(
             }
             resolved
         }
-        synchronized(this) { playlistTracks[id] = tracks }
+        if (playlist.isDynamicPlaylist()) {
+            synchronized(this) { playlistTracks.remove(id) }
+        } else {
+            synchronized(this) { playlistTracks[id] = tracks }
+        }
         return tracks
     }
 
@@ -958,10 +974,9 @@ class LiveMusicCatalog(
         (artist.artwork as? Artwork.Remote)?.url,
     )
 
-    private fun playlistNode(playlist: Playlist): MediaItem = node(
+    internal fun playlistNode(playlist: Playlist): MediaItem = node(
         PLAYLIST_PREFIX + playlist.id, playlist.title,
-        playlist.description
-            ?: (if (playlist.entryCount == 1) "1 song" else "${playlist.entryCount} songs"),
+        playlistSubtitle(playlist),
         (playlist.artwork as? Artwork.Remote)?.url,
     )
 

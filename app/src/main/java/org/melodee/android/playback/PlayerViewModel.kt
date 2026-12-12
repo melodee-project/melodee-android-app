@@ -147,9 +147,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var searchJob: Job? = null
     private var selectionJob: Job? = null
     private var signInJob: Job? = null
+    private var playlistRefreshJob: Job? = null
     private val signInCancelled = AtomicBoolean(false)
     private var searchGeneration = 0L
     private var statsGeneration = 0L
+    private val playlistRefreshes = PlaylistRefreshGeneration()
 
     private val albumPager = CursorPager<Album> { cursor ->
         activeCatalog.albums(cursor, PAGE_SIZE).asCursorPage()
@@ -239,7 +241,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun reloadLibrary() {
         libraryJob?.cancel()
         statsJob?.cancel()
+        playlistRefreshJob?.cancel()
         statsGeneration++
+        val playlistGeneration = playlistRefreshes.next()
+        playlistPager.begin(playlistGeneration)
         libraryJob = viewModelScope.launch {
             mutableLibrary.value = mutableLibrary.value.copy(
                 loading = true, error = null, selectedAlbum = null, selectedPlaylist = null,
@@ -259,7 +264,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val generation = System.nanoTime()
                 albumPager.begin(generation)
                 artistPager.begin(generation)
-                playlistPager.begin(generation)
                 trackPager.begin(generation)
                 favoritePager.begin(generation)
                 favoriteArtistPager.begin(generation)
@@ -278,7 +282,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 refreshStats()
                 firstPage(albumPager) { mutableLibrary.value = mutableLibrary.value.copy(albums = it) }
                 firstPage(artistPager) { mutableLibrary.value = mutableLibrary.value.copy(artists = it) }
-                firstPage(playlistPager) { mutableLibrary.value = mutableLibrary.value.copy(playlists = it) }
+                loadPlaylistsPage(playlistGeneration)
                 firstPage(trackPager) { mutableLibrary.value = mutableLibrary.value.copy(tracks = it) }
                 firstPage(favoritePager) { mutableLibrary.value = mutableLibrary.value.copy(favorites = it) }
                 firstPage(favoriteArtistPager) {
@@ -289,6 +293,51 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     loading = false, authChecked = true, error = libraryError(error),
                 )
             }
+        }
+    }
+
+    /**
+     * Refresh only the playlist first page and sync Home's playlist strip.
+     *
+     * This is intentionally narrower than [refresh] so opening the Playlists tab or
+     * tapping refresh cannot reset the rest of the loaded library. A generation token
+     * plus cancellation means only the newest request may update state; a failure
+     * keeps the previous playlist rows visible and reports the error.
+     */
+    fun refreshPlaylists() {
+        if (!mutableLibrary.value.signedIn) return
+        val generation = playlistRefreshes.next()
+        playlistRefreshJob?.cancel()
+        playlistPager.begin(generation)
+        mutableLibrary.value = mutableLibrary.value.playlistRefreshStarted(generation)
+        playlistRefreshJob = viewModelScope.launch { loadPlaylistsPage(generation) }
+    }
+
+    private suspend fun loadPlaylistsPage(generation: Long) {
+        if (!playlistRefreshes.isCurrent(generation)) return
+        mutableLibrary.value = mutableLibrary.value.playlistRefreshStarted(generation)
+        try {
+            // Fetch directly rather than through CursorPager.first(): the pager is
+            // reset for the new generation so Show more starts from this page, but a
+            // direct read keeps this path independent of any other pager load.
+            val page = activeCatalog.playlists(null, PAGE_SIZE)
+            if (!playlistRefreshes.isCurrent(generation)) return
+            mutableLibrary.value = mutableLibrary.value.withRefreshedPlaylists(
+                generation = generation,
+                activeGeneration = playlistRefreshes.current,
+                items = page.items,
+                nextCursor = page.nextCursor,
+                endReached = page.nextCursor == null,
+            ) ?: return
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!playlistRefreshes.isCurrent(generation)) return
+            mutableLibrary.value = mutableLibrary.value.withPlaylistRefreshFailure(
+                generation = generation,
+                activeGeneration = playlistRefreshes.current,
+                message = libraryError(error),
+            ) ?: return
         }
     }
 
@@ -351,12 +400,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         state: CursorPageState<T>,
         apply: (CursorPageState<T>) -> Unit,
         keyOf: ((T) -> String)?,
+        isCurrent: () -> Boolean = { true },
     ) {
         if (state.loading || state.loadingMore || state.endReached || state.nextCursor == null) return
+        if (!isCurrent()) return
         viewModelScope.launch {
+            if (!isCurrent()) return@launch
             apply(state.copy(loadingMore = true, error = null))
             when (val result = pager.more(state.nextCursor)) {
-                is CursorPager.LoadResult.Loaded -> apply(
+                is CursorPager.LoadResult.Loaded -> if (isCurrent()) apply(
                     state.copy(
                         items = CursorPager.append(state.items, result.items, keyOf),
                         nextCursor = result.nextCursor,
@@ -364,10 +416,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         loadingMore = false,
                     ),
                 )
-                is CursorPager.LoadResult.Failed -> apply(
+                is CursorPager.LoadResult.Failed -> if (isCurrent()) apply(
                     state.copy(loadingMore = false, error = libraryError(result.error)),
                 )
-                else -> apply(state.copy(loadingMore = false))
+                else -> if (isCurrent()) apply(state.copy(loadingMore = false))
             }
         }
     }
@@ -380,9 +432,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         mutableLibrary.value = mutableLibrary.value.copy(artists = it)
     }, Artist::id)
 
-    fun loadMorePlaylists() = more(playlistPager, mutableLibrary.value.playlists, {
-        mutableLibrary.value = mutableLibrary.value.copy(playlists = it)
-    }, Playlist::id)
+    fun loadMorePlaylists() {
+        val generation = mutableLibrary.value.playlists.generation
+        if (!playlistRefreshes.isCurrent(generation)) return
+        more(playlistPager, mutableLibrary.value.playlists, {
+            mutableLibrary.value = mutableLibrary.value.copy(playlists = it)
+        }, Playlist::id, isCurrent = { playlistRefreshes.isCurrent(generation) })
+    }
 
     fun loadMoreTracks() = more(trackPager, mutableLibrary.value.tracks, {
         mutableLibrary.value = mutableLibrary.value.copy(tracks = it)
@@ -465,7 +521,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playPlaylist(id: String) = viewModelScope.launch {
-        val tracks = runCatching { activeCatalog.playlistTracks(id) }.getOrElse { emptyList() }
+        // A dynamic playlist is evaluated once when it opens. Reuse that exact
+        // evaluation for "Play playlist" so a random-ordered list cannot silently
+        // change between the visible detail and the started queue.
+        val loaded = mutableLibrary.value
+        val tracks = loaded.playlistTracksForPlayback(id)
+            ?: runCatching { activeCatalog.playlistTracks(id) }.getOrElse { emptyList() }
         if (tracks.isNotEmpty()) play(tracks, 0, QueueContext.PLAYLIST, id)
     }
 

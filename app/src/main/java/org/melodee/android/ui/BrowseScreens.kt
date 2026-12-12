@@ -35,6 +35,8 @@ import org.melodee.android.model.ListeningStats
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.Track
 import org.melodee.android.model.UserStateSummary
+import org.melodee.android.model.isDynamicPlaylist
+import org.melodee.android.model.playlistSubtitle
 import org.melodee.android.playback.LibraryUiState
 import org.melodee.android.playback.PlaybackUiState
 import org.melodee.android.playback.PlayerViewModel
@@ -74,6 +76,16 @@ fun HomeScreen(
                         library.accountName.orEmpty().ifBlank { "Connected" },
                         style = MaterialTheme.typography.labelSmall, color = Muted,
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    )
+                }
+                IconButton(
+                    onClick = vm::refreshPlaylists,
+                    enabled = library.signedIn && !library.playlists.loading,
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        "Refresh playlists",
+                        tint = if (library.signedIn && !library.playlists.loading) Accent else Muted,
                     )
                 }
                 IconButton(onClick = onSettings) {
@@ -371,10 +383,13 @@ private fun PlaylistTile(
     ) {
         Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White.copy(alpha = .12f), modifier = Modifier.size(72.dp))
         Column {
-            Text("PLAYLIST", color = Color.White.copy(alpha = .7f), fontSize = 9.sp, letterSpacing = 1.sp)
+            Text(
+                if (playlist.isDynamicPlaylist()) "DYNAMIC PLAYLIST" else "PLAYLIST",
+                color = Color.White.copy(alpha = .7f), fontSize = 9.sp, letterSpacing = 1.sp,
+            )
             Text(playlist.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-            Text(playlist.description?.takeIf { it.isNotBlank() } ?: countLabel(playlist.entryCount, "song"),
+            Text(playlistSubtitle(playlist),
                 color = Color.White.copy(alpha = .7f), fontSize = 11.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
@@ -520,8 +535,41 @@ fun LibraryScreen(
 ) {
     var selected by rememberSaveable { mutableStateOf("Albums") }
     val favorites = library.favorites
+    // Every switch onto Playlists performs one targeted server read so playlists
+    // created while the app is alive appear without a process restart. The ViewModel
+    // cancels superseded refreshes and guards state with a generation token.
+    LaunchedEffect(selected) {
+        if (selected == "Playlists" && library.signedIn && !library.loading) {
+            vm.refreshPlaylists()
+        }
+    }
+    val activeTabLoading = when (selected) {
+        "Albums" -> library.albums.loading
+        "Artists" -> library.artists.loading
+        "Playlists" -> library.playlists.loading
+        "Favorites" -> library.favorites.loading || library.favoriteArtists.loading
+        else -> library.tracks.loading
+    }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { PageHeader("Your Library", "Your Melodee collection.") }
+        item {
+            PageHeader(
+                "Your Library", "Your Melodee collection.",
+                action = {
+                    IconButton(
+                        onClick = {
+                            if (selected == "Playlists") vm.refreshPlaylists() else vm.refresh()
+                        },
+                        enabled = !library.loading && !activeTabLoading,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            if (selected == "Playlists") "Refresh playlists" else "Refresh library",
+                            tint = if (!library.loading && !activeTabLoading) Accent else Muted,
+                        )
+                    }
+                },
+            )
+        }
         item {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
@@ -592,10 +640,11 @@ fun LibraryScreen(
                 if (playlists.items.isEmpty() && !playlists.loading) {
                     item { EmptyPanel("No playlists yet", "Create a playlist on your Melodee server to see it here.") }
                 }
-                playlists.error?.let { item { ErrorPanel(it, vm::refresh) } }
+                playlists.error?.let { item { ErrorPanel(it, vm::refreshPlaylists) } }
                 items(playlists.items, key = { it.id }) { playlist ->
                     SettingRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist.title,
-                        countLabel(playlist.entryCount, "song"), { onPlaylist(playlist.id) },
+                        playlistSubtitle(playlist, preferDescription = false),
+                        { onPlaylist(playlist.id) },
                         trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
                 }
                 if (playlists.hasMore()) item { ShowMoreRow(playlists.loadingMore, vm::loadMorePlaylists) }

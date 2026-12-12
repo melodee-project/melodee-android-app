@@ -1133,3 +1133,78 @@ for held modules are the deliberate compileSdk 36 compatibility pins above.
 
 These are JVM/Robolectric and build gates. No live server, DHU, vehicle or
 endurance qualification was performed in this dependency-only change.
+
+## 26. Playlist refresh and dynamic-playlist presentation (2026-12-11)
+
+### 26.1 Scope
+
+The server already lists personal and public catalog dynamic playlists from
+`GET /api/v1/playlists`. This change makes newly created server playlists visible
+without killing the app, gives dynamic playlists an honest label instead of
+`0 songs`, and re-evaluates dynamic membership when a playlist is opened.
+
+| Area | Change |
+|---|---|
+| Targeted refresh | `PlayerViewModel.refreshPlaylists()` cancels the prior targeted request, takes a monotonic generation token, resets `playlistPager`, reads the first `GET /api/v1/playlists` page, and updates `playlists` plus `home.playlists`. A failure keeps the previous rows and reports `CursorPageState.error`; a superseded result is discarded. Full `refresh()` is unchanged. |
+| Navigation/UI | `LibraryScreen` refreshes when the listener switches to the **Playlists** tab and has an explicit refresh control for the active tab. Home has a targeted playlist refresh control. Show-more results are generation-guarded. |
+| Labels | Shared `isDynamicPlaylist()` / `playlistSubtitle()` helpers are used by the Library row, Home tile and Android Auto `playlistNode`. Dynamic playlists show a non-blank description on Home/Auto or `Dynamic playlist`; the Library row shows `Dynamic playlist`; static playlists keep `N songs`. Home tiles add a `DYNAMIC PLAYLIST` eyebrow. |
+| Evaluation | `LiveMusicCatalog.playlistTracks(id)` no longer serves or pins dynamic playlist tracks in the in-memory `playlistTracks` LRU, so each open re-evaluates server membership (including random order). Static/concert playlists stay cached. `playPlaylist(id)` reuses the already-visible detail evaluation for the same playlist. |
+
+No ADR change was required: the work stays inside the existing streaming-only,
+one-session, cursor-paged catalog and account-generation boundaries.
+
+### 26.2 Unit coverage added
+
+| Test | Cases |
+|---|---|
+| `LiveMusicCatalogTest` | public dynamic playlist list mapping (`kind`, `visibility`, `entryCount = 0`); dynamic `playlistTracks` re-evaluates on a second call while a static playlist is fetched once and cached; `playlistNode` returns `Dynamic playlist`, a dynamic description, and `4 songs` for a static playlist |
+| `PlaylistPresentationTest` | no `0 songs` for dynamic playlists; description preferred on tiles/Auto; blank description fallback; static `0/1/4 songs`; case-insensitive `dynamic` |
+| `PlaylistRefreshTest` | refresh updates `playlists` and `home.playlists` together; Home keeps at most 8; superseded generations are rejected; failure preserves the previous rows/cursor and the rest of the library; generation tokens accept only the newest refresh; playback reuses only the matching open-playlist evaluation |
+
+These tests exercise the refresh state/generation helpers used by
+`refreshPlaylists()`, not an instrumented `PlayerViewModel` or a live server.
+The tab-switch and refresh controls compile but were not exercised on a device in
+this pass.
+
+### 26.3 Final gate run
+
+Command, run from the repository root:
+
+```bash
+GRADLE_USER_HOME=/home/steven/.gradle \
+JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk \
+JAVA_TOOL_OPTIONS='-Duser.home=/home/steven/.gradle -Dmaven.repo.local=/home/steven/.gradle/robolectric-m2' \
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin --rerun-tasks
+```
+
+| Gate | Result |
+|---|---|
+| `:core:test` | **PASS** — 53 tests in 6 classes, 0 failures/errors/skips |
+| `:app:testDebugUnitTest` | **PASS** — 129 tests in 24 classes, 0 failures/errors/skips |
+| `:app:lintDebug` | **PASS** — 0 errors, 22 warnings (`abortOnError` satisfied; unchanged warning set) |
+| `:app:assembleDebug` | **PASS** — `app/build/outputs/apk/debug/app-debug.apk` (77,596,830 bytes) |
+| `:app:assembleRelease` | **PASS** — minified `app/build/outputs/apk/release/app-release-unsigned.apk` (5,671,185 bytes) via R8; `lintVitalRelease` green |
+| `:app:compileDebugAndroidTestKotlin` | **PASS** — instrumentation sources compiled; no instrumentation test was executed |
+| Overall | `BUILD SUCCESSFUL in 2m 4s`; 125 actionable tasks, all 125 executed |
+
+The test counts were regenerated from the JUnit XML (`core/build/test-results/test`
+and `app/build/test-results/testDebugUnitTest`), not transcribed from console output.
+
+An earlier non-clean invocation of the same Gradle test task ended with a Gradle
+worker `java.io.EOFException` before lint/build ran; the `--rerun-tasks` execution
+above then completed all suites successfully. That earlier failure produced no
+failing test case and is recorded here rather than hidden.
+
+### 26.4 Not run / limits
+
+| Check | Status |
+|---|---|
+| Live 1.6.0 server with a newly created playlist | **NOT RUN** — MockWebServer only |
+| Physical phone UI for tab switch, refresh, Home sync and labels | **NOT RUN** |
+| Android Auto/DHU browse of a dynamic playlist | **NOT RUN** — `playlistNode` is unit-tested, not host-qualified |
+| `:app:connectedDebugAndroidTest` | **NOT RUN** — instrumentation sources compiled only |
+| Vehicle, endurance and production deployment | **NOT RUN** |
+
+Consequently this evidence supports mapping, cache/label rules, refresh state
+handling and build/lint integrity; it does not qualify live-server playlist
+refresh, phone rendering or vehicle behaviour.
