@@ -22,13 +22,34 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- App Actions capability map for classic Assistant media voice requests. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+        <!--
+            Headless App Actions/Assistant fulfillment. App Actions can target only an
+            Activity, so this shim hands the search request to the one service-owned
+            player and finishes before onResume. It never owns a player or queue.
+        -->
+        <activity
+            android:name=".VoicePlayDispatchActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <!--
             Exported deliberately: MediaBrowser/MediaController clients (system media
-            controls, Android Auto, the notification) must bind to this service. Access
-            is restricted in PlaybackService.onConnect to the same UID, trusted
-            controllers and the media-notification controller; arbitrary external
-            controllers are rejected.
+            controls, Android Auto, the notification, voice assistants) must bind to
+            this service. Access is restricted in PlaybackService.onConnect to the same
+            UID, trusted controllers, the media-notification controller and named voice
+            assistant packages; arbitrary external controllers are rejected.
         -->
         <service
             android:name=".playback.PlaybackService"

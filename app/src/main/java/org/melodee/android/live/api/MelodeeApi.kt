@@ -308,6 +308,9 @@ class MelodeeApi(
         limit: Int,
         cursor: String? = null,
         query: String? = null,
+        artist: String? = null,
+        release: String? = null,
+        genre: String? = null,
         sort: String? = null,
         direction: String? = null,
     ): ListDto<TrackDto> = jsonResponse(
@@ -315,6 +318,9 @@ class MelodeeApi(
             addQueryParameter("limit", limit.toString())
             cursor?.let { addQueryParameter("cursor", it) }
             query?.takeIf { it.isNotBlank() }?.let { addQueryParameter("q", it) }
+            artist?.takeIf { it.isNotBlank() }?.let { addQueryParameter("artist", it) }
+            release?.takeIf { it.isNotBlank() }?.let { addQueryParameter("release", it) }
+            genre?.takeIf { it.isNotBlank() }?.let { addQueryParameter("genre", it) }
             sort?.let { addQueryParameter("sort", it) }
             direction?.let { addQueryParameter("direction", it) }
         },
@@ -337,11 +343,25 @@ class MelodeeApi(
         origin: ServerOrigin,
         accessToken: String,
         limit: Int = 25,
+        favoriteOnly: Boolean = false,
+        minRating: Int = 0,
+        ratingSource: String = "mine",
+        minCommunityRatingCount: Int = 1,
         excludeDisliked: Boolean = true,
+        excludeDislikedReleases: Boolean = true,
+        excludeDislikedArtists: Boolean = true,
     ): ListDto<TrackDto> = jsonResponse(
         authorizedGet(origin, accessToken, "api/v1/tracks/random") {
             addQueryParameter("limit", limit.toString())
+            if (favoriteOnly) addQueryParameter("favoriteOnly", "true")
+            if (minRating > 0) addQueryParameter("minRating", minRating.toString())
+            if (ratingSource != "mine") addQueryParameter("ratingSource", ratingSource)
+            if (minCommunityRatingCount != 1) {
+                addQueryParameter("minCommunityRatingCount", minCommunityRatingCount.toString())
+            }
             addQueryParameter("excludeDisliked", excludeDisliked.toString())
+            addQueryParameter("excludeDislikedReleases", excludeDislikedReleases.toString())
+            addQueryParameter("excludeDislikedArtists", excludeDislikedArtists.toString())
         },
         ListDto.serializer(TrackDto.serializer()),
     )
@@ -367,6 +387,23 @@ class MelodeeApi(
         SearchResponseDto.serializer(),
     )
 
+    /** Execute one read-only MQL query; results are canonical Track summaries. */
+    suspend fun mqlExecute(
+        origin: ServerOrigin,
+        accessToken: String,
+        query: String,
+        limit: Int = 100,
+    ): MqlExecutionDto {
+        val body = json.encodeToString(
+            MqlExecuteRequestDto(query = query, limit = limit.coerceIn(1, 100)),
+        )
+        return jsonResponse(
+            authorized(origin, accessToken, origin.api("api/v1/mql/execute"))
+                .post(body.toRequestBody(jsonMediaType)).build(),
+            MqlExecutionDto.serializer(),
+        )
+    }
+
     suspend fun favorites(
         origin: ServerOrigin,
         accessToken: String,
@@ -391,6 +428,19 @@ class MelodeeApi(
             cursor?.let { addQueryParameter("cursor", it) }
         },
         ListDto.serializer(ArtistDto.serializer()),
+    )
+
+    suspend fun favoriteReleases(
+        origin: ServerOrigin,
+        accessToken: String,
+        limit: Int,
+        cursor: String? = null,
+    ): ListDto<ReleaseDto> = jsonResponse(
+        authorizedGet(origin, accessToken, "api/v1/favorites/releases") {
+            addQueryParameter("limit", limit.toString())
+            cursor?.let { addQueryParameter("cursor", it) }
+        },
+        ListDto.serializer(ReleaseDto.serializer()),
     )
 
     suspend fun artistFavorite(
@@ -732,6 +782,39 @@ class MelodeeApi(
         },
         PlaylistDetailDto.serializer(),
     )
+
+    /** Create or append playlist entries idempotently (native contract 1.6.0). */
+    suspend fun importPlaylist(
+        origin: ServerOrigin,
+        accessToken: String,
+        request: PlaylistImportRequestDto,
+    ): PlaylistImportResultDto {
+        val body = json.encodeToString(request)
+        return jsonResponse(
+            authorized(origin, accessToken, origin.api("api/v1/playlists/import"))
+                .post(body.toRequestBody(jsonMediaType)).build(),
+            PlaylistImportResultDto.serializer(),
+        )
+    }
+
+    /** Append one occurrence to an existing playlist under a revision guard. */
+    suspend fun addPlaylistEntry(
+        origin: ServerOrigin,
+        accessToken: String,
+        playlistId: String,
+        revision: Long,
+        trackId: String,
+    ): PlaylistAddedEntryDto {
+        val body = json.encodeToString(PlaylistEntryCreateDto(revision = revision, trackId = trackId))
+        return jsonResponse(
+            authorized(
+                origin,
+                accessToken,
+                origin.api("api/v1/playlists/${playlistId.encoded()}/entries"),
+            ).post(body.toRequestBody(jsonMediaType)).build(),
+            PlaylistAddedEntryDto.serializer(),
+        )
+    }
 
     // -- Listener state -----------------------------------------------------
 

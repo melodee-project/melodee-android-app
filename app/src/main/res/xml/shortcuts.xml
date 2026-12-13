@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  App Actions capability map for voice playback.
+
+  The media session is the primary path: Android Auto and transport commands talk
+  to PlaybackService directly. This declaration adds the classic Assistant
+  "play <media> on Melodee" fulfillment, which can only target an Activity. The
+  dispatch Activity forwards the request to the same service-owned session.
+
+  Google's Gemini assistant does not read App Actions built-in intents; on a
+  Gemini-only phone this mapping is inert. See docs/ADR/0016 for the support
+  matrix and the App Functions alternative.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <capability android:name="actions.intent.PLAY_MEDIA">
+
+        <!-- Artist: "play Billy Joel on Melodee" -->
+        <intent
+            android:action="android.media.action.MEDIA_PLAY_FROM_SEARCH"
+            android:targetPackage="org.melodee.android"
+            android:targetClass="org.melodee.android.VoicePlayDispatchActivity">
+            <parameter
+                android:name="media.@type"
+                android:required="true"
+                android:value="MusicGroup" />
+            <parameter
+                android:name="media.name"
+                android:key="android.intent.extra.artist" />
+            <parameter
+                android:name="media.name"
+                android:key="query" />
+            <extra
+                android:name="android.intent.extra.focus"
+                android:value="vnd.android.cursor.item/artist" />
+        </intent>
+
+        <!-- Album: "play 52nd Street by Billy Joel on Melodee" -->
+        <intent
+            android:action="android.media.action.MEDIA_PLAY_FROM_SEARCH"
+            android:targetPackage="org.melodee.android"
+            android:targetClass="org.melodee.android.VoicePlayDispatchActivity">
+            <parameter
+                android:name="media.@type"
+                android:required="true"
+                android:value="MusicAlbum" />
+            <parameter
+                android:name="media.name"
+                android:key="android.intent.extra.album" />
+            <parameter
+                android:name="media.byArtist.name"
+                android:key="android.intent.extra.artist" />
+            <parameter
+                android:name="media.name"
+                android:key="query" />
+            <extra
+                android:name="android.intent.extra.focus"
+                android:value="vnd.android.cursor.item/album" />
+        </intent>
+
+        <!-- Song: "play Rosalinda's Eyes by Billy Joel on Melodee" -->
+        <intent
+            android:action="android.media.action.MEDIA_PLAY_FROM_SEARCH"
+            android:targetPackage="org.melodee.android"
+            android:targetClass="org.melodee.android.VoicePlayDispatchActivity">
+            <parameter
+                android:name="media.@type"
+                android:required="true"
+                android:value="MusicRecording" />
+            <parameter
+                android:name="media.name"
+                android:key="android.intent.extra.title" />
+            <parameter
+                android:name="media.byArtist.name"
+                android:key="android.intent.extra.artist" />
+            <parameter
+                android:name="media.name"
+                android:key="query" />
+            <extra
+                android:name="android.intent.extra.focus"
+                android:value="vnd.android.cursor.item/audio" />
+        </intent>
+
+        <!-- Playlist: "play my dinner playlist on Melodee" -->
+        <intent
+            android:action="android.media.action.MEDIA_PLAY_FROM_SEARCH"
+            android:targetPackage="org.melodee.android"
+            android:targetClass="org.melodee.android.VoicePlayDispatchActivity">
+            <parameter
+                android:name="media.@type"
+                android:required="true"
+                android:value="MusicPlaylist" />
+            <parameter
+                android:name="media.name"
+                android:key="android.intent.extra.playlist" />
+            <parameter
+                android:name="media.name"
+                android:key="query" />
+            <extra
+                android:name="android.intent.extra.focus"
+                android:value="vnd.android.cursor.item/playlist" />
+        </intent>
+
+        <!-- Unstructured fallback: any PLAY_MEDIA without a recognised media type. -->
+        <intent
+            android:action="android.media.action.MEDIA_PLAY_FROM_SEARCH"
+            android:targetPackage="org.melodee.android"
+            android:targetClass="org.melodee.android.VoicePlayDispatchActivity">
+            <parameter
+                android:name="media.name"
+                android:key="query" />
+        </intent>
+
+    </capability>
+
+</shortcuts>

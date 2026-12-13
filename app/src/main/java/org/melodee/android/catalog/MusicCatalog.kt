@@ -20,7 +20,7 @@ import org.melodee.android.model.ListenerState
  * no client-computed total. Implementations expose stable public ids and the Media3
  * metadata contract only.
  */
-interface MusicCatalog {
+interface MusicCatalog : VoiceCatalog {
     /** Synchronous metadata reconstruction for controller-owned queue/player items. */
     fun trackFromMediaItem(item: MediaItem): Track?
 
@@ -35,13 +35,22 @@ interface MusicCatalog {
     suspend fun searchCount(query: String): Int
 
     /** Build fresh MediaItems for raw track ids. Never persists transport URLs. */
-    suspend fun mediaItems(trackIds: List<String>): List<MediaItem>
+    override suspend fun mediaItems(trackIds: List<String>): List<MediaItem>
 
     /** Build MediaItems for already-known tracks (no extra request). */
-    suspend fun mediaItemsFor(tracks: List<Track>): List<MediaItem>
+    override suspend fun mediaItemsFor(tracks: List<Track>): List<MediaItem>
+
+    /**
+     * Fill artist/release/year/cover context for a summary track.
+     *
+     * Newer servers return all of it in the list payload; this fallback is used
+     * only when a field is missing, is deduplicated by the callers, and never
+     * fabricates a value.
+     */
+    override suspend fun resolveTrackContext(track: Track): Track
 
     /** Raw track ids for a browsable selection, or null if the id is a single track. */
-    suspend fun expandSelection(mediaId: String): List<String>?
+    override suspend fun expandSelection(mediaId: String): List<String>?
 
     /**
      * Expand one controller-owned [item] to its playable context.
@@ -55,33 +64,62 @@ interface MusicCatalog {
 
     suspend fun albums(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Album>
     suspend fun album(id: String): Album?
-    suspend fun albumTracks(id: String): List<Track>
+    override suspend fun albumTracks(id: String): List<Track>
 
     suspend fun artists(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Artist>
     suspend fun artist(id: String): Artist?
-    suspend fun artistReleases(id: String, cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Album>
+    override suspend fun artistReleases(id: String, cursor: String?, limit: Int): Page<Album>
 
     /** Verified factual relationships for an artist; empty on pre-1.6.0 servers. */
     suspend fun artistRelationships(artistId: String): List<ArtistRelationship>
 
-    suspend fun playlists(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Playlist>
+    override suspend fun playlists(cursor: String?, limit: Int): Page<Playlist>
     suspend fun playlist(id: String): Playlist?
-    suspend fun playlistTracks(id: String): List<Track>
+
+    /** Append one track occurrence; returns the playlist's new revision. */
+    suspend fun addPlaylistEntry(playlistId: String, revision: Long, trackId: String): Long
+
+    /** Create a private static playlist containing [trackId]; returns its public id. */
+    suspend fun createPlaylistWithTrack(title: String, trackId: String): String
+    override suspend fun playlistTracks(id: String): List<Track>
+
+    /**
+     * One bounded evaluation page. Static playlists return their stored entries
+     * with `hasMore = false`; dynamic playlists preserve the evaluation cursor flag.
+     */
+    suspend fun playlistTracksPage(
+        id: String,
+        limit: Int = MAX_LIMIT,
+    ): org.melodee.android.model.PlaylistTracksPage =
+        org.melodee.android.model.PlaylistTracksPage(playlistTracks(id), false)
 
     suspend fun tracks(cursor: String? = null, limit: Int = DEFAULT_LIMIT, query: String? = null): Page<Track>
 
     /** One-shot server-random eligible tracks for a shuffle mix. */
-    suspend fun randomTracks(limit: Int = DEFAULT_LIMIT): List<Track>
+    suspend fun randomTracks(
+        limit: Int = DEFAULT_LIMIT,
+        favoriteOnly: Boolean = false,
+        minRating: Int = 0,
+        ratingSource: String = "mine",
+        minCommunityRatingCount: Int = 1,
+        excludeDisliked: Boolean = true,
+        excludeDislikedReleases: Boolean = true,
+        excludeDislikedArtists: Boolean = true,
+    ): List<Track>
 
-    suspend fun favorites(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Track>
+    /** Read-only MQL query for a rated/favorite mix when the server supports it. */
+    suspend fun mqlTracks(query: String, limit: Int = MAX_LIMIT): List<Track>
+
+    override suspend fun favorites(cursor: String?, limit: Int): Page<Track>
     suspend fun favoriteArtists(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Artist>
+    suspend fun favoriteReleases(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Album>
 
     /** Grouped cursor search; `type` is `all`, `artists`, `releases` or `tracks`. */
-    suspend fun searchDomain(
+    override suspend fun searchDomain(
         query: String,
-        type: String = "all",
-        limit: Int = DEFAULT_LIMIT,
-        cursor: String? = null,
+        type: String,
+        limit: Int,
+        cursor: String?,
     ): SearchResults
 
     /**
@@ -91,6 +129,12 @@ interface MusicCatalog {
      * totals endpoint still renders listening and library counts.
      */
     suspend fun stats(): StatsSnapshot
+
+    /** Account-scoped portable favorite/dislike/rating/pin facts for UI badges and mixes. */
+    override suspend fun listenerIndex(): org.melodee.android.model.ListenerIndex
+
+    /** The signed-in account's custom avatar, or null when the server has none. */
+    suspend fun accountAvatar(): org.melodee.android.model.Artwork?
 
     /** Server-authoritative favourite/rating state for one Track. */
     suspend fun listenerState(trackId: String): ListenerState

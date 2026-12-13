@@ -20,6 +20,8 @@ import org.melodee.android.model.Track
 object LiveMediaItems {
     const val MEDIA_ID_PREFIX = "live:track:"
     private const val KEY_ALBUM_ID = "melodee.albumId"
+    private const val KEY_ALBUM_TITLE = "melodee.albumTitle"
+    private const val KEY_RELEASE_YEAR = "melodee.releaseYear"
     private const val KEY_ARTIST_ID = "melodee.artistId"
     private const val KEY_DURATION = "melodee.durationMs"
     private const val KEY_TRACK_NUMBER = "melodee.trackNumber"
@@ -49,6 +51,8 @@ object LiveMediaItems {
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                 .setExtras(Bundle().apply {
                     putString(KEY_ALBUM_ID, track.albumId)
+                    putString(KEY_ALBUM_TITLE, track.albumTitle)
+                    putLong(KEY_RELEASE_YEAR, track.releaseYear.toLong())
                     putString(KEY_ARTIST_ID, track.artistId)
                     putLong(KEY_DURATION, track.durationMs)
                     putInt(KEY_TRACK_NUMBER, track.trackNumber)
@@ -114,7 +118,9 @@ object LiveMediaItems {
             artist = metadata.artist?.toString().orEmpty(),
             artistId = extras?.getString(KEY_ARTIST_ID).orEmpty(),
             albumId = extras?.getString(KEY_ALBUM_ID).orEmpty(),
-            albumTitle = metadata.albumTitle?.toString().orEmpty(),
+            albumTitle = metadata.albumTitle?.toString().orEmpty()
+                .ifEmpty { extras?.getString(KEY_ALBUM_TITLE).orEmpty() },
+            releaseYear = (extras?.getLong(KEY_RELEASE_YEAR, 0L) ?: 0L).toInt(),
             durationMs = extras?.getLong(KEY_DURATION, 0L) ?: 0L,
             trackNumber = extras?.getInt(KEY_TRACK_NUMBER, 0) ?: 0,
             discNumber = extras?.getInt(KEY_DISC_NUMBER, 0) ?: 0,

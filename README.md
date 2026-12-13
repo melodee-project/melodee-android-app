@@ -14,7 +14,7 @@
   <a href="app/build.gradle.kts"><img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%E2%80%9336)-3DDC84?logo=android&logoColor=white" alt="Android 10+ (API 29-36)"></a>
   <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.4"></a>
   <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3"></a>
-  <a href="docs/api/README.md"><img src="https://img.shields.io/badge/Melodee%20API-v1%20(OpenAPI%201.6.0)-8B5CF6" alt="Melodee API v1 OpenAPI 1.6.0"></a>
+  <a href="docs/api/README.md"><img src="https://img.shields.io/badge/Melodee%20API-v1%20(OpenAPI%201.9.0)-8B5CF6" alt="Melodee API v1 OpenAPI 1.9.0"></a>
 </p>
 
 <p align="center">
@@ -22,6 +22,7 @@
   <a href="#install">Install</a> ·
   <a href="#server-prerequisites">Server setup</a> ·
   <a href="#android-auto">Android Auto</a> ·
+  <a href="#voice">Voice</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#development">Development</a> ·
   <a href="#documentation">Docs</a>
@@ -36,9 +37,10 @@
 
 ## Status
 
-- **API contract:** Native Melodee API v1, vendored at **OpenAPI 1.6.0** (`melodee` commit `3929300`, tag `v1.6.0`).
-- **Verified:** Deterministic fixture tests, 168 JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack phone playback/play-reporting (Pixel 9 Pro XL, 2026-12-05/06), and Android Auto projection via DHU 2.0 (Android Auto 18.1).
-- **Not yet qualified:** Authorised production deployment, physical vehicle road testing, multi-hour soak/dead-zone endurance, and Google Play Store publication. See [VALIDATION.md](VALIDATION.md) for exact evidence.
+- **API contract:** Native Melodee API v1, vendored at the additive **OpenAPI 1.9.0** artifact (`melodee` worktree `melodee-api-1.9`, commit `d64a6fb`, based on `263c110`); prior baselines are 1.6.0 (`3929300`) and 1.3.0 (`9495ab1`).
+- **Verified:** Deterministic fixture tests, JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack and live-account phone playback/play-reporting (Galaxy S22, 2026-12-13), Android Auto projection via DHU 2.0 (Android Auto 18.1), and direct `MEDIA_PLAY_FROM_SEARCH` phone voice dispatch on the attached Galaxy S22.
+- **Not yet qualified:** Authorised production deployment, physical vehicle road testing, multi-hour soak/dead-zone endurance, Google Play Store publication, actual Assistant NLU routing, Gemini phone playback (known unsupported) and vehicle voice. See [VALIDATION.md](VALIDATION.md) for exact evidence.
+- **Release:** `2026.12.2` signed sideload APK, published from tag `v2026.12.2`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases).
 
 ## Features
 
@@ -59,6 +61,12 @@
 - **Browser device authorization:** Public client `melodee-android` with least-privilege scopes; the app never collects your password or sees browser cookies.
 - **Encrypted atomic storage:** Keystore-backed AES-256-GCM credential storage in no-backup app storage with full cloud-backup/device-transfer exclusion.
 - **Strict origin boundaries:** Bearer headers are attached only to same-origin API and artwork requests; HTTP redirects are never followed.
+
+### Voice
+
+- **Classic Assistant media requests:** `actions.intent.PLAY_MEDIA` App Actions plus a headless `MEDIA_PLAY_FROM_SEARCH` dispatcher, resolving title/artist/album/playlist slots through the server's filtered catalog reads and starting the song's album queue.
+- **Favorites by voice:** "play my favorites" or "play my liked songs" starts the same randomized, dislike-filtered favorites mix as Home's Favorites shuffle.
+- **Assistant boundary:** Gemini on the phone does not read App Actions and routes media only to its Google-side partner list; Android Auto voice and system transport controls use the media session. See [ADR-0016](docs/adr/0016-phone-voice-playback.md).
 
 ## Install
 
@@ -108,6 +116,39 @@ MELODEE_BASE_URL=https://music.example.com MELODEE_DEVICE_TOKEN='...' \
 - **Verified:** Desktop Head Unit (DHU 2.0) on a Pixel 9 Pro XL with Android Auto 18.1 (browse, search, queue, and transport).
 - **Remaining:** Physical-vehicle qualification. Follow Google's [Desktop Head Unit setup](https://developer.android.com/training/cars/testing/dhu) when testing changes.
 
+## Voice
+
+The supported phone phrase is:
+
+> **"Hey Google, play Rosalinda's Eyes by Billy Joel on Melodee"**
+
+The app also accepts a title alone, an album, an artist, a playlist, and **"play my
+favorites"** / **"play my liked songs"**. Favorites use the canonical favorites page, remove
+disliked tracks through the account listener index, shuffle the bounded page and start a
+`RADIO` queue — the same behavior as Home → **Shuffle mix → Your favorites**.
+
+**Assistant surface matters.** This is the classic Google Assistant App Actions path.
+Gemini replaced the classic Assistant on Android phones in September 2026 and does not read
+App Actions; its phone media routing is a Google-side partner list an app cannot join from
+its manifest. "Ask Melodee to play…" was the older conversational-action invocation and is
+not the media phrase. On a Gemini-only phone, use Android Auto voice or the media session's
+transport controls. App Actions registration is Google-side and best-effort; a sideloaded
+build may not be indexed until a Play-published build is registered. On a classic-Assistant
+phone, set **Google app → profile → Settings → Google Assistant → Music** to **Melodee**
+(or **No default provider**) so a partner default does not pre-empt the request. See
+[ADR-0016](docs/adr/0016-phone-voice-playback.md).
+
+To exercise the same service path without Assistant:
+
+```bash
+adb shell "am start -a android.media.action.MEDIA_PLAY_FROM_SEARCH \
+  -n org.melodee.android/.VoicePlayDispatchActivity \
+  --es query 'Rosalindas Eyes by Billy Joel'"
+```
+
+A signed-in session is required. Unknown media fails without changing the current queue,
+and the app never plays an external media URI submitted by a controller.
+
 ## Architecture
 
 ```mermaid
@@ -133,8 +174,8 @@ flowchart TD
 app/                  Android app: Compose UI, Media3 service, Room/DataStore, live API & cache
 core/                 Pure-Kotlin auth coordinator, cursor pager, prefetch planner & stream policy
 gradle/               Gradle 9.6.1 wrapper and pinned version catalog (libs.versions.toml)
-docs/adr/             Architecture Decision Records (ADR-0001 through ADR-0014)
-docs/api/             Vendored OpenAPI 1.6.0 spec, contract summary, migration matrix & fixtures
+docs/adr/             Architecture Decision Records (ADR-0001 through ADR-0016)
+docs/api/             Vendored OpenAPI 1.9.0 spec, contract summary, migration matrix & fixtures
 docs/design/          Design system tokens and screen UX specifications
 design/               Official branding assets and reference notes
 scripts/              Read-only server smoke script and test audio fixture generator
@@ -145,10 +186,11 @@ scripts/              Read-only server smoke script and test audio fixture gener
 - [PlaybackService.kt](app/src/main/java/org/melodee/android/playback/PlaybackService.kt) — sole `ExoPlayer`/`MediaLibrarySession` owner, Android Auto browse/search, play sampling, and queue restoration.
 - [PlayerViewModel.kt](app/src/main/java/org/melodee/android/playback/PlayerViewModel.kt) — `MediaController` state, cursor-paged library, search, detail screens, and stats refresh.
 - [LiveMusicCatalog.kt](app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt) — authenticated catalog, bounded LRU caches, and Android Auto cursor→page bridge.
-- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (OpenAPI 1.6.0).
+- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (OpenAPI 1.9.0).
 - [LiveSessionManager.kt](app/src/main/java/org/melodee/android/live/auth/LiveSessionManager.kt) & [KeystoreSessionStore.kt](app/src/main/java/org/melodee/android/live/auth/KeystoreSessionStore.kt) — device-authorization flow and encrypted atomic credential store.
 - [MelodeeStreamDataSource.kt](app/src/main/java/org/melodee/android/live/cache/MelodeeStreamDataSource.kt) & [AudioCache.kt](app/src/main/java/org/melodee/android/live/cache/AudioCache.kt) — per-connection credentialed streaming, `401`/`416` handling, and shared bounded cache.
 - [SessionCoordinator.kt](core/src/main/kotlin/org/melodee/core/auth/SessionCoordinator.kt) & [PrefetchPlanner.kt](core/src/main/kotlin/org/melodee/core/cache/PrefetchPlanner.kt) — Android-independent `:core` policy modules.
+- [VoicePlayDispatchActivity.kt](app/src/main/java/org/melodee/android/VoicePlayDispatchActivity.kt) & [VoicePlaybackResolver.kt](app/src/main/java/org/melodee/android/catalog/VoicePlaybackResolver.kt) — App Actions/Assistant dispatch and bounded voice-to-queue resolution.
 
 ## Development
 
@@ -201,7 +243,7 @@ Exact pinned versions live in [gradle/libs.versions.toml](gradle/libs.versions.t
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) — Phased implementation status
 - [VALIDATION.md](VALIDATION.md) — Executed verification commands and evidence
 - [docs/RELEASING.md](docs/RELEASING.md) — Signed sideload release and verification guide
-- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.6.0 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
+- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.9.0 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
 - [docs/adr/README.md](docs/adr/README.md) — Architecture Decision Records
 - [docs/design/DESIGN-SYSTEM.md](docs/design/DESIGN-SYSTEM.md) & [docs/design/UX-SPEC.md](docs/design/UX-SPEC.md) — Visual design tokens and UX behavior
 - [AGENTS.md](AGENTS.md) — Repository engineering and collaboration rules

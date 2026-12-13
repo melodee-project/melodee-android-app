@@ -198,6 +198,32 @@ class MelodeeApiTest {
         assertNull(page.nextCursor)
     }
 
+    @Test fun `track voice filters are server query parameters, never client scans`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"track-1","title":"Rosalinda's Eyes","durationMs":210000,
+                       "favorite":false}],"nextCursor":null}
+        """))
+        val page = api.tracks(
+            origin,
+            "token",
+            limit = 50,
+            query = "Rosalinda",
+            artist = "Billy Joel",
+            release = "52nd Street",
+        )
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        val path = request.path!!
+        assertTrue(path.startsWith("/api/v1/tracks?"))
+        assertTrue(path.contains("limit=50"))
+        assertTrue(path.contains("q=Rosalinda"))
+        assertTrue(path.contains("artist=Billy%20Joel"))
+        assertTrue(path.contains("release=52nd%20Street"))
+        assertFalse(path.contains("sort="))
+        assertEquals("Bearer token", request.getHeader("Authorization"))
+        assertEquals("track-1", page.items.single().id)
+    }
+
     @Test fun `search is a get with q type limit and cursor`() = runTest {
         server.enqueue(json("""
             {"artists":[{"id":"artist-1","name":"Dune"}],"releases":[],"tracks":[]

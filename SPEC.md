@@ -1,6 +1,7 @@
 # Melodee Android — Technical Specification
 
-**Version:** 0.1 • **Date:** 2026-11-26  
+**Version:** 0.2
+**Date:** 2026-12-13
 **Requirements:** [PRD.md](PRD.md) • **Delivery plan:** [IMPLEMENTATION.md](IMPLEMENTATION.md)  
 **Decision history:** [ADRs](docs/adr/README.md)
 
@@ -8,7 +9,7 @@
 
 This repository is an authenticated native Android client for **Melodee**. Its Android application has a Compose UI, a Media3 playback service, a live native API catalog and a mandatory sign-in gate. Bundled audio previews are automated-test fixtures only; the app never presents a demo/offline library to a signed-in user.
 
-The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-10 the client is migrated to the audited native API v1 contract (`melodee` commit `3929300`, OpenAPI 1.6.0): device-authorization sign-in, cursor-paged catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. An authorised live deployment (including a registered `melodee-android` device client), real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
+The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-13 the client targets the additive native API v1 contract: the vendored **1.9.0** artifact from the clean `melodee-api-1.9` worktree (`d64a6fb`, base `263c110`), with prior 1.6.0 and 1.3.0 baselines. Device-authorization sign-in, cursor catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. The 2026-12-13 listener/UX review added the listener index, track/release display context, configurable shuffle mix, favorite releases, pinned albums, long-press Track actions, self-avatar plumbing, About versions and dynamic counts; it was exercised on a physical Galaxy S22 against a live 1.8.0 account. The 1.9.0 avatar, community-rated mix and release/artist dislike filters are server-tested but await an authorized deployment. Real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
 
 ## 2. Build and project identity
 
@@ -64,6 +65,18 @@ Use Jetpack Compose with Material 3 primitives and a custom theme. The app rende
 The supplied circular logo is the brand source of truth. Preserve its colors and proportions. Android adaptive-icon layers may provide safe-area padding and a background; do not redraw the mark or replace it with a generated approximation. The installed label has no Beta, Player, Android or StreamBeat suffix. The app requires authentication and does not display an in-app demo catalog.
 
 The app persists preferences and account favorites through DataStore. Save transient navigation state with platform-supported state mechanisms. A screen may use view models for its presentation state, but must not own an authentication refresh timer or player lifecycle.
+
+### Listener index and display context (additive 1.9.0)
+
+- One account-scoped `ListenerIndex` maps the portable user-state export to favorite/disliked track, release and artist sets, track ratings, pinned releases and track→release identity. It drives row badges, the Pinned section, the Home highlight and the shuffle dislike guard. Local mutations update it in place; account change/logout clears it.
+- `Track` carries `releaseYear`; display text is `artist · release · year` with unknown segments omitted. Release rows use `artist · year`. Never substitute the app brand for missing context.
+- A list payload may omit context on older servers. A bounded resolver (track detail plus one release detail, four in flight, LRU-bounded) fills only returned facts. The starting track is resolved before the first MediaItem is built; no unbounded per-row fan-out is allowed on a 1.9.0 server.
+- Track artwork always prefers the release cover when the release is known. The server's track-artwork route also falls back to the release cover as defense-in-depth.
+- `ShuffleMix` is a persisted `(source, minRating)` pair with sources Everything, Favorites, My rated and Community rated. Community sources require the `mixFilters` and `communityRatings` capabilities. All results pass `ListenerIndex.disallows` (disliked track, any known disliked release, any known disliked artist).
+- Favorite releases use `GET /favorites/releases` when advertised, otherwise portable favorite ids plus bounded release details. Pinned releases are resolved from portable pins and rendered above the paged album grid. Home playlists prefer owned, then public/shared, then dynamic, and hide when empty.
+- Dynamic playlist tiles never show a stored entry count. The detail uses a bounded evaluation and shows `N songs`, `N+ songs`, or a no-match state. Static playlists keep their honest entry count.
+- A single long-press host opens Track actions (favorite, dislike, Add to playlist). New playlists are created through the idempotent import contract with the first track; existing playlists use a revision-guarded append with one conflict refresh/retry.
+- A `NavController` destination listener is the only bottom-tab selection source; a tab tap pops to that tab's root. About reads `ServerInfo` (app/server/API versions) from capabilities, not from a hard-coded value. The self avatar is a revisioned same-origin artwork request with an initial fallback.
 
 ## 5. Domain identities and queue
 
@@ -208,6 +221,25 @@ Media3 `MediaLibraryService` exposes browsable/playable nodes and one session. A
 The authenticated Android Auto hierarchy exposes Home, Library, Playlists and Favorites. Bound each level using host hints and grouping. The host asks for page numbers while the server exposes opaque cursors, so the catalog keeps one cursor chain per browsable node and advances it at most one server page per host page request; a request for page 3 never downloads the library. Search supports catalog matching and deterministic playable resolution.
 
 Media3 search callbacks and request metadata handle search-to-play requests. Do not implement legacy `onPlayFromSearch` as if it were a `MediaLibraryService` callback. Unknown IDs return an appropriate library error; arbitrary external URIs must not be played simply because an untrusted controller submitted them.
+
+Phone voice has a separate, deliberately narrow entry surface. A headless
+`VoicePlayDispatchActivity` receives classic-Assistant `MEDIA_PLAY_FROM_SEARCH` intents and
+submits one `RequestMetadata.searchQuery`/extras request to the same session. Media3's
+legacy session stub has already translated `onPlayFromSearch` into `onSetMediaItems`; the
+service resolves the typed `EXTRA_MEDIA_TITLE`/`EXTRA_MEDIA_ARTIST`/`EXTRA_MEDIA_ALBUM`
+slots through the server's filtered `/tracks` read (title, credited artist, release) and a
+punctuation-insensitive rank. Raw sentences are split at " by " only as a fallback. A song
+queues its album; an album starts at its first track; an artist starts at its first
+server-listed release. "Play my favorites" / "play my liked songs" uses the canonical
+favorites page (not the server random endpoint, whose favorite filter older deployments do
+not honor), removes disliked tracks through the account listener index, shuffles the
+bounded page and starts a `RADIO` queue. A request never walks the library and never exceeds
+a bounded page.
+Named assistant packages receive player commands only, never library browse commands, and
+the catalog still validates every media id. App Actions is the classic Assistant
+mechanism; Gemini on the phone does not read App Actions and its partner list is not
+app-controlled. AppFunctions is not adopted in this release. See
+[ADR-0016](docs/adr/0016-phone-voice-playback.md).
 
 Use explicit AudioAttributes with automatic focus handling where chosen. Steering-wheel and host controls operate session commands. Audio output volume belongs to platform/vehicle policy. Calls and navigation prompts are validated separately. Car setup preferences are reached from phone Settings and must not imply the app can override host auto-launch/auto-resume policy.
 

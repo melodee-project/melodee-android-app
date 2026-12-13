@@ -42,6 +42,10 @@ class MelodeeContainer(private val app: MelodeeApplication) {
     /** Server-published play policy; conservative default until it is read. */
     val playPolicy = mutablePlayPolicy.asStateFlow()
 
+    private val mutableServerInfo = MutableStateFlow(org.melodee.android.live.auth.ServerInfo())
+    /** App-facing server/API versions, read from the authenticated capabilities call. */
+    val serverInfo = mutableServerInfo.asStateFlow()
+
     val session: LiveSessionManager = LiveSessionManager(
         api = api,
         store = sessionStore,
@@ -53,6 +57,7 @@ class MelodeeContainer(private val app: MelodeeApplication) {
             runCatching { queueStore.clearAll() }
             runCatching { app.database.pendingPlayDao().clear() }
             runCatching { liveCatalog.clearCaches() }
+            mutableServerInfo.value = org.melodee.android.live.auth.ServerInfo()
             sessionCleared.tryEmit(Unit)
         },
     )
@@ -86,9 +91,28 @@ class MelodeeContainer(private val app: MelodeeApplication) {
         appScope.launch {
             session.authState.collect { state ->
                 if (state == org.melodee.core.auth.AuthenticationState.READY) {
-                    session.refreshServerPolicy().onSuccess { mutablePlayPolicy.value = it.playPolicy }
+                    refreshServerInfo()
                     runCatching { playReporter.flush() }
                 }
+            }
+        }
+    }
+
+    /** Re-reads capabilities so About can show the connected server/API versions. */
+    fun refreshServerInfo() {
+        appScope.launch {
+            session.refreshServerPolicy().onSuccess { snapshot ->
+                mutablePlayPolicy.value = snapshot.playPolicy
+                mutableServerInfo.value = org.melodee.android.live.auth.ServerInfo(
+                    apiVersion = snapshot.apiVersion,
+                    serverVersion = snapshot.serverVersion,
+                    fetchedAtMillis = System.currentTimeMillis(),
+                    trackContext = snapshot.trackContext,
+                    mixFilters = snapshot.mixFilters,
+                    communityRatings = snapshot.communityRatings,
+                    favoritesReleases = snapshot.favoritesReleases,
+                    accountAvatar = snapshot.accountAvatar,
+                )
             }
         }
     }

@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import org.melodee.android.model.Track
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
 import org.melodee.android.playback.PlayerViewModel
@@ -57,8 +59,18 @@ fun MelodeeApp(vm: PlayerViewModel = viewModel()) {
 @Composable
 private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
     val nav = rememberNavController()
-    val backStack by nav.currentBackStackEntryAsState()
-    val route = backStack?.destination?.route ?: "home"
+    // A destination listener is the single source for the selected tab. The
+    // back-stack entry state can lag behind a pop/replace, which previously left
+    // Settings highlighted after the Home tab was tapped.
+    var currentRoute by remember(nav) { mutableStateOf(nav.currentDestination?.route) }
+    DisposableEffect(nav) {
+        val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+            currentRoute = destination.route
+        }
+        nav.addOnDestinationChangedListener(listener)
+        onDispose { nav.removeOnDestinationChangedListener(listener) }
+    }
+    val route = currentRoute ?: "home"
     val playback by vm.state.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val preferences by vm.settings.collectAsStateWithLifecycle()
@@ -70,6 +82,37 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
     fun navigate(destination: String) {
         nav.navigate(destination) { launchSingleTop = true }
     }
+
+    /**
+     * One tab-switch contract for the bottom bar and the Home account shortcut.
+     *
+     * Settings can be opened from both places; using one navigation pattern is
+     * essential because Navigation's save/restore state is keyed by destination.
+     * Mixing a plain navigate (account icon) with popUpTo/restoreState (bottom
+     * bar) restored Settings on top of Home and made the Home tap appear dead.
+     */
+    fun selectTab(destination: String) {
+        // A tab tap always lands on that tab's root. If the root is already in
+        // the back stack (Home is the start destination; another tab may have a
+        // detail on top), pop back to it instead of letting restoreState bring the
+        // previous detail/settings entry back to the front.
+        if (nav.popBackStack(destination, inclusive = false)) return
+        nav.navigate(destination) {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+    var actionTrack by remember { mutableStateOf<Track?>(null) }
+    LaunchedEffect(playback.current?.id) {
+        playback.current?.let(vm::requestTrackContext)
+    }
+    CompositionLocalProvider(
+        LocalTrackActions provides { actionTrack = it },
+        LocalListenerIndex provides library.listenerIndex,
+        LocalTrackContextRequest provides vm::requestTrackContext,
+        LocalTrackContexts provides library.trackContexts,
+    ) {
     Scaffold(
         containerColor = Ink,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -81,15 +124,8 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
                     NavigationBar(containerColor = Ink, tonalElevation = 0.dp) {
                         destinations.forEach { item ->
                             NavigationBarItem(
-                                selected = route == item.route ||
-                                    (item.route == "library" && isLibraryContext(route)),
-                                onClick = {
-                                    nav.navigate(item.route) {
-                                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                selected = isTopLevelTabSelected(item.route, route),
+                                onClick = { selectTab(item.route) },
                                 icon = { Icon(item.icon, item.label) },
                                 label = { Text(item.label) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -108,7 +144,7 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
             modifier = Modifier.fillMaxSize().padding(padding)) {
             composable("home") {
                 HomeScreen(vm, playback, library, { navigate("album/$it") }, { navigate("playlist/$it") },
-                    { navigate("settings") }, { navigate("library") })
+                    { selectTab("settings") }, { selectTab("library") })
             }
             composable("search") {
                 SearchScreen(vm, playback, library, { navigate("album/$it") }) { navigate("artist/$it") }
@@ -140,9 +176,17 @@ private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
             composable("queue") { QueueScreen(vm, playback) { nav.popBackStack() } }
         }
     }
+    }
+    actionTrack?.let { track ->
+        TrackActionsDialog(vm, library, track) { actionTrack = null }
+    }
 }
 
 /** Detail routes reached from Library keep the Library tab selected. */
 internal fun isLibraryContext(route: String): Boolean =
     route == "library" || route.startsWith("album") ||
         route.startsWith("playlist") || route.startsWith("artist")
+
+/** The one selection rule shared by the bottom bar and its regression tests. */
+internal fun isTopLevelTabSelected(tabRoute: String, currentRoute: String): Boolean =
+    tabRoute == currentRoute || (tabRoute == "library" && isLibraryContext(currentRoute))

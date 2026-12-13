@@ -63,6 +63,29 @@ data class ServerPolicySnapshot(
     val playPolicy: org.melodee.core.report.PlayReportingPolicy,
     val maxPageSize: Int,
     val apiVersion: String,
+    val serverVersion: String,
+    val trackContext: Boolean = false,
+    val mixFilters: Boolean = false,
+    val communityRatings: Boolean = false,
+    val favoritesReleases: Boolean = false,
+    val accountAvatar: Boolean = false,
+)
+
+/**
+ * Version labels and additive capabilities the UI may honestly offer.
+ *
+ * A missing feature flag is a "not supported by this server" decision, never an
+ * invitation to send a filter the server would silently ignore.
+ */
+data class ServerInfo(
+    val apiVersion: String = "",
+    val serverVersion: String = "",
+    val fetchedAtMillis: Long = 0,
+    val trackContext: Boolean = false,
+    val mixFilters: Boolean = false,
+    val communityRatings: Boolean = false,
+    val favoritesReleases: Boolean = false,
+    val accountAvatar: Boolean = false,
 )
 
 class NotSignedInException : Exception("Sign in to a Melodee server")
@@ -305,6 +328,12 @@ class LiveSessionManager(
             ),
             maxPageSize = capabilities.maxPageSize,
             apiVersion = capabilities.apiVersion,
+            serverVersion = capabilities.serverVersion,
+            trackContext = capabilities.trackContext,
+            mixFilters = capabilities.mixFilters,
+            communityRatings = capabilities.communityRatings,
+            favoritesReleases = capabilities.favoritesReleases,
+            accountAvatar = capabilities.accountAvatar,
         )
     }
 

@@ -169,6 +169,8 @@ data class PrincipalDto(
     val capabilities: List<String> = emptyList(),
     val automationScopes: List<String>? = null,
     val authenticatedAtMillis: Long? = null,
+    /** Additive on newer servers: current custom-avatar revision, when present. */
+    val avatarRevision: Int? = null,
 ) {
     override fun toString(): String = "PrincipalDto(accountId=$accountId, status=$status, scopes=$automationScopes)"
 }
@@ -184,6 +186,15 @@ data class ServerCapabilitiesDto(
     @Serializable(with = FlexibleIntSerializer::class) val playPolicyRevision: Int = 1,
     @Serializable(with = FlexibleLongSerializer::class) val playMinimumPlayedMs: Long = 30_000,
     @Serializable(with = FlexibleIntSerializer::class) val playMinimumFractionBasisPoints: Int = 5_000,
+    /**
+     * Additive feature flags from newer servers. Defaults keep a pre-change
+     * deployment on the app's fallback paths instead of silently ignoring a filter.
+     */
+    val trackContext: Boolean = false,
+    val mixFilters: Boolean = false,
+    val communityRatings: Boolean = false,
+    val favoritesReleases: Boolean = false,
+    val accountAvatar: Boolean = false,
 )
 
 // ---------------------------------------------------------------------------
@@ -266,6 +277,15 @@ data class TrackDto(
     /** `0` when the server omitted the field (no verified preferred-asset duration). */
     @Serializable(with = FlexibleLongSerializer::class) val durationMs: Long = 0,
     val favorite: Boolean = false,
+    /**
+     * Additive display context from newer servers. Older servers omit these, so
+     * every field stays nullable/defaulted and the mapper keeps its fallback path.
+     */
+    val artistId: String? = null,
+    val artistName: String? = null,
+    val releaseId: String? = null,
+    val releaseTitle: String? = null,
+    val releaseYear: Int? = null,
 )
 
 @Serializable
@@ -323,6 +343,8 @@ data class TrackMembershipDto(
     @Serializable(with = FlexibleIntSerializer::class) val position: Int = 0,
     val isAddition: Boolean = false,
     val displayTitle: String? = null,
+    /** Additive on newer servers; 0/null lets the client fall back safely. */
+    val releaseYear: Int? = null,
 )
 
 @Serializable
@@ -357,6 +379,16 @@ data class SearchCursorsDto(
     val artists: String? = null,
     val releases: String? = null,
     val tracks: String? = null,
+)
+
+/** Read-only MQL execution against canonical Tracks (contract 1.6.0). */
+@Serializable
+data class MqlExecuteRequestDto(val query: String, val limit: Int = 100)
+
+@Serializable
+data class MqlExecutionDto(
+    val items: List<TrackDto> = emptyList(),
+    val nextCursor: String? = null,
 )
 
 // ---------------------------------------------------------------------------
@@ -419,6 +451,11 @@ data class RecentTrackDto(
     val title: String = "",
     @Serializable(with = FlexibleLongSerializer::class) val lastPlayedAtMillis: Long = 0,
     @Serializable(with = FlexibleLongSerializer::class) val playCount: Long = 0,
+    val artistId: String? = null,
+    val artistName: String? = null,
+    val releaseId: String? = null,
+    val releaseTitle: String? = null,
+    val releaseYear: Int? = null,
 )
 
 @Serializable
@@ -543,27 +580,149 @@ data class UserStateExportDto(
     val digest: String = "",
 )
 
+/** A portable Track reference; newer servers add release/artist identity. */
+@Serializable
+data class PortableTrackRefDto(
+    val trackId: String? = null,
+    val legacyRef: String? = null,
+    val title: String? = null,
+    val artist: String? = null,
+    val release: String? = null,
+    val durationMs: Long? = null,
+    val releaseId: String? = null,
+    val releaseYear: Int? = null,
+    val artistId: String? = null,
+)
+
+@Serializable
+data class PortableReleaseRefDto(
+    val releaseId: String? = null,
+    val legacyRef: String? = null,
+    val title: String? = null,
+    val artist: String? = null,
+)
+
+@Serializable
+data class PortableArtistRefDto(
+    val artistId: String? = null,
+    val legacyRef: String? = null,
+    val name: String? = null,
+)
+
+@Serializable
+data class PortableFavoriteDto(val track: PortableTrackRefDto = PortableTrackRefDto())
+
+@Serializable
+data class PortableRatingDto(
+    val track: PortableTrackRefDto = PortableTrackRefDto(),
+    val rating: Int = 0,
+)
+
+@Serializable
+data class PortableDislikeDto(val track: PortableTrackRefDto = PortableTrackRefDto())
+
+@Serializable
+data class PortableArtistFavoriteDto(val artist: PortableArtistRefDto = PortableArtistRefDto())
+
+@Serializable
+data class PortableArtistRatingDto(
+    val artist: PortableArtistRefDto = PortableArtistRefDto(),
+    val rating: Int = 0,
+)
+
+@Serializable
+data class PortableReleaseFavoriteDto(val release: PortableReleaseRefDto = PortableReleaseRefDto())
+
+@Serializable
+data class PortableReleaseRatingDto(
+    val release: PortableReleaseRefDto = PortableReleaseRefDto(),
+    val rating: Int = 0,
+)
+
+@Serializable
+data class PortableArtistDislikeDto(val artist: PortableArtistRefDto = PortableArtistRefDto())
+
+@Serializable
+data class PortableReleaseDislikeDto(val release: PortableReleaseRefDto = PortableReleaseRefDto())
+
+@Serializable
+data class PortableTrackPinDto(val track: PortableTrackRefDto = PortableTrackRefDto())
+
+@Serializable
+data class PortableArtistPinDto(val artist: PortableArtistRefDto = PortableArtistRefDto())
+
+@Serializable
+data class PortableReleasePinDto(val release: PortableReleaseRefDto = PortableReleaseRefDto())
+
 @Serializable
 data class UserStateDocumentDto(
     val schema: String = "",
-    val favorites: List<JsonElement> = emptyList(),
-    val ratings: List<JsonElement> = emptyList(),
-    val dislikes: List<JsonElement> = emptyList(),
-    val artistFavorites: List<JsonElement> = emptyList(),
-    val artistRatings: List<JsonElement> = emptyList(),
-    val releaseFavorites: List<JsonElement> = emptyList(),
-    val releaseRatings: List<JsonElement> = emptyList(),
-    val artistDislikes: List<JsonElement> = emptyList(),
-    val releaseDislikes: List<JsonElement> = emptyList(),
-    val trackPins: List<JsonElement> = emptyList(),
-    val artistPins: List<JsonElement> = emptyList(),
-    val releasePins: List<JsonElement> = emptyList(),
+    val favorites: List<PortableFavoriteDto> = emptyList(),
+    val ratings: List<PortableRatingDto> = emptyList(),
+    val dislikes: List<PortableDislikeDto> = emptyList(),
+    val artistFavorites: List<PortableArtistFavoriteDto> = emptyList(),
+    val artistRatings: List<PortableArtistRatingDto> = emptyList(),
+    val releaseFavorites: List<PortableReleaseFavoriteDto> = emptyList(),
+    val releaseRatings: List<PortableReleaseRatingDto> = emptyList(),
+    val artistDislikes: List<PortableArtistDislikeDto> = emptyList(),
+    val releaseDislikes: List<PortableReleaseDislikeDto> = emptyList(),
+    val trackPins: List<PortableTrackPinDto> = emptyList(),
+    val artistPins: List<PortableArtistPinDto> = emptyList(),
+    val releasePins: List<PortableReleasePinDto> = emptyList(),
     val playlists: List<JsonElement> = emptyList(),
 )
 
 // ---------------------------------------------------------------------------
 // Playlists
 // ---------------------------------------------------------------------------
+
+@Serializable
+data class PlaylistCreateDto(
+    val title: String,
+    val kind: String = "static",
+    val visibility: String = "private",
+    val description: String? = null,
+)
+
+@Serializable
+data class PlaylistImportEntryDto(val trackId: String)
+
+/**
+ * Idempotent playlist create/append/replace request.
+ *
+ * `mode=create` creates a private static playlist and its first entry in one
+ * request; `mode=append` needs the current revision so a stale client cannot
+ * silently overwrite a change made elsewhere.
+ */
+@Serializable
+data class PlaylistImportRequestDto(
+    val mode: String,
+    val idempotencyKey: String,
+    val playlistId: String? = null,
+    val revision: Long? = null,
+    val playlist: PlaylistCreateDto? = null,
+    val entries: List<PlaylistImportEntryDto> = emptyList(),
+)
+
+@Serializable
+data class PlaylistImportResultDto(
+    val playlistId: String = "",
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    @Serializable(with = FlexibleLongSerializer::class) val entriesWritten: Long = 0,
+    val replayed: Boolean = false,
+)
+
+@Serializable
+data class PlaylistEntryCreateDto(
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long,
+    val trackId: String,
+)
+
+@Serializable
+data class PlaylistAddedEntryDto(
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
+    val entryId: String = "",
+)
 
 @Serializable
 data class ConcertDto(
@@ -599,6 +758,11 @@ data class PlaylistEntryDto(
     val section: String? = null,
     val note: String? = null,
     val available: Boolean = false,
+    val artistId: String? = null,
+    val artistName: String? = null,
+    val releaseId: String? = null,
+    val releaseTitle: String? = null,
+    val releaseYear: Int? = null,
 )
 
 @Serializable
