@@ -47,7 +47,6 @@ Android Auto preferences explain automatic availability when connected and host-
 | Confirmed expired/revoked login | Clear account action; preserve queue identity where appropriate. |
 | Missing artwork | Branded neutral placeholder with stable layout. |
 | Empty library/search | Explain state and a relevant next action. |
-| Demo content | Clearly identify the demo, without claiming a live connection. |
 
 ## 8. Android Auto information architecture
 

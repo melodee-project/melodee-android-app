@@ -38,10 +38,17 @@
 
 | Repository | Revision | Working tree |
 |---|---|---|
-| Android app | `cb66e26b08441a8e80688f72b3720bb5e30ea6fc` before changes | clean before changes; changes are uncommitted |
-| Rust server (authority) | `9495ab1a218eccb4416b7417503bf3099a3b9edd` | clean; committed `1.3.0` contract with listener state embedded in Artist/Release/Track detail |
+| Android app (current) | `6ddf418` code (feature branch `feat/api-1.6-and-review-fixes`) plus a documentation follow-up | clean |
+| Rust server (current) | clean worktree `melodee-api-1.9`, branch `feat/android-context-and-mix-clean` at `d64a6fb` (base `263c110`) | clean; local additive 1.9.0 contract |
+| Android app (pre-review baseline) | `cb66e26b08441a8e80688f72b3720bb5e30ea6fc` | historical |
+| Rust server (pre-review baseline) | `9495ab1a218eccb4416b7417503bf3099a3b9edd` | historical 1.3.0 contract |
 
-## 3. Upstream contract baseline
+## 3. Upstream contract baseline (historical 1.3.0 audit)
+
+> The current vendored contract is the additive **1.9.0** artifact
+> (236 paths / 289 operations / 363 schemas, sha256 `59eb0a56…b4ba45`); this section records
+> the 1.3.0 audit baseline. Current provenance is in
+> [docs/api/README.md](docs/api/README.md) and current verification in §27.
 
 | Item | Value |
 |---|---|
@@ -893,7 +900,7 @@ New automated cases:
 
 ## 20. Artist detail layout review (2026-12-09)
 
-Live phone review against `https://music.shildreth.com` after the device grant completed.
+Live phone review against the user's live deployment after the device grant completed.
 
 ### 20.1 Defect found and corrected
 
@@ -921,7 +928,7 @@ This was a live phone UI review, not a vehicle, Android Auto, endurance or produ
 ## 21. Release detail layout review (2026-12-09)
 
 Live phone review of `Wasted Feeling Remixes` by Abakus on
-`https://music.shildreth.com`.
+the user's live deployment.
 
 ### 21.1 Defect found and corrected
 
@@ -1215,7 +1222,8 @@ refresh, phone rendering or vehicle behaviour.
 
 This section records the checks executed for the 16-item listener/UX review. It
 supersedes the "no live deployment" note for the UI checks only; the 1.9.0 server
-features are still **not** deployed to the user's live server.
+features are still **not** deployed to the user's live server. A condensed record is in
+[docs/verification/listener-ux-2026-12-13.md](docs/verification/listener-ux-2026-12-13.md).
 
 ### 27.1 Environment and revisions
 
@@ -1231,17 +1239,20 @@ features are still **not** deployed to the user's live server.
 ### 27.2 Android gates (executed)
 
 ```text
-./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew --no-daemon clean :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
 BUILD SUCCESSFUL
 ```
 
+- Clean full gate (including release/R8): **passed**; 156 `:app:testDebugUnitTest` tests plus the `:core:test` suite.
 - `:app:testDebugUnitTest`: **156 tests, 0 failed** (includes `ListenerIndexTest`,
   `ShuffleMixTest`, `HomeFeatureTest`, `PlaylistPresentationTest`,
   `TrackMetadataTextTest`, `LiveCatalogMapperTest`, `MixApiTest`, `FavoriteStateTest`,
   `LibraryNavigationTest`, `ContractGuardTest`).
-- `:core:test`, `:app:lintDebug`, `:app:assembleDebug`: passed.
+- `:core:test`, `:app:lintDebug` (0 errors; 22 pre-existing version/target warnings and 1 hint),
+  `:app:assembleDebug` and `:app:assembleRelease`: passed.
 - Debug APK installed on the phone with `adb install -r`; the existing account/session
   survived the upgrade.
+- Code commit `6ddf418`; the gate ran on a clean working tree. A documentation-only commit follows without code or test changes (`git diff --check` clean).
 
 ### 27.2.1 Search debounce (phone)
 
@@ -1280,13 +1291,14 @@ BUILD SUCCESSFUL
   `artwork_owner_kind_known` constraint now includes `account`. A pre-migration
   `pg_dump` was saved at `/tmp/melodee-dev-pre-1.9.0.sql`.
 - Clean server worktree `melodee-api-1.9` branch `feat/android-context-and-mix-clean` at
-  commit `d64a6fb`: `python3 scripts/contracts.py check` **PASS** and
-  `python3 scripts/versions.py check` **PASS** (product/API 1.9.0).
-- Server worktree evidence (recorded by the server agent): API prechecks **39 checks:
-  38 passed, 0 failed, 1 pre-existing warning**; `api_v1` suite **123 tests**; contract
-  `1.9.0` 236/289/363; new integration tests for track context, random filters
-  (including community opt-in privacy), favorite releases, self avatar and track
-  artwork fallback.
+  commit `d64a6fb`: `cargo fmt --all -- --check`, `cargo check --all-targets --locked`,
+  `python3 scripts/contracts.py check` and `python3 scripts/versions.py check` all **PASS**
+  (product/API 1.9.0).
+- Full server prechecks on the clean branch (disposable PostgreSQL):
+  `scripts/do-prechecks.py` → **39 checks: 38 passed, 0 failed, 1 pre-existing artwork
+  fixture warning**, 138.9s; `RESULT: PASS`. Contract `1.9.0` 236/289/363; `api_v1` suite
+  **123 tests**; new integration tests for track context, random filters (including
+  community opt-in privacy), favorite releases, self avatar and track artwork fallback.
 - The phone was **not** pointed at the local 1.9.0 server; it remained on the user's
   live 1.8.0 deployment. The avatar and community-rated shuffle therefore have server
   tests and Android fallback tests but no end-to-end phone pass yet.
@@ -1321,7 +1333,7 @@ BUILD SUCCESSFUL
 | Authorized 1.9.0 deployment of the user's live server | **NOT RUN** — requires explicit authorization |
 | Live self-avatar end-to-end with a custom avatar row | **NOT RUN** — blocked on deployment/avatar upload |
 | Live community-rated shuffle and release/artist dislike filtering | **NOT RUN** — 1.9.0 filters not deployed |
-| Automated instrumentation | **PASS on AVD** — app + androidTest APKs installed on `emulator-5554`; the **full** suite (27 tests, including `LiveLibraryUiTest`'s Settings→Home and long-press actions, catalog, playback and soak checks) ran in 128.9s, `OK (27 tests)`. Gradle's all-device `connectedDebugAndroidTest` was deliberately not used so the phone's live session was not wiped. |
+| Automated instrumentation | **PASS on AVD** — app + androidTest APKs installed on `emulator-5554`; the **full** suite (27 tests, including `LiveLibraryUiTest`'s Settings→Home and long-press actions, catalog, playback and soak checks) ran in 130.0s, `OK (27 tests)`. Gradle's all-device `connectedDebugAndroidTest` was deliberately not used so the phone's live session was not wiped. |
 | Physical-vehicle/Android Auto live qualification | **NOT RUN** |
 | Production readiness / soak / codec/network fault matrix | **NOT RUN** |
 

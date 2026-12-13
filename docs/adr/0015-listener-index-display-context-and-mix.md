@@ -1,7 +1,7 @@
 # ADR-0015 — Listener index, track display context and configurable shuffle mix
 
 - **Date:** 2026-12-13
-- **Status:** Accepted for local implementation; live 1.9.0 deployment and vehicle qualification pending
+- **Status:** Accepted for local implementation on `6ddf418`; live 1.9.0 deployment and vehicle qualification pending
 - **Related:** ADR-0001, ADR-0002, ADR-0005, ADR-0006, ADR-0013, ADR-0014
 - **Contract:** [docs/api/MIGRATION-MATRIX.md](../api/MIGRATION-MATRIX.md),
   [docs/api/CONTRACT.md](../api/CONTRACT.md), [docs/api/openapi-v1.json](../api/openapi-v1.json)
@@ -23,7 +23,7 @@ The listener/UX review found that the app could not answer basic questions from 
   offer Add to playlist.
 - The 1.8.0 server exposed custom avatars only through the interactive/admin surface.
 
-The coordinated server worktree adds additive 1.9.0 fields and endpoints for all of these.
+The coordinated clean server worktree (`melodee-api-1.9`, branch `feat/android-context-and-mix-clean` at `d64a6fb`) adds additive 1.9.0 fields and endpoints for all of these.
 Android must remain useful on a 1.8.0 server, so the client uses feature detection and
 bounded fallbacks rather than assuming the new payload.
 
@@ -89,5 +89,5 @@ bounded fallbacks rather than assuming the new payload.
 - Phone (1.8.0 live server): track/release/year rendering, release artwork, Home highlight,
   playlist strip, pinned section, dynamic count, long-press actions, badges, About versions,
   Settings→Home and detail→tab-root navigation.
-- Local 1.9.0 server: contract/API suites and migrations recorded in the server worktree;
+- Local 1.9.0 server: clean branch `feat/android-context-and-mix-clean` at `d64a6fb`; server prechecks 39 checks (38 passed, 1 pre-existing fixture warning), contract/version/fmt/check all pass; migrations applied;
   the connected phone remains on the remote 1.8.0 deployment until an authorized upgrade.

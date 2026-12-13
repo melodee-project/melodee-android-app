@@ -1,12 +1,16 @@
 # Melodee native API v1 — Android implementation contract
 
-- **Status:** implemented against the audited contract; **not** a live-server, head-unit or
-  vehicle qualification.
-- **OpenAPI input:** [openapi-v1.json](openapi-v1.json), provenance in [README.md](README.md).
+- **Status:** implemented against the vendored additive **1.9.0** contract (local coordinated
+  worktree); **not** a live-server, head-unit or vehicle qualification.
+- **OpenAPI input:** [openapi-v1.json](openapi-v1.json) (1.9.0), provenance in
+  [README.md](README.md). Prior baselines: 1.6.0 and 1.3.0.
 - **Per-feature detail:** [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 - **Client entry points:** `app/src/main/java/org/melodee/android/live/api/`,
   `live/auth/`, `live/cache/`, `live/catalog/`, `live/report/`, `artwork/`.
-- **Decision record:** [ADR-0014](../adr/0014-native-api-v1-device-authorization.md).
+- **Decision records:** [ADR-0014](../adr/0014-native-api-v1-device-authorization.md)
+  (credential model) and
+  [ADR-0015](../adr/0015-listener-index-display-context-and-mix.md) (listener index,
+  display context, shuffle mix and self avatar).
 
 ## 1. Transport and origin rules
 
@@ -225,7 +229,7 @@ bounded per-track detail context and a display-name avatar initial.
 ## 9. Unsupported controls
 
 Artist, Release and Track detail responses embed the authenticated caller's
-`listenerState` — `{favorite, rating?, disliked, pinned}`. The 1.3.0 contract also
+`listenerState` — `{favorite, rating?, disliked, pinned}`. The current contract also
 provides per-entity favorite, rating, dislike, pin and listener-state resources.
 Removing a rating uses `DELETE` (0 is not a valid stored rating). Removed rather than
 faked: username/password and Google sign-in (no usable Android workflow), server-side queue

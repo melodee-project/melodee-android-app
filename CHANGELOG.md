@@ -27,6 +27,7 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Bottom navigation now selects from a destination listener; a tab tap returns to that tab's root (fixes Settings→Home doing nothing).
 - The Home **Shuffle mix** card is larger and easier to read/click: a 54 dp icon tile, title/current-source/subtitle hierarchy, full-card tap target and an accessibility description.
 - Search now debounces at 400 ms, requires at least two characters, keeps the previous results visible while pending, and shows a small progress bar instead of replacing the list with "Searching…" on every keystroke.
+- Documentation aligned with the additive 1.9.0 contract, the 2026-12-13 listener/UX verification, the clean quality-gate evidence and the coordinated server branch provenance.
 - Tracks started from search or random resolve their release context before the first MediaItem so playback artwork is the release cover.
 
 ### Fixed

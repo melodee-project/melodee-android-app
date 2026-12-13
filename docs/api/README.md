@@ -1,16 +1,18 @@
-# Melodee native API — audited contract reference
+# Melodee native API — vendored contract reference
 
 This directory vendors the Melodee **native v1** OpenAPI document and records the
-provenance of the contract the Android client targets.
+provenance of the contract the Android client targets. The current artifact is the local
+additive **1.9.0** contract; it is not a published or audited upstream release. The 1.6.0
+and 1.3.0 sections below are historical audit provenance.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `openapi-v1.json` | Byte-identical copy of the audited upstream artifact `melodee/api/openapi/v1/openapi.json`. |
+| `openapi-v1.json` | Byte-identical copy of the vendored 1.9.0 artifact `melodee/api/openapi/v1/openapi.json`. |
 | `MIGRATION-MATRIX.md` | Every Android request: old assumption, current Rust replacement, credential/scope, pagination/caching/error behaviour, status and test evidence. |
-| `CONTRACT.md` | Condensed implementation contract: transport rules, envelopes, auth lifecycle, streaming, artwork. |
-| `fixtures/` | Sanitised request/response captures for the **current** contract, used by tests and reviewers. |
+| `CONTRACT.md` | Condensed implementation contract: transport rules, envelopes, auth lifecycle, streaming, artwork and the additive 1.9.0 listener/UX fields. |
+| `fixtures/` | Sanitised request/response captures from the 1.6.0 baseline; the 1.9.0 additive fields/endpoints are documented in CONTRACT §8.1, not yet captured as fixtures. |
 | `README.md` | This provenance and usage record. |
 
 ## Provenance
@@ -53,7 +55,8 @@ fixes. It adds:
 
 The server worktree reports `cargo test`/prechecks green for these changes. The Android
 client keeps feature-detection and fallbacks so a 1.6.0/1.8.0 server still renders
-reachable data and never fabricates unavailable context.
+reachable data and never fabricates unavailable context. The client decision is recorded in
+[ADR-0015](../adr/0015-listener-index-display-context-and-mix.md).
 
 ## Verification performed (1.3.0 audit)
 

@@ -1,6 +1,7 @@
 # Melodee Android — Technical Specification
 
-**Version:** 0.1 • **Date:** 2026-11-26  
+**Version:** 0.2
+**Date:** 2026-12-13
 **Requirements:** [PRD.md](PRD.md) • **Delivery plan:** [IMPLEMENTATION.md](IMPLEMENTATION.md)  
 **Decision history:** [ADRs](docs/adr/README.md)
 
@@ -8,7 +9,7 @@
 
 This repository is an authenticated native Android client for **Melodee**. Its Android application has a Compose UI, a Media3 playback service, a live native API catalog and a mandatory sign-in gate. Bundled audio previews are automated-test fixtures only; the app never presents a demo/offline library to a signed-in user.
 
-The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-10 the client is migrated to the audited native API v1 contract (`melodee` commit `3929300`, OpenAPI 1.6.0): device-authorization sign-in, cursor-paged catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. An authorised live deployment (including a registered `melodee-android` device client), real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
+The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-13 the client targets the additive native API v1 contract: the vendored **1.9.0** artifact from the clean `melodee-api-1.9` worktree (`d64a6fb`, base `263c110`), with prior 1.6.0 and 1.3.0 baselines. Device-authorization sign-in, cursor catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. The 2026-12-13 listener/UX review added the listener index, track/release display context, configurable shuffle mix, favorite releases, pinned albums, long-press Track actions, self-avatar plumbing, About versions and dynamic counts; it was exercised on a physical Galaxy S22 against a live 1.8.0 account. The 1.9.0 avatar, community-rated mix and release/artist dislike filters are server-tested but await an authorized deployment. Real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
 
 ## 2. Build and project identity
 

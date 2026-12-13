@@ -14,22 +14,25 @@ cache.
 > sign-in screen. Once signed in, every browsing screen uses the connected server's catalog;
 > if the server has no content the app shows an honest empty state.
 >
-> **Status:** migrated to the native API v1 contract (`melodee` commit `3929300`,
-> OpenAPI 1.6.0; prior audited baseline `9495ab1`, OpenAPI 1.3.0). Device-authorization
-> sign-in, cursor-paged catalog/search, direct authenticated streaming, bounded prefetch,
+> **Status:** targets the native API v1 contract. The vendored contract is the additive
+> **1.9.0** artifact from the clean `melodee-api-1.9` worktree (`d64a6fb`, based on
+> `263c110`); prior baselines are 1.6.0 (`3929300`) and 1.3.0 (`9495ab1`). Device
+> authorization, cursor catalog/search, direct authenticated streaming, bounded prefetch,
 > artwork caching, idempotent play reporting and account-scoped queue persistence are
-> implemented and verified against deterministic fixture servers on an emulator. Artist,
-> Release and Track detail responses carry the caller's
-> embedded `listenerState` (favorite, rating, dislike, pin); the phone and player expose all
-> four controls and the hearted-Artist list. The 1.3.0 listener-state and dislike/pin
-> controls were exercised on a physical Pixel 9 Pro XL over USB on 2026-12-06. A 2026-12-05 physical-phone run against the local development stack verified live device
-> sign-in, catalog/artwork browsing, playback, queue restoration and
-> server-qualified play reporting. Android Auto was also exercised through DHU 2.0 on a
-> Pixel 9 Pro XL with a real Auto 18.1 install, including browse, search, queue and transport.
-> **Not yet qualified:** an authorised production deployment, a physical vehicle, a multi-hour
-> soak, dead zones and Play Store publication. A signed sideload APK is published on the
-> [releases page](https://github.com/melodee-project/melodee-android-app/releases); see
-> [VALIDATION.md](VALIDATION.md) §12–§13 and §16–§17.
+> implemented and tested against deterministic fixtures. The **2026-12-13 listener/UX
+> review** added configurable shuffle mixes, track/release context and covers, favorite
+> releases, pinned albums, long-press Track actions, self-avatar plumbing, About versions,
+> dynamic playlist counts and corrected tab navigation. It was exercised on a physical
+> Galaxy S22 (Android 16 / API 36) against a live **1.8.0** account; the 1.9.0 self-avatar,
+> community-rated mix and release/artist dislike filters are server-tested but **not
+> deployed** to that live server. Earlier 2026-12-05/06 local-stack, DHU 2.0 and Android
+> Auto 18.1 checks remain historical evidence.
+> **Not yet qualified:** an authorized production deployment, a physical vehicle, a
+> multi-hour soak, dead zones and Play Store publication. Evidence:
+> [VALIDATION.md](VALIDATION.md) §27 and
+> [docs/verification/listener-ux-2026-12-13.md](docs/verification/listener-ux-2026-12-13.md).
+> A signed sideload APK is published on the
+> [releases page](https://github.com/melodee-project/melodee-android-app/releases).
 
 ## Install a published release
 
@@ -105,7 +108,16 @@ From the repository root with an Android SDK and JDK 21 configured:
 ./gradlew :app:installDebug
 ```
 
-On Windows, use `gradlew.bat` in place of `./gradlew`. The debug APK is generated under
+The full CI-equivalent local gate is:
+
+```bash
+./gradlew --no-daemon clean :core:test :app:testDebugUnitTest :app:lintDebug \
+  :app:assembleDebug :app:assembleRelease
+```
+
+Run `connectedDebugAndroidTest` on an emulator when the phone has a live session: the
+instrumentation tests call `session.logout()` and clear the account. On Windows, use
+`gradlew.bat` in place of `./gradlew`. The debug APK is generated under
 `app/build/outputs/apk/debug/`. A local `:app:assembleRelease` without the signing
 environment variables produces an unsigned APK; use [docs/RELEASING.md](docs/RELEASING.md)
 or the Release workflow when you need an installable signed build.
@@ -118,10 +130,10 @@ or the Release workflow when you need an installable signed build.
 | Audio | One service-owned ExoPlayer and shared MediaLibrarySession, direct authenticated streaming, bounded temporary playback buffer, queue/position/shuffle restoration |
 | Authentication | Device-authorization grant with a public client id and least-privilege scopes, Keystore-backed AES-GCM record, atomic replacement, honest non-renewable lifecycle, rotating-session coordinator retained for renewable credentials |
 | Android Auto | Live MediaLibraryService hierarchy (`Home`, `Library`, `Playlists`, `Favorites`), cursor→page bridge, search, album expansion and one shared queue |
-| Catalog | Releases/Tracks/Artists with opaque cursor pages, per-type search cursors, debounce and superseded-request cancellation |
+| Catalog | Releases/Tracks/Artists with opaque cursor pages, per-type search cursors, 400 ms/two-character debounce and superseded-request cancellation |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, shared bounded cache for playback and prefetch |
 | Reporting | Durable idempotent play outbox with locally qualified events |
-| Artwork | Owner artwork routes, bounded memory/disk caches, ETag/304/`no-store` handling |
+| Artwork | Owner artwork routes and self avatar, bounded memory/disk caches, revision cache-busting, ETag/304/`no-store` handling |
 | Core logic | Pure-Kotlin credential kinds, coordinator, device polling, cursor pager, play qualification and stream request policy, all Android independent |
 | Preferences | DataStore-backed playback preferences, non-secret account metadata, last successful server origin |
 | Product documentation | PRD, SPEC, phased IMPLEMENTATION plan, fourteen ADRs, UX/design rules, audited contract, migration matrix and sanitised fixtures |

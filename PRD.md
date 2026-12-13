@@ -1,8 +1,10 @@
 # Melodee Android — Product Requirements
 
-**Document version:** 0.1 • **Date:** 2026-11-26 • **Product:** Melodee  
+**Document version:** 0.2
+**Date:** 2026-12-13
+**Product:** Melodee
 **Delivery:** Greenfield Android starter, followed by staged implementation.  
-**Status:** User requirements accepted where identified; implementation proposals and tuning remain subject to validation.
+**Status:** User requirements accepted where identified; the 2026-12-13 listener/UX review is accepted and tracked in §4.2.1; implementation proposals and tuning remain subject to validation.
 
 ## 1. Product outcome
 
@@ -63,7 +65,7 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 | P-03 | Search | Search artists, albums, tracks and playlists with cancellation, empty and unavailable states. |
 | P-04 | Library | Browse artists, albums ("releases"), songs ("tracks"), liked songs and playlists with sensible sorting and server cursor pagination. |
 | P-05 | Details | Album, artist and playlist pages support playback and queue actions. |
-| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the 1.3.0–1.6.0 contract. |
+| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the current native contract (1.6.0 baseline plus additive 1.9.0 fields). |
 | P-07 | Background | Phone, lock screen, system media controls and Android Auto operate one playback session. |
 | P-08 | Album caching | Prefetch upcoming album content in playback order without delaying first audio. |
 | P-09 | Queue caching | Protect a rolling window; recompute immediately after skip, shuffle or edits. |
