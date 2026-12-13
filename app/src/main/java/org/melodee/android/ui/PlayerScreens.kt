@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,118 +45,147 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, onBack: () -> 
         return
     }
     var scrubPosition by remember(track.id) { mutableStateOf<Float?>(null) }
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(Color(0xFF33213E), Ink), endY = 1500f)).verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Rounded.KeyboardArrowDown, "Close player", modifier = Modifier.size(30.dp)) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("STREAMING", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
-                val releaseLine = listOfNotNull(
-                    track.albumTitle.takeIf { it.isNotBlank() },
-                    track.releaseYear.takeIf { it > 0 }?.toString(),
-                ).joinToString(" · ")
-                if (releaseLine.isNotEmpty()) {
-                    Text(
-                        releaseLine,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+    val liked = nowPlayingLiked(track)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
+        listOf(Color(0xFF33213E), Ink), endY = 1500f))
+        .padding(horizontal = 24.dp, vertical = 12.dp)) {
+        // The artwork takes the height the fixed controls leave. A compact
+        // 360 x 780 dp phone fits without scrolling; landscape, split-screen and
+        // very large font configurations keep the scroll fallback.
+        val portrait = maxHeight >= 600.dp && LocalDensity.current.fontScale <= 1.6f
+        Column(
+            if (portrait) Modifier.fillMaxSize()
+            else Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.Rounded.KeyboardArrowDown, "Close player", modifier = Modifier.size(30.dp)) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("STREAMING", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
+                    val releaseLine = listOfNotNull(
+                        track.albumTitle.takeIf { it.isNotBlank() },
+                        track.releaseYear.takeIf { it > 0 }?.toString(),
+                    ).joinToString(" · ")
+                    if (releaseLine.isNotEmpty()) {
+                        Text(
+                            releaseLine,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 }
+                IconButton(onClick = onQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Open queue") }
             }
-            IconButton(onClick = onQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Open queue") }
-        }
-        Spacer(Modifier.height(18.dp))
-        Cover(
-            track.artwork, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f),
-            "${track.albumTitle.ifBlank { track.title }} artwork",
-        )
-        Spacer(Modifier.height(22.dp))
-        Column(Modifier.fillMaxWidth()) {
-            Text(
-                track.title,
-                style = MaterialTheme.typography.headlineMedium,
-                maxLines = 5,
-                overflow = TextOverflow.Ellipsis,
-            )
-            track.artist.takeIf { it.isNotBlank() }?.let { artist ->
-                Text(
-                    artist,
-                    color = Muted,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 5.dp),
+            if (portrait) {
+                Box(Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp), contentAlignment = Alignment.Center) {
+                    BoxWithConstraints {
+                        val side = minOf(maxWidth, maxHeight, 320.dp)
+                        Cover(
+                            track.artwork, Modifier.size(side),
+                            "${track.albumTitle.ifBlank { track.title }} artwork",
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(10.dp))
+                Cover(
+                    track.artwork, Modifier.widthIn(max = 240.dp).fillMaxWidth().aspectRatio(1f),
+                    "${track.albumTitle.ifBlank { track.title }} artwork",
                 )
             }
-            val liked = nowPlayingLiked(track)
-            Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                IconButton(onClick = { vm.favorite(track.id) }) {
-                    Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        if (liked) "Remove from favorites" else "Add to favorites",
-                        tint = if (liked) Accent else SoftWhite)
+            Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                track.artist.takeIf { it.isNotBlank() }?.let { artist ->
+                    Text(
+                        artist,
+                        color = Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 5.dp),
+                    )
                 }
-                IconButton(onClick = { vm.dislikeTrack(track.id) }) {
-                    Icon(Icons.Rounded.ThumbDown,
-                        if (track.disliked) "Remove dislike" else "Dislike",
-                        tint = if (track.disliked) SoftWhite else Muted)
+                // Rating shares the action line: five stars spread across the
+                // space the three buttons leave, so nothing wraps on narrow phones.
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { vm.favorite(track.id) }) {
+                        Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            if (liked) "Remove from favorites" else "Add to favorites",
+                            tint = if (liked) Accent else SoftWhite)
+                    }
+                    IconButton(onClick = { vm.dislikeTrack(track.id) }) {
+                        Icon(Icons.Rounded.ThumbDown,
+                            if (track.disliked) "Remove dislike" else "Dislike",
+                            tint = if (track.disliked) SoftWhite else Muted)
+                    }
+                    IconButton(onClick = { vm.pinTrack(track.id) }) {
+                        Icon(Icons.Rounded.PushPin,
+                            if (track.pinned) "Unpin" else "Pin",
+                            tint = if (track.pinned) Accent else Muted)
+                    }
+                    Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                        RatingRow(
+                            track.rating,
+                            { vm.rateTrack(track.id, it) },
+                            modifier = Modifier.widthIn(max = 200.dp),
+                            compact = true,
+                        )
+                    }
                 }
-                IconButton(onClick = { vm.pinTrack(track.id) }) {
-                    Icon(Icons.Rounded.PushPin,
-                        if (track.pinned) "Unpin" else "Pin",
-                        tint = if (track.pinned) Accent else Muted)
+            }
+            Spacer(Modifier.height(4.dp))
+            Slider(value = scrubPosition ?: state.positionMs.toFloat(),
+                onValueChange = { scrubPosition = it },
+                valueRange = 0f..state.durationMs.toFloat().coerceAtLeast(1f),
+                onValueChangeFinished = { scrubPosition?.let { vm.seek(it.toLong()) }; scrubPosition = null },
+                modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                Text(formatTime(scrubPosition?.toLong() ?: state.positionMs), color = Muted, style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.weight(1f))
+                Text(formatTime(state.durationMs), color = Muted, style = MaterialTheme.typography.labelSmall)
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = vm::shuffle) {
+                    Icon(Icons.Rounded.Shuffle, if (state.shuffle) "Disable shuffle" else "Enable shuffle",
+                        tint = if (state.shuffle) Accent else Muted)
+                }
+                IconButton(onClick = vm::previous, modifier = Modifier.size(54.dp)) {
+                    Icon(Icons.Rounded.SkipPrevious, "Previous track", modifier = Modifier.size(34.dp))
+                }
+                if (state.isBuffering) {
+                    Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Accent, modifier = Modifier.size(52.dp))
+                    }
+                } else PlayCircle(vm::togglePlay, playing = state.isPlaying, size = 76)
+                IconButton(onClick = vm::next, modifier = Modifier.size(54.dp)) {
+                    Icon(Icons.Rounded.SkipNext, "Next track", modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = vm::repeat) {
+                    Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        "Repeat: ${when (state.repeatMode) { Player.REPEAT_MODE_ONE -> "one"; Player.REPEAT_MODE_ALL -> "all"; else -> "off" }}",
+                        tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) Muted else Accent)
                 }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        RatingRow(track.rating, { vm.rateTrack(track.id, it) })
-        Spacer(Modifier.height(6.dp))
-        Slider(value = scrubPosition ?: state.positionMs.toFloat(),
-            onValueChange = { scrubPosition = it },
-            valueRange = 0f..state.durationMs.toFloat().coerceAtLeast(1f),
-            onValueChangeFinished = { scrubPosition?.let { vm.seek(it.toLong()) }; scrubPosition = null },
-            modifier = Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-            Text(formatTime(scrubPosition?.toLong() ?: state.positionMs), color = Muted, style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.weight(1f))
-            Text(formatTime(state.durationMs), color = Muted, style = MaterialTheme.typography.labelSmall)
-        }
-        Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = vm::shuffle) {
-                Icon(Icons.Rounded.Shuffle, if (state.shuffle) "Disable shuffle" else "Enable shuffle",
-                    tint = if (state.shuffle) Accent else Muted)
+            FilledTonalButton(onClick = onQueue, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null)
+                Spacer(Modifier.width(10.dp))
+                Text("Up next")
+                Spacer(Modifier.weight(1f))
+                Text(countLabel(state.queue.size, "track"), color = Muted)
             }
-            IconButton(onClick = vm::previous, modifier = Modifier.size(54.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, "Previous track", modifier = Modifier.size(34.dp))
-            }
-            if (state.isBuffering) {
-                Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Accent, modifier = Modifier.size(52.dp))
-                }
-            } else PlayCircle(vm::togglePlay, playing = state.isPlaying, size = 76)
-            IconButton(onClick = vm::next, modifier = Modifier.size(54.dp)) {
-                Icon(Icons.Rounded.SkipNext, "Next track", modifier = Modifier.size(34.dp))
-            }
-            IconButton(onClick = vm::repeat) {
-                Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    "Repeat: ${when (state.repeatMode) { Player.REPEAT_MODE_ONE -> "one"; Player.REPEAT_MODE_ALL -> "all"; else -> "off" }}",
-                    tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) Muted else Accent)
-            }
+            Text("Streaming from your Melodee server",
+                color = Muted, fontSize = 10.sp,
+                modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), textAlign = TextAlign.Center)
         }
-        FilledTonalButton(onClick = onQueue, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null)
-            Spacer(Modifier.width(10.dp))
-            Text("Up next")
-            Spacer(Modifier.weight(1f))
-            Text(countLabel(state.queue.size, "track"), color = Muted)
-        }
-        Text("Streaming from your Melodee server",
-            color = Muted, fontSize = 11.sp,
-            modifier = Modifier.padding(top = 20.dp, bottom = 12.dp), textAlign = TextAlign.Center)
     }
 }
 

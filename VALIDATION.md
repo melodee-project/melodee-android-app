@@ -81,8 +81,8 @@ Run from the repository root with `JAVA_HOME` pointing at JDK 21.
 
 | # | Command | Outcome |
 |---|---|---|
-| 1 | `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --rerun-tasks` | **PASS** — `BUILD SUCCESSFUL in 1m 42s`, 64 tasks executed (no cache); 53 core + 67 app unit tests, 0 failures; debug APK produced; lint 34 warnings, **0 errors**, `lintDebug` green |
-| 2 | `./gradlew :app:connectedDebugAndroidTest` | **PASS** — `BUILD SUCCESSFUL in 1m 30s`, 20 instrumentation tests on `Pixel_9_Pro_XL` (Android 17), 0 failures |
+| 1 | `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --rerun-tasks` | **PASS** — `BUILD SUCCESSFUL in 2m 25s`, 64 tasks executed (no cache); 53 core + 156 app unit tests, 0 failures; debug APK produced; lint 22 warnings + 1 hint, **0 errors**, `lintDebug` green |
+| 2 | `adb -s emulator-5554 shell am instrument -w -r org.melodee.android.test/androidx.test.runner.AndroidJUnitRunner` after installing the debug and androidTest APKs | **PASS** — `OK (28 tests)` in 143.6 s on `Pixel_9_Pro_XL` (Android 17), 0 failures; the all-device `connectedDebugAndroidTest` task was deliberately not used so the phone's live session was not wiped |
 | 3 | `python3 scripts/melodee_prod_smoke.py` without a server | **NOT RUN** — requires an authorised deployment (`MELODEE_BASE_URL`); no live access existed |
 | 4 | DHU / physical vehicle | **NOT RUN** — no head unit or vehicle environment |
 | 5 | Four-hour live playback soak | **NOT RUN** — requires an authorised deployment and real-time wall clock |
@@ -97,13 +97,13 @@ console output.
 | Suite | Tests | Failures | Errors | Skipped |
 |---|---|---|---|---|
 | `:core:test` | 53 | 0 | 0 | 0 |
-| `:app:testDebugUnitTest` | 67 | 0 | 0 | 0 |
-| `:app:connectedDebugAndroidTest` | 20 | 0 | 0 | 0 |
-| **Total** | **140** | **0** | **0** | **0** |
+| `:app:testDebugUnitTest` | 156 | 0 | 0 | 0 |
+| Instrumentation (manual `am instrument`, `emulator-5554`) | 28 | 0 | 0 | 0 |
+| **Total** | **237** | **0** | **0** | **0** |
 
-Lint: **0 errors**, 34 warnings — 24 are pinned-version notices (`GradleDependency`,
-`NewerVersionAvailable`, `AndroidGradlePluginVersion`) that ADR-0010 requires an upgrade
-decision for, 7 `VectorRaster`, 1 `OldTargetApi` (targetSdk 36), 1 `MonochromeLauncherIcon`.
+Lint: **0 errors**, 22 warnings (14 pinned-version notices — `GradleDependency`,
+`NewerVersionAvailable`, `AndroidGradlePluginVersion` — that ADR-0010 requires an upgrade
+decision for, 7 `VectorRaster`, 1 `OldTargetApi`) and 1 `AutoboxingStateCreation` hint.
 
 ### Pure Kotlin (`:core:test`)
 
@@ -131,7 +131,7 @@ decision for, 7 `VectorRaster`, 1 `OldTargetApi` (targetSdk 36), 1 `MonochromeLa
 | `ArtworkHttpCacheContractTest` | `max-age` reuse with no network request; `no-store` never cached; stale entry revalidated with `If-None-Match`/304 and bytes reused; changed validator returns the new bytes |
 | `ContractGuardTest` | no legacy endpoint in runtime source or smoke scripts; migrated route graph present; no credential decoding; fixtures/scripts clean |
 
-### Instrumentation (`:app:connectedDebugAndroidTest`)
+### Instrumentation (`am instrument`, `emulator-5554`)
 
 | Area | Cases |
 |---|---|
@@ -140,7 +140,7 @@ decision for, 7 `VectorRaster`, 1 `OldTargetApi` (targetSdk 36), 1 `MonochromeLa
 | `LiveMusicCatalogTest` | device sign-in then cursor catalog and media identity; playlist duplicate entries preserved; favorites and grouped search; favorite PUT/DELETE; queue snapshot round trip without transport URLs; credential scoped and non-renewable |
 | `LivePlaybackSmokeTest` | real service + `MediaBrowser`: live audio reaches active playback, queue and metadata |
 | `MediaLibrarySmokeTest` | browse root/albums/album children through the media library service and play an album queue, then advance to the next track |
-| `LiveLibraryUiTest` | connected library renders on the phone; logout returns to the sign-in gate with the server prefilled |
+| `LiveLibraryUiTest` | connected library renders on the phone; logout returns to the sign-in gate with the server prefilled; Now Playing fits the phone with the rating on the favorite/dislike/pin line (asserted from node bounds) |
 | `ArtworkLoaderConfigurationTest` | the app installs its own process-wide loader with a bounded memory cache, a bounded disk cache and an artwork-specific directory separate from the audio cache |
 | `SimulatedPlaybackSoakTest` | 460 track transitions (>4 h of programmed audio) with constant queue size, no player error, authenticated stream connections, and the session still browsing afterwards |
 
@@ -1339,3 +1339,33 @@ BUILD SUCCESSFUL
 
 Fixture, local-server and live-1.8.0 evidence are explicitly separated; none of the
 above is a production or vehicle qualification.
+
+## 28. Now Playing compact layout — attached SM-S901U1, 2026-12-13
+
+The track playing view stacked favorite/dislike/pin on one row and the 1–5 rating on a
+second row. On the attached device the transport row was clipped and **Up next** plus the
+streaming note were below the fold, so the player required a scroll gesture.
+
+Verified in this session:
+
+- The rating shares the favorite/dislike/pin line. In compact mode the five stars divide the
+  width left by the three buttons (capped at 200 dp on wider screens); tapping the active star
+  still clears the rating and changes its content description to `Clear N-star rating`.
+- The artwork takes the height left by the fixed controls, capped at 320 dp; the title is
+  bounded to two lines and vertical spacing is tightened.
+- Configurations with less than 600 dp of height or font scale above 1.6 keep the previous
+  scrollable layout, so landscape and split-screen controls remain reachable.
+
+### 28.1 Evidence
+
+| Check | Result |
+|---|---|
+| Attached device | SM-S901U1 (`R5CT7231YFN`), Android 16 (API 36), 1080 × 2340 px @ 480 dpi = 360 × 780 dp, 3-button navigation |
+| Debug build | `:app:assembleDebug` succeeded; `adb install -r` kept the existing app data and live session |
+| Portrait, font scale 1.0 | **PASS** — no scrollable node remains. `uiautomator` bounds: favorite/dislike/pin `y=1329–1401`; rate 1–5 stars `y=1332–1398` (same line); play `y=1707–1821`; Up next `y=1938–1998`; streaming note `y=2070–2142`, above the navigation bar at ~2196 px |
+| Portrait, font scale 1.3 | **PASS** — cover shrank and every control, including the streaming note, stayed visible |
+| Portrait, font scale 1.5 | **PASS** — play `y=1670–1784`; Up next `y=1884–1979`; streaming note `y=2033–2142`; rating still on the action line (`y=1273–1345`) |
+| Landscape (`user_rotation=1`) | **PASS** — the sub-600 dp scroll fallback engaged; after one swipe, rating (`y=251–317`) shared the action line (`y=248–320`) and Up next/streaming note were reachable at `y=857–917` / `y=989–1044` |
+| Rating interaction | **PASS** — tapping the 4th star produced `Clear 4-star rating`; tapping it again cleared the stars; the server state was left unchanged |
+| Instrumentation | **PASS** — `LiveLibraryUiTest.nowPlayingFitsOnPhoneWithRatingOnTheActionLine` asserts Up next and the streaming note are displayed and the rating bounds overlap the action line; full suite `OK (28 tests)` in 143.6 s |
+| Landscape/very-large-font review | **PASS for reachability only** — the fallback scrolls; no claim is made that every control fits simultaneously in landscape |

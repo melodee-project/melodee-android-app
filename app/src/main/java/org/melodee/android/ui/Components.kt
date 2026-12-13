@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -243,7 +244,8 @@ fun countLabel(count: Int, singular: String, plural: String = "${singular}s"): S
 fun MiniPlayer(state: PlaybackUiState, onOpen: () -> Unit, onPlay: () -> Unit, onNext: () -> Unit) {
     val track = state.current ?: return
     Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp))
-        .background(Raised).clickable(onClick = onOpen)) {
+        .background(Raised).clickable(onClickLabel = "Open player", onClick = onOpen)
+        .testTag("mini-player")) {
         Row(Modifier.padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(track.artwork, Modifier.size(44.dp), "${track.title} artwork")
@@ -283,23 +285,36 @@ fun SettingRow(icon: ImageVector, title: String, subtitle: String? = null, onCli
     }
 }
 
+/**
+ * The one 1–5 rating control.
+ *
+ * [compact] shares the width the caller gives it between the five stars, so the
+ * player can place the rating on the same line as its favorite/dislike/pin
+ * actions on a 360 dp-wide phone. Tapping the active star still clears the
+ * rating, which is the compact row's only clear affordance.
+ */
 @Composable
-fun RatingRow(rating: Int, onRate: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun RatingRow(
+    rating: Int,
+    onRate: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         (1..5).forEach { star ->
             IconButton(
                 onClick = { onRate(if (rating == star) 0 else star) },
-                modifier = Modifier.size(38.dp),
+                modifier = if (compact) Modifier.weight(1f).height(44.dp) else Modifier.size(38.dp),
             ) {
                 Icon(
                     if (star <= rating) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                     contentDescription = if (star <= rating) "Clear $star-star rating" else "Rate $star stars",
                     tint = if (star <= rating) Accent else Muted,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(if (compact) 22.dp else 24.dp),
                 )
             }
         }
-        if (rating > 0) {
+        if (!compact && rating > 0) {
             TextButton(onClick = { onRate(0) }) { Text("Clear", color = Accent) }
         }
     }

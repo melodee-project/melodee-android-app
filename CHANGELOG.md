@@ -23,6 +23,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Vendored the additive **1.9.0** API contract and ADR-0015 for the listener index, display context and mix policy.
 
 ### Changed
+- Now Playing keeps the 1–5 rating on the same line as favorite, dislike and pin and sizes the artwork to the height the fixed controls leave, so a compact 360 × 780 dp phone shows the whole player without scrolling; landscape, split-screen and very large font configurations keep the scroll fallback.
+- The mini-player now names its open action "Open player" for accessibility.
 - Home **Your playlists** now prefers owned playlists, then public/shared playlists, then dynamic playlists, and hides the section when none exist.
 - Bottom navigation now selects from a destination listener; a tab tap returns to that tab's root (fixes Settings→Home doing nothing).
 - The Home **Shuffle mix** card is larger and easier to read/click: a 54 dp icon tile, title/current-source/subtitle hierarchy, full-card tap target and an accessibility description.

@@ -26,7 +26,7 @@ A cache status is not a download status. Do not add downloaded filters or offlin
 
 ## 5. Now Playing and queue
 
-Give artwork breathing room. Show the release cover, track title/artist and release · year, elapsed/total time, a usable seek control, previous/play-pause/next, shuffle and repeat. Keep tertiary actions secondary. Transport controls mirror Media3 state; no separate timer simulates playback. Favorite state is functional only if backed by an actual repository.
+Give artwork breathing room. Show the release cover, track title/artist and release · year, elapsed/total time, a usable seek control, previous/play-pause/next, shuffle and repeat. Keep tertiary actions secondary. The 1–5 rating shares the tertiary action line with favorite, dislike and pin, and the artwork yields height so the full control set fits a compact 360 × 780 dp phone without scrolling; short or very large-font configurations retain a scroll fallback. Transport controls mirror Media3 state; no separate timer simulates playback. Favorite state is functional only if backed by an actual repository.
 
 Queue order is the playback order, including shuffle. Reordering, Play Next and removing a track update the same service-owned queue and prefetch priorities. An active entry is identifiable without color alone. When a user pauses during a fault, reconnection must not override that choice.
 
