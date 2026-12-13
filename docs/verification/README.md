@@ -3,7 +3,9 @@
 **Current evidence (2026-12-13):**
 [listener-ux-2026-12-13.md](listener-ux-2026-12-13.md) — listener/UX review, quality gates,
 phone checks and the local 1.9.0 server prechecks. The authoritative status narrative is
-[VALIDATION.md](../../VALIDATION.md) §27.
+[VALIDATION.md](../../VALIDATION.md) §27. Phone voice direct-intent and cold-start evidence
+is [VALIDATION.md](../../VALIDATION.md) §29; Assistant NLU, Gemini and vehicle voice were
+not exercised.
 
 **Historical baseline captures (2026-11-26):**
 

@@ -18,6 +18,7 @@ there is no offline catalog, demo library or user-managed download.
 | Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, dynamic-playlist bounded counts, tab-root navigation, compact Now Playing with the rating on the action line and artwork yielding height on a 360 × 780 dp phone; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized 1.9.0 server deployment for avatar/community live acceptance |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05) and against the user's 1.8.0 account (2026-12-13 listener/UX run); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
+| Voice | Headless `MEDIA_PLAY_FROM_SEARCH` dispatch, classic Assistant `PLAY_MEDIA` App Actions, server-filtered title/artist/album resolution and named-assistant controller policy | Direct device intents verified; Assistant NLU indexing, Gemini phone routing (known unsupported) and vehicle voice remain |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache, including an unknown-content-length byte ceiling | Real disk-full/large-FLAC/throughput/eviction measurements |
 | Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Live grants exercised on the local dev stack and the user's live 1.8.0 server; every deployment must still register `melodee-android` |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
@@ -313,6 +314,27 @@ search behaviour and About. The coordinated 1.9.0 server branch
 `feat/android-context-and-mix-clean` at `d64a6fb` passes contract/version checks and the full
 39-check server prechecks; an authorized deployment is still required for live acceptance of
 the self avatar, community mix and release/artist dislike filters.
+
+## 12.2 Phase 11 — Phone voice requests (2026-12-13)
+
+- **App Actions:** `res/xml/shortcuts.xml` declares `actions.intent.PLAY_MEDIA` for artist,
+  album, song, playlist and unstructured media. A headless
+  `VoicePlayDispatchActivity` receives `MEDIA_PLAY_FROM_SEARCH`, binds one
+  `MediaController` to the existing service and finishes before `onResume`.
+- **Resolution:** typed `EXTRA_MEDIA_*` slots take precedence over the raw sentence.
+  `MusicCatalog.searchTracks` sends the server's `q`, `artist` and `release` filters.
+  Ranking normalizes apostrophes, accents, case and punctuation, and rejects a title match
+  by a different credited artist when the assistant supplied one. A song queues its album
+  and starts at that song; an album starts at track one. "Play my favorites" uses the
+  canonical favorites page, removes disliked tracks through the listener index, shuffles
+  and starts a `RADIO` queue.
+- **Controller boundary:** named assistant packages receive player commands only; they do
+  not receive library browse commands. Arbitrary controllers stay rejected and the catalog
+  remains the only media authority.
+- **Limits:** App Actions is the classic Assistant path. Gemini on the phone does not read
+  App Actions and routes only to Google's partner list; AppFunctions is an experimental
+  preview and is not adopted. Sideloaded builds may not be indexed by Assistant until a
+  Play-published build is registered. See [ADR-0016](docs/adr/0016-phone-voice-playback.md).
 
 ## 13. Evidence format
 

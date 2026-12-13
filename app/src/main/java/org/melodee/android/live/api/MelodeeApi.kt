@@ -308,6 +308,9 @@ class MelodeeApi(
         limit: Int,
         cursor: String? = null,
         query: String? = null,
+        artist: String? = null,
+        release: String? = null,
+        genre: String? = null,
         sort: String? = null,
         direction: String? = null,
     ): ListDto<TrackDto> = jsonResponse(
@@ -315,6 +318,9 @@ class MelodeeApi(
             addQueryParameter("limit", limit.toString())
             cursor?.let { addQueryParameter("cursor", it) }
             query?.takeIf { it.isNotBlank() }?.let { addQueryParameter("q", it) }
+            artist?.takeIf { it.isNotBlank() }?.let { addQueryParameter("artist", it) }
+            release?.takeIf { it.isNotBlank() }?.let { addQueryParameter("release", it) }
+            genre?.takeIf { it.isNotBlank() }?.let { addQueryParameter("genre", it) }
             sort?.let { addQueryParameter("sort", it) }
             direction?.let { addQueryParameter("direction", it) }
         },

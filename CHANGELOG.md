@@ -21,6 +21,7 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Favorite/dislike badges on search and list rows for tracks, releases and artists.
 - Dynamic playlist detail shows `N songs`/`N+ songs`/no-match instead of `0 songs`.
 - Vendored the additive **1.9.0** API contract and ADR-0015 for the listener index, display context and mix policy.
+- Phone voice playback: classic Assistant `actions.intent.PLAY_MEDIA` App Actions, a headless `MEDIA_PLAY_FROM_SEARCH` dispatch Activity, server-filtered title/artist/release resolution that tolerates apostrophes and accents, randomized favorites ("play my favorites"), and a named-assistant controller policy that grants player commands only.
 
 ### Changed
 - Now Playing keeps the 1–5 rating on the same line as favorite, dislike and pin and sizes the artwork to the height the fixed controls leave, so a compact 360 × 780 dp phone shows the whole player without scrolling; landscape, split-screen and very large font configurations keep the scroll fallback.
@@ -35,6 +36,7 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 ### Fixed
 - Favorite/dislike state updates now merge into the account listener index and every loaded row.
 - Playlist add-to-playlist handles a revision conflict with one refresh/retry; new playlists are created idempotently with the first track.
+- Voice requests no longer search the whole spoken sentence as a track title or get rejected as an unknown controller; a no-match request leaves the current queue intact.
 
 ## [2026.12.1] - 2026-12-11
 

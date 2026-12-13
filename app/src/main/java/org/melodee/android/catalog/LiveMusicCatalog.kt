@@ -730,6 +730,38 @@ class LiveMusicCatalog(
     }
 
     /**
+     * One bounded filtered Track page for voice resolution.
+     *
+     * The server applies the title/artist/release filters before the LIMIT, so a
+     * large library does not have to be scanned by the client. No cursor is
+     * exposed: a voice request is a single best-match lookup, never a library walk.
+     */
+    override suspend fun searchTracks(
+        title: String?,
+        artist: String?,
+        release: String?,
+        limit: Int,
+    ): List<Track> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.tracks(
+                ctx.origin,
+                token,
+                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                cursor = null,
+                query = title,
+                artist = artist,
+                release = release,
+                sort = "title",
+                direction = "asc",
+            )
+        }
+        return page.items.map { dto: TrackDto ->
+            dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+        }
+    }
+
+    /**
      * A one-shot random selection from the server's eligible set.
      *
      * This is intentionally not paged or cached: a "shuffle mix" is a fresh read, and

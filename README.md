@@ -130,13 +130,14 @@ or the Release workflow when you need an installable signed build.
 | Audio | One service-owned ExoPlayer and shared MediaLibrarySession, direct authenticated streaming, bounded temporary playback buffer, queue/position/shuffle restoration |
 | Authentication | Device-authorization grant with a public client id and least-privilege scopes, Keystore-backed AES-GCM record, atomic replacement, honest non-renewable lifecycle, rotating-session coordinator retained for renewable credentials |
 | Android Auto | Live MediaLibraryService hierarchy (`Home`, `Library`, `Playlists`, `Favorites`), cursor→page bridge, search, album expansion and one shared queue |
+| Voice | Headless `MEDIA_PLAY_FROM_SEARCH` dispatch, `actions.intent.PLAY_MEDIA` for the classic Assistant, server-filtered title/artist/album/playlist resolution, randomized favorites and a named-assistant controller policy; Gemini phone routing is a Google-side limitation |
 | Catalog | Releases/Tracks/Artists with opaque cursor pages, per-type search cursors, 400 ms/two-character debounce and superseded-request cancellation |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, shared bounded cache for playback and prefetch |
 | Reporting | Durable idempotent play outbox with locally qualified events |
 | Artwork | Owner artwork routes and self avatar, bounded memory/disk caches, revision cache-busting, ETag/304/`no-store` handling |
 | Core logic | Pure-Kotlin credential kinds, coordinator, device polling, cursor pager, play qualification and stream request policy, all Android independent |
 | Preferences | DataStore-backed playback preferences, non-secret account metadata, last successful server origin |
-| Product documentation | PRD, SPEC, phased IMPLEMENTATION plan, fourteen ADRs, UX/design rules, audited contract, migration matrix and sanitised fixtures |
+| Product documentation | PRD, SPEC, phased IMPLEMENTATION plan, sixteen ADRs, UX/design rules, audited contract, migration matrix and sanitised fixtures |
 | Design references | Exact supplied logo and selected concept image, with superseded mockup text documented |
 | Build | Gradle wrapper, version catalog and reproducible native project structure |
 
@@ -215,6 +216,47 @@ Follow Google's [Desktop Head Unit setup](https://developer.android.com/training
 with a supported Android Auto test environment. A phone emulator run alone is **not** Android
 Auto qualification. DHU 2.0 was exercised on a Pixel 9 Pro XL with Android Auto 18.1 on
 2026-12-05; physical-vehicle qualification remains outstanding for this revision.
+
+## Voice requests
+
+The supported phone phrase is:
+
+> **"Hey Google, play Rosalinda's Eyes by Billy Joel on Melodee"**
+
+The app also accepts a title alone, an album, an artist and a playlist. **"Play my
+favorites"** or **"play my liked songs"** starts the same randomized favorites queue as the
+Home **Favorites** shuffle: the account's favorites, disliked tracks removed, shuffled. The
+assistant's title/artist/album slots are used directly; if only a sentence arrives, it is
+split at " by ". Matching tolerates apostrophes, accents and punctuation, so "Rosalindas
+Eyes" finds the server's "Rosalinda's Eyes". A song queues its album and starts at that
+song; an album starts at track one; an artist starts at its first server-listed release.
+
+**Assistant surface matters.** This uses the classic Google Assistant App Actions
+built-in intent `actions.intent.PLAY_MEDIA`. Gemini replaced the classic Assistant on
+Android phones in September 2026 and does not read App Actions; its phone media routing is
+a Google-side partner list that an app cannot join from its manifest. "Ask Melodee to
+play…" was the older conversational-action invocation and is not the media phrase. On a
+Gemini-only phone, use Android Auto voice or the media session's transport controls
+("pause", "next"); transport control still works. App Actions registration is also
+Google-side and best-effort, so a sideloaded build may not appear until the app is published
+through Play Console and Assistant re-indexes the device. On a classic-Assistant phone,
+open **Google app → profile → Settings → Google Assistant → Music** and choose **Melodee**
+(or **No default provider**) so the "on Melodee" suffix is honoured; a partner default such
+as Spotify can pre-empt the request. See
+[ADR-0016](docs/adr/0016-phone-voice-playback.md).
+
+To exercise the same service path without Assistant (replace the query as needed):
+
+```bash
+adb shell "am start -a android.media.action.MEDIA_PLAY_FROM_SEARCH \
+  -n org.melodee.android/.VoicePlayDispatchActivity \
+  --es query 'Rosalindas Eyes by Billy Joel'"
+```
+
+A signed-in session is required. Unknown media fails without changing the current queue,
+and the app never plays an external media URI submitted by a controller. Direct/legacy
+intents that still carry the retired "ask Melodee to" prefix are tolerated and stripped,
+but Google may not generate that intent; the media phrase remains "play … on Melodee".
 
 ## Before connecting a real server
 

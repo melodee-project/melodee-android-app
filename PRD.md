@@ -92,6 +92,13 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 | P-25 | Random integrity | No shuffle/random path includes a disliked track, a track on a disliked release, or a track by a disliked artist. |
 | P-26 | Dynamic counts | Dynamic playlists show a label or a bounded `N`/`N+` count; never the false `0 songs`. |
 
+### 4.2.2 Voice request requirements (2026-12-13)
+
+| ID | Area | Required outcome |
+|---|---|---|
+| P-27 | Phone voice | On an assistant that supports App Actions, “play Rosalinda’s Eyes by Billy Joel on Melodee” starts that song in its album queue on the one service-owned session; title-only, album, artist, bounded playlist and randomized favorites requests resolve deterministically. |
+| P-28 | Voice boundaries | No-match requests leave the current queue intact and never play an external URI. Only named assistant packages receive player commands, and they receive no library-browse commands. Classic Assistant App Actions is supported; Gemini phone routing and AppFunctions are explicitly outside this release. |
+
 ### 4.3 Later, separately qualified capabilities
 
 Lyrics, advanced recommendations, equalizer, ReplayGain, crossfade, casting, multiple simultaneous server profiles and server-synchronized queues require independent capability and UX decisions. Gapless album playback is a core acceptance goal; crossfade is a separate behavior and must not be substituted for it. Native Android Automotive OS distribution and templated car media UI are separate scope decisions.

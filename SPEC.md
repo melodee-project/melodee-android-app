@@ -222,6 +222,25 @@ The authenticated Android Auto hierarchy exposes Home, Library, Playlists and Fa
 
 Media3 search callbacks and request metadata handle search-to-play requests. Do not implement legacy `onPlayFromSearch` as if it were a `MediaLibraryService` callback. Unknown IDs return an appropriate library error; arbitrary external URIs must not be played simply because an untrusted controller submitted them.
 
+Phone voice has a separate, deliberately narrow entry surface. A headless
+`VoicePlayDispatchActivity` receives classic-Assistant `MEDIA_PLAY_FROM_SEARCH` intents and
+submits one `RequestMetadata.searchQuery`/extras request to the same session. Media3's
+legacy session stub has already translated `onPlayFromSearch` into `onSetMediaItems`; the
+service resolves the typed `EXTRA_MEDIA_TITLE`/`EXTRA_MEDIA_ARTIST`/`EXTRA_MEDIA_ALBUM`
+slots through the server's filtered `/tracks` read (title, credited artist, release) and a
+punctuation-insensitive rank. Raw sentences are split at " by " only as a fallback. A song
+queues its album; an album starts at its first track; an artist starts at its first
+server-listed release. "Play my favorites" / "play my liked songs" uses the canonical
+favorites page (not the server random endpoint, whose favorite filter older deployments do
+not honor), removes disliked tracks through the account listener index, shuffles the
+bounded page and starts a `RADIO` queue. A request never walks the library and never exceeds
+a bounded page.
+Named assistant packages receive player commands only, never library browse commands, and
+the catalog still validates every media id. App Actions is the classic Assistant
+mechanism; Gemini on the phone does not read App Actions and its partner list is not
+app-controlled. AppFunctions is not adopted in this release. See
+[ADR-0016](docs/adr/0016-phone-voice-playback.md).
+
 Use explicit AudioAttributes with automatic focus handling where chosen. Steering-wheel and host controls operate session commands. Audio output volume belongs to platform/vehicle policy. Calls and navigation prompts are validated separately. Car setup preferences are reached from phone Settings and must not imply the app can override host auto-launch/auto-resume policy.
 
 Production qualification includes DHU, real phones, wired/wireless connections, cold service launch, locked-screen renewal, voice queries, error states, missing art, host limits and focus transitions. Native Android Automotive OS requires a separate packaging/distribution review.

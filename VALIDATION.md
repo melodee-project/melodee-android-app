@@ -1,6 +1,6 @@
 # Melodee Android — Validation
 
-**Last validated:** 2026-12-13 (listener/UX review on a physical phone against a live 1.8.0 account and a coordinated local 1.9.0 server; the full migration run is 2026-12-06)
+**Last validated:** 2026-12-13 (listener/UX review on a physical phone against a live 1.8.0 account, phone voice direct-intent checks, and a coordinated local 1.9.0 server; the full migration run is 2026-12-06)
 **Authoritative for:** checks actually executed. A feature description elsewhere is not evidence.
 
 ## 0. Evidence honesty
@@ -38,7 +38,7 @@
 
 | Repository | Revision | Working tree |
 |---|---|---|
-| Android app (current) | `6ddf418` code (feature branch `feat/api-1.6-and-review-fixes`) plus a documentation follow-up | clean |
+| Android app (current) | `f64be29` (compact Now Playing) plus the working-tree phone voice change | modified |
 | Rust server (current) | clean worktree `melodee-api-1.9`, branch `feat/android-context-and-mix-clean` at `d64a6fb` (base `263c110`) | clean; local additive 1.9.0 contract |
 | Android app (pre-review baseline) | `cb66e26b08441a8e80688f72b3720bb5e30ea6fc` | historical |
 | Rust server (pre-review baseline) | `9495ab1a218eccb4416b7417503bf3099a3b9edd` | historical 1.3.0 contract |
@@ -1369,3 +1369,52 @@ Verified in this session:
 | Rating interaction | **PASS** — tapping the 4th star produced `Clear 4-star rating`; tapping it again cleared the stars; the server state was left unchanged |
 | Instrumentation | **PASS** — `LiveLibraryUiTest.nowPlayingFitsOnPhoneWithRatingOnTheActionLine` asserts Up next and the streaming note are displayed and the rating bounds overlap the action line; full suite `OK (28 tests)` in 143.6 s |
 | Landscape/very-large-font review | **PASS for reachability only** — the fallback scrolls; no claim is made that every control fits simultaneously in landscape |
+
+## 29. Phone voice request path — attached SM-S901U1, 2026-12-13
+
+Implemented the classic-Assistant App Actions path plus a headless
+`MEDIA_PLAY_FROM_SEARCH` entry point. The session, queue and album expansion remain
+service-owned; a voice request never creates a second player. "Play my favorites" maps to
+the Favorites shuffle source rather than a user-created playlist.
+
+### 29.1 Build and automated tests
+
+| Check | Result |
+|---|---|
+| `./gradlew :core:test :app:testDebugUnitTest` | **PASS** — core and app unit suites, including `VoicePlaybackTest`, `VoicePlaybackResolverTest`, `VoiceControllerPolicyTest` and the `/tracks` filter API test |
+| `./gradlew :app:lintDebug :app:assembleDebug` | **PASS** |
+| Debug APK installed with `adb install -r` | **PASS** — existing app data and live account retained |
+
+### 29.2 Attached-device direct-intent checks
+
+Device: SM-S901U1 (`R5CT7231YFN`), Android 16 (API 36), live 1.8.0 account. Each command
+targeted the exported Activity directly, which exercises the same service/session path the
+App Actions fulfillment uses. The assistant NLU itself was not involved.
+
+| Request | Result |
+|---|---|
+| `--es query 'Rosalindas Eyes by Billy Joel'` | **PASS** — played **Rosalinda's Eyes**, *52nd Street*, queue size 8. The apostrophe-free spoken form still matched through the shortened title term. |
+| `--es query 'Piano Man by Billy Joel'` | **PASS** — played **Piano Man**, *Piano Man*, queue size 10. |
+| `--es query '52nd Street by Billy Joel'` | **PASS** — resolved the album and started at **Big Shot**, track 1, queue size 8. |
+| Artist focus with `--es android.intent.extra.focus 'vnd.android.cursor.item/artist'` and artist **Billy Joel** | **PASS** — played **Say Goodbye To Hollywood** from the first server-listed release (*Turnstiles*), context ARTIST. |
+| `--es query 'zzzzzzzzzz'` | **PASS (safe failure)** — no crash; the current queue and playback continued unchanged. |
+| Explicit title/artist/focus slots for Rosalinda's Eyes | **PASS** — title and artist slots took precedence over the raw query. |
+| Cold start: `am force-stop org.melodee.android` then the Rosalinda's Eyes intent | **PASS** — the Activity cold-started the service, restored the account, resolved the song and started its album queue without opening the phone UI. |
+| `--es query 'play my favorites on Melodee'` | **PASS** — started a shuffled 12-track favorites queue (`You're My Thrill`, Joni Mitchell). The same canonical favorites page and listener-index dislike filter are used by Home's Favorites shuffle. |
+| `--es query 'my favorites'` with `--es android.intent.extra.playlist 'my favorites'` and playlist focus | **PASS** — resolved the favorites request through the typed playlist slot. |
+| `--es query 'ask Melodee to play my favorites'` | **PASS (app-side only)** — the retired invocation is stripped and the same 12-track shuffled favorites queue starts. This does not prove Google generates that intent. |
+
+Observation: the artist request started a 71-track first release. The native contract has
+no artist top-tracks endpoint, so "play <artist>" deliberately starts one server-listed
+release rather than inventing a popularity ranking.
+
+### 29.3 Not run / limits
+
+| Check | Status |
+|---|---|
+| Actual "Hey Google, play … on Melodee" Assistant NLU routing | **NOT RUN** — requires speaking to the assistant and Google-side App Actions indexing |
+| App Actions indexing of the sideloaded build | **NOT RUN** — registration is Google-side; a Play-published build may be required |
+| Gemini phone playback request | **NOT RUN / known unsupported** — Gemini does not read App Actions and routes media only to its partner list |
+| `adb` legacy `MediaControllerCompat.playFromSearch` path | **NOT RUN** — the Media3 controller path above goes through the same `onSetMediaItems` resolver; a legacy-controller instrumentation pass remains |
+| DHU/vehicle voice and a physical vehicle | **NOT RUN** — prior DHU browse/play evidence is unchanged; voice is not vehicle-qualified |
+| Automated instrumentation for the voice Activity | **NOT RUN** — the direct attached-device intents are the current evidence; a test would need an isolated signed-in fixture session |
