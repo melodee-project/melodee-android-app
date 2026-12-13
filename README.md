@@ -40,6 +40,7 @@
 - **API contract:** Native Melodee API v1, vendored at the additive **OpenAPI 1.9.0** artifact (`melodee` worktree `melodee-api-1.9`, commit `d64a6fb`, based on `263c110`); prior baselines are 1.6.0 (`3929300`) and 1.3.0 (`9495ab1`).
 - **Verified:** Deterministic fixture tests, JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack and live-account phone playback/play-reporting (Galaxy S22, 2026-12-13), Android Auto projection via DHU 2.0 (Android Auto 18.1), and direct `MEDIA_PLAY_FROM_SEARCH` phone voice dispatch on the attached Galaxy S22.
 - **Not yet qualified:** Authorised production deployment, physical vehicle road testing, multi-hour soak/dead-zone endurance, Google Play Store publication, actual Assistant NLU routing, Gemini phone playback (known unsupported) and vehicle voice. See [VALIDATION.md](VALIDATION.md) for exact evidence.
+- **Release:** `2026.12.2` signed sideload APK, published from tag `v2026.12.2`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases).
 
 ## Features
 

@@ -9,6 +9,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 
 ## [Unreleased]
 
+## [2026.12.2] - 2026-12-13
+
 ### Added
 - Configurable Home **Shuffle mix** with Everything / Favorites / My rated / Community rated sources and an inclusive minimum rating; disliked tracks, releases and artists are always excluded.
 - Track rows, search results, Quick picks, Recently played, the mini-player, Now Playing and the queue now show artist, release and release year, with the release cover.

@@ -1,6 +1,6 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-13 • **App:** 2026.12.1 (Unreleased listener/UX changes target API 1.9.0)
+**Date:** 2026-12-13 • **App:** 2026.12.2 (released; targets API 1.9.0)
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
