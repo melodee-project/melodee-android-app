@@ -1,12 +1,23 @@
 package org.melodee.android.live.catalog
 
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.melodee.android.live.api.ArtistChartRowDto
 import org.melodee.android.live.api.CatalogStatsDto
 import org.melodee.android.live.api.ListeningStatsDto
 import org.melodee.android.live.api.ListeningTotalsDto
+import org.melodee.android.live.api.PortableArtistDislikeDto
+import org.melodee.android.live.api.PortableArtistFavoriteDto
+import org.melodee.android.live.api.PortableArtistPinDto
+import org.melodee.android.live.api.PortableArtistRatingDto
+import org.melodee.android.live.api.PortableDislikeDto
+import org.melodee.android.live.api.PortableFavoriteDto
+import org.melodee.android.live.api.PortableRatingDto
+import org.melodee.android.live.api.PortableReleaseDislikeDto
+import org.melodee.android.live.api.PortableReleaseFavoriteDto
+import org.melodee.android.live.api.PortableReleasePinDto
+import org.melodee.android.live.api.PortableReleaseRatingDto
+import org.melodee.android.live.api.PortableTrackPinDto
 import org.melodee.android.live.api.ReleaseChartRowDto
 import org.melodee.android.live.api.TrackChartRowDto
 import org.melodee.android.live.api.UserStateDocumentDto
@@ -64,22 +75,22 @@ class StatsMapperTest {
     }
 
     @Test fun `user state export counts every listener state category`() {
-        fun values(count: Int) = List(count) { JsonPrimitive(it) }
+        fun <T> values(count: Int, create: () -> T) = List(count) { create() }
         val export = UserStateExportDto(
             document = UserStateDocumentDto(
-                favorites = values(2),
-                ratings = values(3),
-                dislikes = values(1),
-                artistFavorites = values(4),
-                artistRatings = values(5),
-                releaseFavorites = values(6),
-                releaseRatings = values(7),
-                artistDislikes = values(8),
-                releaseDislikes = values(9),
-                trackPins = values(10),
-                artistPins = values(11),
-                releasePins = values(12),
-                playlists = values(13),
+                favorites = values(2) { PortableFavoriteDto() },
+                ratings = values(3) { PortableRatingDto() },
+                dislikes = values(1) { PortableDislikeDto() },
+                artistFavorites = values(4) { PortableArtistFavoriteDto() },
+                artistRatings = values(5) { PortableArtistRatingDto() },
+                releaseFavorites = values(6) { PortableReleaseFavoriteDto() },
+                releaseRatings = values(7) { PortableReleaseRatingDto() },
+                artistDislikes = values(8) { PortableArtistDislikeDto() },
+                releaseDislikes = values(9) { PortableReleaseDislikeDto() },
+                trackPins = values(10) { PortableTrackPinDto() },
+                artistPins = values(11) { PortableArtistPinDto() },
+                releasePins = values(12) { PortableReleasePinDto() },
+                playlists = values(13) { kotlinx.serialization.json.JsonPrimitive("p") },
             ),
         )
 

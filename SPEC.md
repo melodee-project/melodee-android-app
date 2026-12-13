@@ -65,6 +65,18 @@ The supplied circular logo is the brand source of truth. Preserve its colors and
 
 The app persists preferences and account favorites through DataStore. Save transient navigation state with platform-supported state mechanisms. A screen may use view models for its presentation state, but must not own an authentication refresh timer or player lifecycle.
 
+### Listener index and display context (additive 1.9.0)
+
+- One account-scoped `ListenerIndex` maps the portable user-state export to favorite/disliked track, release and artist sets, track ratings, pinned releases and track→release identity. It drives row badges, the Pinned section, the Home highlight and the shuffle dislike guard. Local mutations update it in place; account change/logout clears it.
+- `Track` carries `releaseYear`; display text is `artist · release · year` with unknown segments omitted. Release rows use `artist · year`. Never substitute the app brand for missing context.
+- A list payload may omit context on older servers. A bounded resolver (track detail plus one release detail, four in flight, LRU-bounded) fills only returned facts. The starting track is resolved before the first MediaItem is built; no unbounded per-row fan-out is allowed on a 1.9.0 server.
+- Track artwork always prefers the release cover when the release is known. The server's track-artwork route also falls back to the release cover as defense-in-depth.
+- `ShuffleMix` is a persisted `(source, minRating)` pair with sources Everything, Favorites, My rated and Community rated. Community sources require the `mixFilters` and `communityRatings` capabilities. All results pass `ListenerIndex.disallows` (disliked track, any known disliked release, any known disliked artist).
+- Favorite releases use `GET /favorites/releases` when advertised, otherwise portable favorite ids plus bounded release details. Pinned releases are resolved from portable pins and rendered above the paged album grid. Home playlists prefer owned, then public/shared, then dynamic, and hide when empty.
+- Dynamic playlist tiles never show a stored entry count. The detail uses a bounded evaluation and shows `N songs`, `N+ songs`, or a no-match state. Static playlists keep their honest entry count.
+- A single long-press host opens Track actions (favorite, dislike, Add to playlist). New playlists are created through the idempotent import contract with the first track; existing playlists use a revision-guarded append with one conflict refresh/retry.
+- A `NavController` destination listener is the only bottom-tab selection source; a tab tap pops to that tab's root. About reads `ServerInfo` (app/server/API versions) from capabilities, not from a hard-coded value. The self avatar is a revisioned same-origin artwork request with an initial fallback.
+
 ## 5. Domain identities and queue
 
 ### Stable identity

@@ -51,9 +51,13 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, onBack: () -> 
             IconButton(onClick = onBack) { Icon(Icons.Rounded.KeyboardArrowDown, "Close player", modifier = Modifier.size(30.dp)) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("STREAMING", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
-                track.albumTitle.takeIf { it.isNotBlank() }?.let { album ->
+                val releaseLine = listOfNotNull(
+                    track.albumTitle.takeIf { it.isNotBlank() },
+                    track.releaseYear.takeIf { it > 0 }?.toString(),
+                ).joinToString(" · ")
+                if (releaseLine.isNotEmpty()) {
                     Text(
-                        album,
+                        releaseLine,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         modifier = Modifier.padding(top = 4.dp),

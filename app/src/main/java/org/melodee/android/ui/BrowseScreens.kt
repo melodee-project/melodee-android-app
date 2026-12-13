@@ -21,10 +21,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
@@ -35,6 +38,8 @@ import org.melodee.android.model.ListeningStats
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.Track
 import org.melodee.android.model.UserStateSummary
+import org.melodee.android.model.SearchPolicy
+import org.melodee.android.model.homePlaylists
 import org.melodee.android.model.isDynamicPlaylist
 import org.melodee.android.model.playlistSubtitle
 import org.melodee.android.playback.LibraryUiState
@@ -56,8 +61,24 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onLibrary: () -> Unit,
 ) {
-    val featured = library.home.recentAlbums.firstOrNull() ?: library.albums.items.firstOrNull()
+    val featured = library.homeFeature
+        ?: library.home.recentAlbums.firstOrNull()
+        ?: library.albums.items.firstOrNull()
     val recent = library.home.recentTracks.take(4)
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var showShuffle by remember { mutableStateOf(false) }
+    if (showShuffle) {
+        ShuffleMixDialog(
+            current = settings.shuffleMix,
+            server = library.serverInfo,
+            onDismiss = { showShuffle = false },
+            onStart = { mix ->
+                showShuffle = false
+                vm.setShuffleMix(mix)
+                vm.playShuffleMix(mix)
+            },
+        )
+    }
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -88,8 +109,11 @@ fun HomeScreen(
                         tint = if (library.signedIn && !library.playlists.loading) Accent else Muted,
                     )
                 }
-                IconButton(onClick = onSettings) {
-                    Icon(Icons.Rounded.AccountCircle, "Open settings", tint = Muted)
+                IconButton(
+                    onClick = onSettings,
+                    modifier = Modifier.semantics { contentDescription = "Open settings" },
+                ) {
+                    AccountAvatar(library.avatar, library.accountName, 40)
                 }
             }
         }
@@ -100,30 +124,74 @@ fun HomeScreen(
             }
         }
         item {
+            val connected = playback.connected
+            val summary = settings.shuffleMix.summary()
             Surface(
                 color = Raised,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().clickable(enabled = playback.connected) {
-                    vm.playRandomTracks()
-                },
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .semantics {
+                        contentDescription = if (connected) {
+                            "Shuffle mix. Current choice: $summary. Tap to change the mix."
+                        } else {
+                            "Shuffle mix. Connect to start a mix."
+                        }
+                    }
+                    .clickable(enabled = connected, onClickLabel = "Open shuffle mix") {
+                        showShuffle = true
+                    },
             ) {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    Modifier.background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF38264E), Raised),
+                        ),
+                    ),
                 ) {
-                    Icon(
-                        Icons.Rounded.Shuffle,
-                        contentDescription = null,
-                        tint = if (playback.connected) Accent else Muted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        "Shuffle mix",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (playback.connected) SoftWhite else Muted,
-                        modifier = Modifier.padding(start = 10.dp).weight(1f),
-                    )
-                    Text("A random mix", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(54.dp).clip(RoundedCornerShape(18.dp))
+                                .background(if (connected) Accent.copy(alpha = 0.22f) else Muted.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Shuffle,
+                                contentDescription = null,
+                                tint = if (connected) Accent else Muted,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f).padding(start = 16.dp, end = 10.dp)) {
+                            Text(
+                                "Shuffle mix",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = if (connected) SoftWhite else Muted,
+                            )
+                            Text(
+                                summary,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (connected) Accent else Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 3.dp),
+                            )
+                            Text(
+                                if (connected) "Tap to change the mix" else "Connect to start a mix",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Muted,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = if (connected) SoftWhite else Muted,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                 }
             }
         }
@@ -151,7 +219,9 @@ fun HomeScreen(
                         Text(featured.title, color = Color.White, style = MaterialTheme.typography.headlineLarge,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 6.dp))
-                        Text(featured.artist, color = Color(0xFFEEE1F2), modifier = Modifier.padding(top = 2.dp))
+                        releaseSupportingText(featured)?.let { supporting ->
+                            Text(supporting, color = Color(0xFFEEE1F2), modifier = Modifier.padding(top = 2.dp))
+                        }
                     }
                     Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
                         PlayCircle({ vm.playAlbum(featured.id) }, enabled = playback.connected)
@@ -160,7 +230,9 @@ fun HomeScreen(
             }
         }
         item { StatsPanel(library, vm::refreshStats) }
-        val playlists = library.home.playlists.ifEmpty { library.playlists.items }.take(2)
+        val playlists = homePlaylists(
+            library.playlists.items.ifEmpty { library.home.playlists } + library.home.playlists,
+        )
         if (playlists.isNotEmpty()) {
             item {
                 SectionHeader("Your playlists")
@@ -384,7 +456,11 @@ private fun PlaylistTile(
         Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Color.White.copy(alpha = .12f), modifier = Modifier.size(72.dp))
         Column {
             Text(
-                if (playlist.isDynamicPlaylist()) "DYNAMIC PLAYLIST" else "PLAYLIST",
+                when {
+                    playlist.isDynamicPlaylist() -> "DYNAMIC PLAYLIST"
+                    !playlist.owned -> "SHARED PLAYLIST"
+                    else -> "PLAYLIST"
+                },
                 color = Color.White.copy(alpha = .7f), fontSize = 9.sp, letterSpacing = 1.sp,
             )
             Text(playlist.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White,
@@ -406,6 +482,8 @@ fun SearchScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(query) { vm.search(query) }
+    val normalizedQuery = SearchPolicy.normalize(query)
+    val searchable = SearchPolicy.isSearchable(normalizedQuery)
     val results = library.search
     val hasResults = results.tracks.isNotEmpty() || results.albums.isNotEmpty() ||
         results.artists.isNotEmpty()
@@ -424,81 +502,134 @@ fun SearchScreen(
                 },
                 shape = RoundedCornerShape(18.dp),
             )
+            if (library.searchPending) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(2.dp),
+                    color = Accent,
+                    trackColor = Color.Transparent,
+                )
+            }
         }
-        if (library.searchLoading) {
-            item { LoadingPanel("Searching…") }
-        } else if (query.isBlank()) {
-            val albums = library.albums.items.take(2)
-            if (albums.isNotEmpty()) {
-                item {
-                    SectionHeader("Browse")
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        albums.forEach { album ->
-                            CollectionTile(album, Modifier.weight(1f)) { onAlbum(album.id) }
+        when {
+            normalizedQuery.isEmpty() -> {
+                val albums = library.albums.items.take(2)
+                if (albums.isNotEmpty()) {
+                    item {
+                        SectionHeader("Browse")
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            albums.forEach { album ->
+                                CollectionTile(
+                                    album,
+                                    Modifier.weight(1f),
+                                    onClick = { onAlbum(album.id) },
+                                    favorite = library.listenerIndex.releaseFavorite(album.id),
+                                    disliked = library.listenerIndex.releaseDisliked(album.id),
+                                )
+                            }
+                            if (albums.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (albums.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                val quick = library.home.recentTracks.take(6)
+                if (quick.isNotEmpty()) {
+                    item { SectionHeader("Quick picks") }
+                    items(quick, key = { it.id }) { track ->
+                        TrackRow(track, { vm.play(listOf(track)) }, playback.current?.id == track.id)
                     }
                 }
             }
-            val quick = library.home.recentTracks.take(6)
-            if (quick.isNotEmpty()) {
-                item { SectionHeader("Quick picks") }
-                items(quick, key = { it.id }) { track ->
-                    TrackRow(track, { vm.play(listOf(track)) }, playback.current?.id == track.id)
+            !searchable -> {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = Muted, modifier = Modifier.size(36.dp))
+                        Text(
+                            "Type at least 2 characters to search.",
+                            color = Muted,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                    }
                 }
             }
-        } else if (library.searchError != null) {
-            val message = library.searchError
-            item { ErrorPanel(message) { vm.search(query) } }
-        } else if (!hasResults) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 30.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(Icons.Rounded.SearchOff, null, tint = Muted, modifier = Modifier.size(44.dp))
-                    Text("No matches yet", style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(top = 16.dp))
-                    Text("Try a song, album or artist name.", color = Muted,
-                        modifier = Modifier.padding(top = 8.dp))
+            library.searchError != null -> {
+                val message = library.searchError
+                item { ErrorPanel(message) { vm.search(query) } }
+            }
+            (library.searchPending || library.searchLoading) && !hasResults -> {
+                item { LoadingPanel("Searching…") }
+            }
+            !hasResults -> {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 30.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(Icons.Rounded.SearchOff, null, tint = Muted, modifier = Modifier.size(44.dp))
+                        Text("No matches yet", style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(top = 16.dp))
+                        Text("Try a song, album or artist name.", color = Muted,
+                            modifier = Modifier.padding(top = 8.dp))
+                    }
                 }
             }
-        } else {
-            if (results.tracks.isNotEmpty()) {
-                item { SectionHeader("Songs") }
-                items(results.tracks, key = { it.id }) { track ->
-                    TrackRow(track, {
-                        vm.play(results.tracks, results.tracks.indexOf(track))
-                    }, playback.current?.id == track.id)
+            else -> {
+                if (results.tracks.isNotEmpty()) {
+                    item { SectionHeader("Songs") }
+                    items(results.tracks, key = { it.id }) { track ->
+                        TrackRow(track, {
+                            vm.play(results.tracks, results.tracks.indexOf(track))
+                        }, playback.current?.id == track.id)
+                    }
                 }
-            }
-            if (results.albums.isNotEmpty()) {
-                item { SectionHeader("Albums") }
-                items(results.albums, key = { it.id }) { album ->
-                    AlbumRow(album) { vm.playAlbum(album.id) }
+                if (results.albums.isNotEmpty()) {
+                    item { SectionHeader("Albums") }
+                    items(results.albums, key = { it.id }) { album ->
+                        AlbumRow(
+                            album,
+                            onClick = { vm.playAlbum(album.id) },
+                            favorite = library.listenerIndex.releaseFavorite(album.id),
+                            disliked = library.listenerIndex.releaseDisliked(album.id),
+                        )
+                    }
                 }
-            }
-            if (results.artists.isNotEmpty()) {
-                item { SectionHeader("Artists") }
-                items(results.artists, key = { it.id }) { artist ->
-                    SettingRow(
-                        icon = Icons.Rounded.Person,
-                        title = artist.name,
-                        subtitle = artist.releaseCount.takeIf { it > 0 }?.let { countLabel(it, "album") },
-                        onClick = { onArtist(artist.id) },
-                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
-                    )
+                if (results.artists.isNotEmpty()) {
+                    item { SectionHeader("Artists") }
+                    items(results.artists, key = { it.id }) { artist ->
+                        SettingRow(
+                            icon = Icons.Rounded.Person,
+                            title = artist.name,
+                            subtitle = artist.releaseCount.takeIf { it > 0 }?.let { countLabel(it, "album") },
+                            onClick = { onArtist(artist.id) },
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    EntityStateBadges(
+                                        library.listenerIndex.artistFavorite(artist.id),
+                                        library.listenerIndex.artistDisliked(artist.id),
+                                    )
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                                }
+                            },
+                        )
+                    }
                 }
-            }
-            if (library.hasMoreSearchTracks || library.hasMoreSearchReleases || library.hasMoreSearchArtists) {
-                item { ShowMoreRow(library.searchLoading, vm::loadMoreSearch) }
+                if (library.hasMoreSearchTracks || library.hasMoreSearchReleases || library.hasMoreSearchArtists) {
+                    item { ShowMoreRow(library.searchLoading, vm::loadMoreSearch) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AlbumRow(album: Album, onClick: () -> Unit) {
+private fun AlbumRow(
+    album: Album,
+    onClick: () -> Unit,
+    favorite: Boolean = false,
+    disliked: Boolean = false,
+) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -507,20 +638,34 @@ private fun AlbumRow(album: Album, onClick: () -> Unit) {
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(album.title, style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(album.artist, color = Muted, style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            releaseSupportingText(album)?.let { supporting ->
+                Text(supporting, color = Muted, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
+        EntityStateBadges(favorite, disliked)
         Icon(Icons.Rounded.PlayArrow, null, tint = Muted)
     }
 }
 
 @Composable
-private fun CollectionTile(album: Album, modifier: Modifier, onClick: () -> Unit) {
+private fun CollectionTile(
+    album: Album,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    favorite: Boolean = false,
+    disliked: Boolean = false,
+) {
     Column(modifier.clickable(onClick = onClick)) {
         Cover(album.artwork, Modifier.fillMaxWidth().aspectRatio(1f), "${album.title} artwork")
-        Text(album.title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text(album.artist, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+            Text(album.title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            EntityStateBadges(favorite, disliked, Modifier.padding(start = 6.dp))
+        }
+        releaseSupportingText(album)?.let { supporting ->
+            Text(supporting, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -539,15 +684,19 @@ fun LibraryScreen(
     // created while the app is alive appear without a process restart. The ViewModel
     // cancels superseded refreshes and guards state with a generation token.
     LaunchedEffect(selected) {
-        if (selected == "Playlists" && library.signedIn && !library.loading) {
-            vm.refreshPlaylists()
+        if (library.signedIn && !library.loading) {
+            when (selected) {
+                "Playlists" -> vm.refreshPlaylists()
+                "Favorites" -> vm.refreshFavorites()
+            }
         }
     }
     val activeTabLoading = when (selected) {
         "Albums" -> library.albums.loading
         "Artists" -> library.artists.loading
         "Playlists" -> library.playlists.loading
-        "Favorites" -> library.favorites.loading || library.favoriteArtists.loading
+        "Favorites" -> library.favorites.loading || library.favoriteArtists.loading ||
+            library.favoriteReleasesLoading
         else -> library.tracks.loading
     }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -580,11 +729,25 @@ fun LibraryScreen(
                 Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFEFB1E5), modifier = Modifier.size(32.dp))
                 Column(Modifier.weight(1f).padding(start = 16.dp)) {
                     Text("Liked songs", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        if (favorites.nextCursor != null) "${favorites.items.size}+ saved songs"
-                        else countLabel(favorites.items.size, "saved song"),
-                        color = Muted, style = MaterialTheme.typography.bodyMedium,
-                    )
+                    val songCount = when {
+                        favorites.loading && favorites.items.isEmpty() -> "Loading liked songs…"
+                        favorites.error != null && favorites.items.isEmpty() -> "Couldn't load liked songs"
+                        favorites.nextCursor != null -> "${favorites.items.size}+ saved songs"
+                        else -> countLabel(favorites.items.size, "saved song")
+                    }
+                    Text(songCount, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                    val releaseCount = library.favoriteReleases.size
+                    val artistCount = library.favoriteArtists.items.size
+                    if (releaseCount > 0 || artistCount > 0) {
+                        Text(
+                            listOfNotNull(
+                                releaseCount.takeIf { it > 0 }?.let { countLabel(it, "favorite release") },
+                                artistCount.takeIf { it > 0 }?.let { countLabel(it, "favorite artist") },
+                            ).joinToString(" · "),
+                            color = Muted, style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
                 Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
             }
@@ -602,13 +765,49 @@ fun LibraryScreen(
         when (selected) {
             "Albums" -> {
                 val albums = library.albums
-                if (albums.items.isEmpty() && !albums.loading) {
+                val pinnedIds = library.pinnedAlbums.map { it.id }.toSet()
+                if (library.pinnedAlbums.isNotEmpty()) {
+                    item { SectionHeader("Pinned") }
+                    items(library.pinnedAlbums.chunked(2), key = { row ->
+                        "pinned:" + row.joinToString("|") { it.id }
+                    }) { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            row.forEach { album ->
+                                CollectionTile(
+                                    album,
+                                    Modifier.weight(1f),
+                                    onClick = { onAlbum(album.id) },
+                                    favorite = library.listenerIndex.releaseFavorite(album.id),
+                                    disliked = library.listenerIndex.releaseDisliked(album.id),
+                                )
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                } else if (library.pinnedAlbumsLoading) {
+                    item { LoadingPanel("Loading pinned albums…") }
+                } else {
+                    library.pinnedAlbumsError?.let { message ->
+                        item { ErrorPanel(message, vm::refreshPinnedAlbums) }
+                    }
+                }
+                if (albums.items.isEmpty() && library.pinnedAlbums.isEmpty() && !albums.loading) {
                     item { EmptyPanel("No albums yet", "No albums are available for this account.") }
                 }
                 albums.error?.let { item { ErrorPanel(it, vm::refresh) } }
-                items(albums.items.chunked(2), key = { row -> row.joinToString("|") { it.id } }) { row ->
+                items(albums.items.filter { it.id !in pinnedIds }.chunked(2), key = { row ->
+                    row.joinToString("|") { it.id }
+                }) { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        row.forEach { album -> CollectionTile(album, Modifier.weight(1f)) { onAlbum(album.id) } }
+                        row.forEach { album ->
+                            CollectionTile(
+                                album,
+                                Modifier.weight(1f),
+                                onClick = { onAlbum(album.id) },
+                                favorite = library.listenerIndex.releaseFavorite(album.id),
+                                disliked = library.listenerIndex.releaseDisliked(album.id),
+                            )
+                        }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
@@ -628,7 +827,15 @@ fun LibraryScreen(
                         title = artist.name,
                         subtitle = artist.releaseCount.takeIf { it > 0 }?.let { countLabel(it, "album") },
                         onClick = { onArtist(artist.id) },
-                        trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                EntityStateBadges(
+                                    library.listenerIndex.artistFavorite(artist.id),
+                                    library.listenerIndex.artistDisliked(artist.id),
+                                )
+                                Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                            }
+                        },
                     )
                 }
                 if (artists.hasMore()) item { ShowMoreRow(artists.loadingMore, vm::loadMoreArtists) }
@@ -654,11 +861,27 @@ fun LibraryScreen(
             "Favorites" -> {
                 val favoriteArtists = library.favoriteArtists
                 if (favorites.items.isEmpty() && favoriteArtists.items.isEmpty() &&
-                    !favorites.loading && !favoriteArtists.loading
+                    library.favoriteReleases.isEmpty() &&
+                    !favorites.loading && !favoriteArtists.loading && !library.favoriteReleasesLoading
                 ) {
                     item { EmptyPanel("Your favorites start here.", "Tap a heart on a song, artist or release to save it.") }
                 }
-                favoriteArtists.error?.let { item { ErrorPanel(it, vm::refresh) } }
+                if (library.favoriteReleases.isNotEmpty()) {
+                    item { SectionHeader("Releases") }
+                    items(library.favoriteReleases, key = { "favorite-release-${it.id}" }) { album ->
+                        AlbumRow(
+                            album,
+                            onClick = { onAlbum(album.id) },
+                            favorite = true,
+                            disliked = library.listenerIndex.releaseDisliked(album.id),
+                        )
+                    }
+                } else if (library.favoriteReleasesLoading) {
+                    item { LoadingPanel("Loading favorite releases…") }
+                } else {
+                    library.favoriteReleasesError?.let { item { ErrorPanel(it, vm::refreshFavorites) } }
+                }
+                favoriteArtists.error?.let { item { ErrorPanel(it, vm::refreshFavorites) } }
                 if (favoriteArtists.items.isNotEmpty()) {
                     item { SectionHeader("Artists") }
                     items(favoriteArtists.items, key = { "favorite-artist-${it.id}" }) { artist ->
@@ -667,7 +890,15 @@ fun LibraryScreen(
                             title = artist.name,
                             subtitle = artist.releaseCount.takeIf { it > 0 }?.let { countLabel(it, "album") },
                             onClick = { onArtist(artist.id) },
-                            trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    EntityStateBadges(
+                                        library.listenerIndex.artistFavorite(artist.id),
+                                        library.listenerIndex.artistDisliked(artist.id),
+                                    )
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                                }
+                            },
                         )
                     }
                     if (favoriteArtists.hasMore()) {
@@ -676,7 +907,7 @@ fun LibraryScreen(
                 } else if (favoriteArtists.initialLoading()) {
                     item { LoadingPanel("Loading favorite artists…") }
                 }
-                favorites.error?.let { item { ErrorPanel(it, vm::refresh) } }
+                favorites.error?.let { item { ErrorPanel(it, vm::refreshFavorites) } }
                 if (favorites.items.isNotEmpty()) item { SectionHeader("Songs") }
                 items(favorites.items, key = { it.id }) { track ->
                     TrackRow(track, { vm.play(favorites.items, favorites.items.indexOf(track)) },
@@ -745,10 +976,15 @@ fun CollectionScreen(
             val title = (if (playlist) mix?.title else album?.title).orEmpty()
             val artwork = if (playlist) mix?.artwork else album?.artwork
             val songCount = if (playlist) tracks.size else maxOf(album?.trackCount ?: 0, tracks.size)
-            val countText = if (playlist) {
-                countLabel(songCount, "song")
-            } else {
-                listOfNotNull(
+            val dynamic = playlist && mix?.isDynamicPlaylist() == true
+            val countText = when {
+                dynamic -> when {
+                    tracks.isEmpty() -> "No songs match right now"
+                    library.selectedPlaylistHasMore -> "${tracks.size}+ songs"
+                    else -> countLabel(tracks.size, "song")
+                }
+                playlist -> countLabel(songCount, "song")
+                else -> listOfNotNull(
                     album?.originalYear?.takeIf { it > 0 }?.toString(),
                     countLabel(songCount, "song"),
                 ).joinToString(" · ")
@@ -838,7 +1074,13 @@ fun CollectionScreen(
                     }
                 }
             } else if (tracks.isEmpty()) {
-                item { EmptyPanel("No songs available", "This collection does not contain available songs.") }
+                item {
+                    if (dynamic) {
+                        EmptyPanel("No songs match right now", "This dynamic playlist has no eligible songs for the current account.")
+                    } else {
+                        EmptyPanel("No songs available", "This collection does not contain available songs.")
+                    }
+                }
             } else {
                 itemsIndexed(tracks, key = { index, track -> "${track.id}-$index" }) { index, track ->
                     TrackRow(track, { vm.play(tracks, index) },

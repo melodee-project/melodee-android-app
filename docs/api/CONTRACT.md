@@ -204,6 +204,24 @@ disk) separate from the audio cache, and attaches the current credential only to
 `/api/v1/artworks/` requests. Coil's default cache strategy honours `Cache-Control`, `ETag`,
 `If-None-Match`, `304` and `no-store`.
 
+## 8.1 Additive 1.9.0 listener/UX fields
+
+The local 1.9.0 worktree adds the following, all optional to the client until the
+`/capabilities` flags say otherwise:
+
+| Area | Addition | Client rule |
+|---|---|---|
+| Track display | `artistId`, `artistName`, `releaseId`, `releaseTitle`, `releaseYear` on `Track`, `RecentTrack`, `PlaylistEntry`; `TrackMembershipRef.releaseYear` | Fill missing values only from a real detail response; never invent an artist, release or year. |
+| Random mix | `favoriteOnly`, `minRating`, `ratingSource=mine\|community`, `minCommunityRatingCount`, `excludeDislikedReleases`, `excludeDislikedArtists` | The app sends all dislike flags; community sources stay disabled unless `mixFilters` and `communityRatings` are both advertised. |
+| Favorites | `GET /api/v1/favorites/releases` | Fall back to portable favorite release ids plus release detail reads on older servers. |
+| Avatar | `GET /api/v1/profile/avatar` (device credential, `listener.read`) and `Principal.avatarRevision` | Build `?revision=` URLs, attach the bearer only on the same origin, fall back to the display-name initial on 404/offline. |
+| Portable state | `PortableTrackRef.releaseId`, `releaseYear`, `artistId` | Used for Release badges, pinned releases and the Home highlight ranking. |
+| Artwork | Track artwork route falls back to the representative Release cover | Kept as defense-in-depth behind explicit release-art URLs. |
+| Capabilities | `trackContext`, `mixFilters`, `communityRatings`, `favoritesReleases`, `accountAvatar` | Missing flags mean "not supported", not "send the filter anyway and hope". |
+
+These fields are additive; a 1.6.0/1.8.0 server keeps the app's fallback paths, including
+bounded per-track detail context and a display-name avatar initial.
+
 ## 9. Unsupported controls
 
 Artist, Release and Track detail responses embed the authenticated caller's
@@ -211,17 +229,22 @@ Artist, Release and Track detail responses embed the authenticated caller's
 provides per-entity favorite, rating, dislike, pin and listener-state resources.
 Removing a rating uses `DELETE` (0 is not a valid stored rating). Removed rather than
 faked: username/password and Google sign-in (no usable Android workflow), server-side queue
-(does not exist), offline metadata mirror (removed in database v3), playlist mutation
-(never implemented).
+(does not exist) and offline metadata mirror (removed in database v3). Playlist mutation is
+now limited to the add-to-playlist path (idempotent import create, revision-guarded entry
+append); edit/reorder/delete are still not implemented.
 See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 
 ## 10. Not qualified
 
-- No authorised live Melodee deployment or account was available; all network evidence is
-  fixture-based (`MockWebServer` unit tests and `MockMelodeeServer` instrumentation).
+- A live **1.8.0** account/deployment was exercised from the physical phone for the
+  listener/UX review (navigation, metadata, artwork fallbacks, favorites, pinned albums,
+  playlists, long-press actions, badges, dynamic counts and About). That is not a
+  qualification of the additive **1.9.0** server: the avatar, community-rated shuffle and
+  release/artist dislike filters are implemented and server-tested but require an
+  authorized deployment.
 - No four-hour live soak, no Android Auto Desktop Head Unit run, no physical vehicle run.
 - No live refresh rotation (the Android credential cannot rotate), no dead-zone endurance,
   no disk-full or large-lossless measurement.
-- The `melodee-android` device client id is **not** registered on any known deployment.
+- Fixture and local-dev-server evidence is not production or vehicle qualification.
 
 These gaps are recorded in [VALIDATION.md](../../VALIDATION.md).

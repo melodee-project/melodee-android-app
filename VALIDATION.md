@@ -1,6 +1,6 @@
 # Melodee Android — Validation
 
-**Last validated:** 2026-12-11 (dependency upgrade sweep, OpenAPI 1.6.0 reliability review and metadata audits; the full migration run is 2026-12-06)
+**Last validated:** 2026-12-13 (listener/UX review on a physical phone against a live 1.8.0 account and a coordinated local 1.9.0 server; the full migration run is 2026-12-06)
 **Authoritative for:** checks actually executed. A feature description elsewhere is not evidence.
 
 ## 0. Evidence honesty
@@ -12,8 +12,10 @@
   more than four hours of *programmed* audio (32-second fixtures) and measures continuity. It
   does not reproduce four hours of wall-clock network, thermal, audio-focus or vehicle
   behaviour.
-- **No live deployment or account was available.** The `melodee-android` device client id is not
-  registered on any known server, so no live device grant was executed.
+- **A live 1.8.0 account was used for the 2026-12-13 listener/UX review** on a physical
+  phone. The additive 1.9.0 server features (self avatar, community-rated shuffle,
+  release/artist dislike filters) are implemented and tested locally but are **not**
+  deployed to that live server, so they are not live-qualified.
 - The pre-change baseline test task reported success from Gradle's build cache; it is recorded
   as such rather than claimed as an executed pass.
 
@@ -1208,3 +1210,120 @@ failing test case and is recorded here rather than hidden.
 Consequently this evidence supports mapping, cache/label rules, refresh state
 handling and build/lint integrity; it does not qualify live-server playlist
 refresh, phone rendering or vehicle behaviour.
+
+## 27. 2026-12-13 listener/UX review — live phone and local 1.9.0 server
+
+This section records the checks executed for the 16-item listener/UX review. It
+supersedes the "no live deployment" note for the UI checks only; the 1.9.0 server
+features are still **not** deployed to the user's live server.
+
+### 27.1 Environment and revisions
+
+| Item | Value |
+|---|---|
+| Physical phone | Samsung `SM-S901U1` (Galaxy S22), Android **16 / API 36**, 1080×2340 @480 dpi, authorized over USB |
+| Installed build | Repo debug build `2026.12.1` (versionCode 20261201), data-preserving upgrade from `0.1.0-starter` |
+| Live server used by the phone | the user's remote deployment, native API **1.8.0**, contract 1.6.0 fields — deliberately not upgraded during this task |
+| Local dev server | coordinated `melodee` clean worktree `melodee-api-1.9`, branch `feat/android-context-and-mix-clean`, commit `d64a6fb` (base `263c110`), API **1.9.0**, contract **1.9.0**, SHA-256 `59eb0a56…b4ba45` |
+| Android contract copy | `docs/api/openapi-v1.json` 1.9.0, 236 paths / 289 operations / 363 schemas |
+| Emulator | `Pixel_9_Pro_XL` AVD available; automated connected tests are run only there so the phone's live session is not wiped |
+
+### 27.2 Android gates (executed)
+
+```text
+./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+BUILD SUCCESSFUL
+```
+
+- `:app:testDebugUnitTest`: **156 tests, 0 failed** (includes `ListenerIndexTest`,
+  `ShuffleMixTest`, `HomeFeatureTest`, `PlaylistPresentationTest`,
+  `TrackMetadataTextTest`, `LiveCatalogMapperTest`, `MixApiTest`, `FavoriteStateTest`,
+  `LibraryNavigationTest`, `ContractGuardTest`).
+- `:core:test`, `:app:lintDebug`, `:app:assembleDebug`: passed.
+- Debug APK installed on the phone with `adb install -r`; the existing account/session
+  survived the upgrade.
+
+### 27.2.1 Search debounce (phone)
+
+- One-character query **"a"** shows "Type at least 2 characters to search." and does not call `/search`.
+- Two-character query **"ab"** returns grouped results.
+- Clearing the field restores Browse / Quick picks.
+- The 400 ms debounce and two-character policy are unit-tested in `SearchPolicyTest`; rapid typing cancels the previous job before the request starts. Evidence: `search-min-length.png`.
+
+### 27.3 Live phone checks (1.8.0 server)
+
+| Issue | Result | Evidence |
+|---|---|---|
+| 1. Configurable shuffle mix | **PASS for personal sources** — sheet opens, Everything/Favorites/My rated, threshold stars, persisted summary; community disabled with "Not available on this server" | `fixed-shuffle-sheet.png`, `fixed-shuffle-favorites.png`, `shuffle-mix-large.png` |
+| 2. Track artist/release/year | **PASS** — search results, Quick picks, Recently played, album/playlist detail, mini-player and Now Playing show `Artist · Release · 1981`; bounded detail fallback used on 1.8.0 | `fixed-home-2.png`, `fixed-album-detail-scrolled.png`, `fixed-search.png` |
+| 3. Release artist/year | **PASS** — search release rows and album tiles show `Artist · Year` | `fixed-library.png` |
+| 4. From Your Library | **PASS** — random favorite release (Slippery When Wet; Ring Ring), fallback path implemented and unit-tested | `fixed-home.png`, `server19-home.png` |
+| 5. Custom avatar | **PARTIAL** — self-avatar request/revision/fallback implemented; live 1.8.0 server has no self route, so the phone shows the display-name initial. Local 1.9.0 route is tested server-side; requires an authorized deployment and an avatar row for end-to-end proof | `fixed-home.png`, `fixed-settings.png` |
+| 6. About versions | **PASS** — App 2026.12.1, server 1.8.0, Native API v1, with refresh | `fixed-about.png` |
+| 7. Settings→Home | **PASS** — reproduced only when Settings was opened from the Home account icon; unified tab navigation + destination listener fixed it; tab taps now also pop to the tab root | phone transcript, `fixed-*` |
+| 8. Liked songs / favorites | **PASS once a track was hearted** — card shows true count, `2 favorite releases · 2 favorite artists`, Favorites tab lists Releases/Artists/Songs; loading/error states added; the 1.8.0 account had 0 track hearts and 2 artist hearts, so the original "0" was accurate for tracks but the missing favorite releases made it look broken | `fixed-library.png`, `fixed-favorites.png` |
+| 9. Playback release cover | **PASS** — album, random, favorite and recent tracks show release covers in Now Playing/mini-player; starting context resolved before the first MediaItem | `fixed-album-detail-scrolled.png`, `fixed-dynamic-playlist.png` |
+| 10. Release cover in lists | **PASS** — rows use release artwork after context resolution/server context | `fixed-album-detail.png`, search screenshots |
+| 11. Pinned albums first | **PASS** — pin action persisted; Library Albums showed a Pinned section above the grid; unpin removed it | `fixed-pinned-albums.png` |
+| 12. Your playlists | **PASS** — Home showed owned dynamic playlists, then a newly created static playlist; owned/shared/dynamic ordering is unit-tested; section hides when empty | Home screenshots |
+| 13. Long-press actions | **PASS** — Track actions dialog with Favorite/Dislike/Add to playlist; created "Road Testj8" and added a track on the live server | `fixed-track-actions.png`, `fixed-playlist-created.png` |
+| 14. Favorite/dislike badges | **PASS for tracks** — favoriting via the dialog immediately showed the Favorited badge on the search row; release/artist badges share the same `ListenerIndex` and are unit-covered | search screenshot |
+| 15. No disliked random content | **PARTIAL** — client dislike guard implemented and unit-tested; server release/artist filters are implemented in 1.9.0 but not deployed, so the live 1.8.0 server can only exclude disliked tracks | `ShuffleMixTest` |
+| 16. Dynamic playlist count | **PASS** — tiles say "Dynamic playlist"; detail showed "1 song"; empty/`N+` states implemented; never `0 songs` | `fixed-playlists.png`, `fixed-dynamic-playlist.png` |
+
+### 27.4 Local 1.9.0 server integration
+
+- Built `melodee-dev-context/api:local` from the worktree; started it against the
+  existing `melodee-dev` Postgres/volumes; `/healthz` returned `200` and logs reported
+  `version="1.9.0"`.
+- Applied pending migrations to the dev database: schema version 85 → 104; the
+  `artwork_owner_kind_known` constraint now includes `account`. A pre-migration
+  `pg_dump` was saved at `/tmp/melodee-dev-pre-1.9.0.sql`.
+- Clean server worktree `melodee-api-1.9` branch `feat/android-context-and-mix-clean` at
+  commit `d64a6fb`: `python3 scripts/contracts.py check` **PASS** and
+  `python3 scripts/versions.py check` **PASS** (product/API 1.9.0).
+- Server worktree evidence (recorded by the server agent): API prechecks **39 checks:
+  38 passed, 0 failed, 1 pre-existing warning**; `api_v1` suite **123 tests**; contract
+  `1.9.0` 236/289/363; new integration tests for track context, random filters
+  (including community opt-in privacy), favorite releases, self avatar and track
+  artwork fallback.
+- The phone was **not** pointed at the local 1.9.0 server; it remained on the user's
+  live 1.8.0 deployment. The avatar and community-rated shuffle therefore have server
+  tests and Android fallback tests but no end-to-end phone pass yet.
+- Reproduce the local 1.9.0 API image from the clean worktree:
+
+  ```sh
+  docker build -t melodee-dev-context/api:local \
+    --build-arg VERSION=1.9.0 /home/steven/src/melodee-project/melodee-api-1.9/api
+  cd /home/steven/src/melodee-project/melodee
+  MELODEE_API_SRC=/home/steven/src/melodee-project/melodee-api-1.9/api \
+  MELODEE_DEV_IMAGE_PREFIX=melodee-dev-context \
+  docker compose --env-file dev/dev.env -f compose.dev.yaml \
+    up -d --no-deps --no-build api
+  ```
+
+  The dev stack was left running this 1.9.0 image with migrations 86–104 applied. The
+  original `melodee-dev/api:local` 1.8.0 image and the pre-migration dump at
+  `/tmp/melodee-dev-pre-1.9.0.sql` are retained; restoring the old API against the
+  forward-migrated schema is not guaranteed.
+
+### 27.5 Cleanup / known data changes on the live account
+
+- Test favorites and the pinned album were toggled back off after verification.
+- A test playlist named **"Road Testj8"** and its entry were created on the live server
+  to verify Add to playlist; it remains and should be deleted in the server UI.
+- The persisted shuffle summary may remain "Your favorites" until changed again.
+
+### 27.6 Not run / limits
+
+| Check | Status |
+|---|---|
+| Authorized 1.9.0 deployment of the user's live server | **NOT RUN** — requires explicit authorization |
+| Live self-avatar end-to-end with a custom avatar row | **NOT RUN** — blocked on deployment/avatar upload |
+| Live community-rated shuffle and release/artist dislike filtering | **NOT RUN** — 1.9.0 filters not deployed |
+| Automated instrumentation | **PASS on AVD** — app + androidTest APKs installed on `emulator-5554`; the **full** suite (27 tests, including `LiveLibraryUiTest`'s Settings→Home and long-press actions, catalog, playback and soak checks) ran in 128.9s, `OK (27 tests)`. Gradle's all-device `connectedDebugAndroidTest` was deliberately not used so the phone's live session was not wiped. |
+| Physical-vehicle/Android Auto live qualification | **NOT RUN** |
+| Production readiness / soak / codec/network fault matrix | **NOT RUN** |
+
+Fixture, local-server and live-1.8.0 evidence are explicitly separated; none of the
+above is a production or vehicle qualification.

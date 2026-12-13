@@ -73,6 +73,23 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 | P-13 | Settings | Playback, streaming data policy, temporary cache, appearance, server and connected-experience preferences are clear and accessible. |
 | P-14 | Diagnostics | Local diagnostics and user-triggered sanitized export support issue investigation. |
 
+### 4.2.1 Listener/UX review requirements (2026-12-13)
+
+| ID | Area | Required outcome |
+|---|---|---|
+| P-15 | Track context | Every track row, search result, Quick pick, recent row, mini-player, Now Playing and queue shows artist, release and release year when the server knows them; unknown segments are omitted, never invented. |
+| P-16 | Release context | Every release row/tile shows artist and release year. |
+| P-17 | Shuffle mix | Home shuffle is configurable by source (Everything / My favorites / My rated / Community rated) and an inclusive minimum rating; disliked tracks, releases and credited artists are always excluded. Community sources are unavailable unless the server supports them. |
+| P-18 | Home highlight | “From Your Library” shows a random favorite release, else the release with the most favorited-or-rated tracks, else the recent/first album. |
+| P-19 | Account identity | The signed-in account’s custom avatar appears on Home and Settings, with a display-name initial fallback. |
+| P-20 | About | About reports the app version, connected Melodee server version and native API version, or an honest unavailable/not-connected state. |
+| P-21 | Navigation | The bottom bar always highlights the visible tab; a tab tap returns to that tab’s root. |
+| P-22 | Favorites/library | Liked songs, favorite releases and favorite artists are all visible with truthful counts; pinned albums appear first; Home playlists prefer owned, then shared/public, then dynamic and hide when empty. |
+| P-23 | Track actions | Long-pressing a track opens favorite, dislike and Add-to-playlist (owned playlist or create a new one). |
+| P-24 | State badges | Search and list rows show the account’s favorite/dislike state for the result’s track, release or artist. |
+| P-25 | Random integrity | No shuffle/random path includes a disliked track, a track on a disliked release, or a track by a disliked artist. |
+| P-26 | Dynamic counts | Dynamic playlists show a label or a bounded `N`/`N+` count; never the false `0 songs`. |
+
 ### 4.3 Later, separately qualified capabilities
 
 Lyrics, advanced recommendations, equalizer, ReplayGain, crossfade, casting, multiple simultaneous server profiles and server-synchronized queues require independent capability and UX decisions. Gapless album playback is a core acceptance goal; crossfade is a separate behavior and must not be substituted for it. Native Android Automotive OS distribution and templated car media UI are separate scope decisions.

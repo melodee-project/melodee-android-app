@@ -20,4 +20,15 @@ class LibraryNavigationTest {
         assertFalse(isLibraryContext("settings"))
         assertFalse(isLibraryContext("player"))
     }
+
+    @Test
+    fun `the visible destination selects exactly one top-level tab`() {
+        assertTrue(isTopLevelTabSelected("home", "home"))
+        assertTrue(isTopLevelTabSelected("settings", "settings"))
+        assertFalse(isTopLevelTabSelected("settings", "home"))
+        assertFalse(isTopLevelTabSelected("home", "settings"))
+        assertTrue(isTopLevelTabSelected("library", "album/album-1"))
+        assertFalse(isTopLevelTabSelected("home", "album/album-1"))
+        assertFalse(isTopLevelTabSelected("library", "player"))
+    }
 }

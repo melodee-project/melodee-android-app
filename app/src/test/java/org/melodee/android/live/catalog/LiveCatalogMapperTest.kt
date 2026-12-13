@@ -185,4 +185,47 @@ class LiveCatalogMapperTest {
         assertEquals(2001, relationship.startYear)
         assertEquals(2010, relationship.endYear)
     }
+
+    @Test fun `server summary context fills artist release year and release cover`() {
+        val summary = TrackDto(
+            id = "track-1",
+            title = "Solar Wind",
+            durationMs = 198_000,
+            favorite = true,
+            artistId = "artist-1",
+            artistName = "Aurora",
+            releaseId = "release-1",
+            releaseTitle = "Northern Lights",
+            releaseYear = 2024,
+        ).toTrack(origin)
+
+        assertEquals("Aurora", summary.artist)
+        assertEquals("artist-1", summary.artistId)
+        assertEquals("Northern Lights", summary.albumTitle)
+        assertEquals(2024, summary.releaseYear)
+        assertTrue((summary.artwork as Artwork.Remote).url.endsWith("/api/v1/artworks/release/release-1"))
+    }
+
+    @Test fun `track detail membership supplies release year and release cover`() {
+        val detail = TrackDetailDto(
+            id = "track-1",
+            title = "Solar Wind",
+            credits = listOf(
+                TrackCreditDto(artistId = "artist-1", artistName = "Aurora", role = "primary_artist", position = 1),
+            ),
+            memberships = listOf(
+                TrackMembershipDto(
+                    id = "membership-1",
+                    releaseId = "release-1",
+                    releaseTitle = "Northern Lights",
+                    releaseYear = 2024,
+                    position = 1,
+                ),
+            ),
+        ).toTrack(origin)
+
+        assertEquals("Northern Lights", detail.albumTitle)
+        assertEquals(2024, detail.releaseYear)
+        assertTrue((detail.artwork as Artwork.Remote).url.endsWith("/api/v1/artworks/release/release-1"))
+    }
 }

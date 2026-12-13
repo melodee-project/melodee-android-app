@@ -8,6 +8,26 @@ package org.melodee.android.model
 fun Playlist.isDynamicPlaylist(): Boolean = kind.equals("dynamic", ignoreCase = true)
 
 /**
+ * The Home "Your playlists" strip.
+ *
+ * Owned static/concert playlists come first, then public (shared) static/concert
+ * playlists, then dynamic playlists as the documented fallback. A playlist is
+ * never shown twice, and an empty result means the whole section is hidden.
+ */
+/** Only owned static/concert playlists accept a stored entry append. */
+fun addablePlaylists(playlists: List<Playlist>): List<Playlist> =
+    playlists.filter { it.owned && !it.isDynamicPlaylist() }
+
+fun homePlaylists(playlists: List<Playlist>, limit: Int = 2): List<Playlist> {
+    val distinct = playlists.distinctBy { it.id }
+    fun ownedStatic() = distinct.filter { it.owned && !it.isDynamicPlaylist() }
+    fun sharedStatic() = distinct.filter { !it.owned && !it.isDynamicPlaylist() }
+    fun ownedDynamic() = distinct.filter { it.owned && it.isDynamicPlaylist() }
+    fun sharedDynamic() = distinct.filter { !it.owned && it.isDynamicPlaylist() }
+    return (ownedStatic() + sharedStatic() + ownedDynamic() + sharedDynamic()).take(limit)
+}
+
+/**
  * The one supporting label for a playlist across phone tiles, library rows and the
  * Android Auto browse tree.
  *

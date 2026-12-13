@@ -109,5 +109,21 @@ These were removed rather than kept as no-ops, silent successes or legacy calls:
    authoritative (ADR-0005).
 5. Offline metadata mirror — removed in database v3; the only durable client state is the
    account-scoped queue snapshot and the play outbox.
-7. Playlist mutation — no client feature existed and the revision/idempotency contract is not
-   implemented; nothing was added partially.
+7. Playlist mutation — only the add-to-playlist path is implemented: `POST
+   /api/v1/playlists/import` (create + first entry, idempotent) and `POST
+   /api/v1/playlists/{id}/entries` (revision-guarded append). Editing, reordering,
+   deleting and reordering playlists remain unsupported.
+
+## 7. Android listener/UX additions (additive 1.9.0)
+
+| Feature | Server surface | Client behaviour | Evidence |
+|---|---|---|---|
+| Track display context | Additive `artistId`, `artistName`, `releaseId`, `releaseTitle`, `releaseYear` on Track/RecentTrack/PlaylistEntry; `TrackMembershipRef.releaseYear` | Mapper fills `Track.releaseYear`, prefers release artwork, and a bounded fallback resolves missing context on older servers. | `LiveCatalogMapperTest`, `LiveMusicCatalogTest`, phone verification against 1.8.0 |
+| Listener index | `/user-state/export` portable refs, now including `releaseId`/`releaseYear`/`artistId` | Typed `ListenerIndex` drives row badges, pinned releases and the Home highlight; local mutations update it in place. | `ListenerIndexTest`, `FavoriteStateTest` |
+| Shuffle mix | `/tracks/random` favorite/rating/dislike filters, `/favorites`, `/mql/execute` | Source + minimum rating; personal sources work before the extended filters, community sources require both capability flags; client dislike guard remains. | `ShuffleMixTest`, `MixApiTest`, phone verification |
+| Favorite releases | `GET /api/v1/favorites/releases` | Direct page when advertised, otherwise portable ids plus release details. | `MixApiTest`, phone verification |
+| Self avatar | `GET /api/v1/profile/avatar`, `Principal.avatarRevision` | Same-origin authenticated Coil request with revision cache-busting and display-name initial fallback. | `ArtworkAuthInterceptorTest`, server integration test |
+| Add to playlist | `/playlists/import`, `/playlists/{id}/entries` | Owned-playlist picker or create-new; revision conflict refreshes once and retries. | `MixApiTest`, phone verification |
+| Dynamic playlist count | `GET /playlists/{id}` bounded evaluation | Tiles say "Dynamic playlist"; detail shows `N songs`/`N+ songs`/no-match, never `0 songs`. | `PlaylistPresentationTest`, phone verification |
+| About versions | `/capabilities` | App version, server version and API version with an explicit unavailable/not-connected state. | `LiveSessionManagerTest`, phone verification |
+| Tab root navigation | — | A tab tap pops to the tab root; a destination listener is the single selection source. | `LibraryNavigationTest`, phone verification |

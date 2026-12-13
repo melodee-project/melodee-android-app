@@ -19,19 +19,41 @@ provenance of the contract the Android client targets.
 |---|---|
 | Source repository | `melodee-project/melodee` (single consolidated repository) |
 | Source path | `api/openapi/v1/openapi.json` |
-| Audited commit | `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (tag `v1.6.0` / `api-v1.6.0`) |
-| Prior audited baseline | `9495ab1a218eccb4416b7417503bf3099a3b9edd` (OpenAPI 1.3.0) |
-| Capture origin | The committed artifact at tag `v1.6.0`, not a running server |
+| Source branch | `feat/android-context-and-mix-clean` at `d64a6fb` (clean worktree `melodee-api-1.9`, base `263c110`) |
+| Prior audited baseline | `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (tag `v1.6.0` / `api-v1.6.0`) |
+| Capture origin | The local additive 1.9.0 worktree artifact, **not** a published release or a running production server |
 | OpenAPI version | **3.1.0** |
-| Contract `info.version` | **1.6.0** |
-| Paths / operations / schemas | 222 / 275 / 331 |
-| Vendored file SHA-256 | `6990fd53df470d09e22a5d3ae2c8d36cba4a3d6e559eabff908ee8126193c98e` |
-| Vendored file size | 741,770 bytes |
-| Publication status | `not-published` (upstream `PROVENANCE.json`) |
-| Production qualification | `not-qualified` (upstream `PROVENANCE.json`) |
+| Contract `info.version` | **1.9.0** |
+| Paths / operations / schemas | 236 / 289 / 363 |
+| Vendored file SHA-256 | `59eb0a56a43aa5d8dc7a7edcd8b638aa0908e9efa7bcae7ca125e2b36fb4ba45` |
+| Vendored file size | 812,205 bytes |
+| Publication status | `not-published` |
+| Production qualification | `not-qualified` |
 
-The copy is byte-for-byte identical to upstream. The Android project does not add,
-remove or rewrite any operation.
+The copy is byte-for-byte identical to the local 1.9.0 artifact. The Android project
+does not add, remove or rewrite any operation.
+
+## Contract refresh — 1.9.0 (2026-12-13)
+
+The 1.9.0 artifact is additive over 1.6.0 and is **not** an audited upstream release;
+it is the local coordinated server worktree used to implement the Android listener/UX
+fixes. It adds:
+
+- nullable `artistId`, `artistName`, `releaseId`, `releaseTitle`, `releaseYear` to
+  `Track`, `RecentTrack` and `PlaylistEntry`; `TrackMembershipRef.releaseYear` is
+  present;
+- `favoriteOnly`, `minRating`, `ratingSource`, `minCommunityRatingCount`,
+  `excludeDislikedReleases` and `excludeDislikedArtists` on
+  `GET /api/v1/tracks/random`;
+- `GET /api/v1/favorites/releases` and `GET /api/v1/profile/avatar`;
+- `avatarRevision` on `Principal`, and `releaseId`/`releaseYear`/`artistId` on
+  `PortableTrackRef`;
+- `trackContext`, `mixFilters`, `communityRatings`, `favoritesReleases` and
+  `accountAvatar` capability flags.
+
+The server worktree reports `cargo test`/prechecks green for these changes. The Android
+client keeps feature-detection and fallbacks so a 1.6.0/1.8.0 server still renders
+reachable data and never fabricates unavailable context.
 
 ## Verification performed (1.3.0 audit)
 

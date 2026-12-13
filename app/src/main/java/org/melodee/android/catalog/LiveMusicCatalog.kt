@@ -23,6 +23,7 @@ import org.melodee.android.live.auth.LiveSessionManager
 import org.melodee.android.live.auth.NotSignedInException
 import org.melodee.android.live.catalog.ARTWORK_OWNER_ARTIST
 import org.melodee.android.live.catalog.ARTWORK_OWNER_PLAYLIST
+import org.melodee.android.live.catalog.ARTWORK_OWNER_RELEASE
 import org.melodee.android.live.catalog.ARTWORK_OWNER_TRACK
 import org.melodee.android.live.catalog.mapPage
 import org.melodee.android.live.catalog.ownerArtwork
@@ -32,6 +33,7 @@ import org.melodee.android.live.catalog.toEntries
 import org.melodee.android.live.catalog.toArtist
 import org.melodee.android.live.catalog.toArtistRelationship
 import org.melodee.android.live.catalog.toCatalogStats
+import org.melodee.android.live.catalog.toListenerIndex
 import org.melodee.android.live.catalog.toListeningStats
 import org.melodee.android.live.catalog.toPlaylist
 import org.melodee.android.live.catalog.toUserStateSummary
@@ -42,6 +44,7 @@ import org.melodee.android.model.Artwork
 import org.melodee.android.model.Artist
 import org.melodee.android.model.ArtistRelationship
 import org.melodee.android.model.HomeFeed
+import org.melodee.android.model.ListenerIndex
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.SearchResults
@@ -94,6 +97,9 @@ class LiveMusicCatalog(
     private val allowInsecureLoopback: Boolean,
 ) : MusicCatalog {
     private val lock = Mutex()
+    private val userStateLock = Mutex()
+    private var cachedUserState: org.melodee.android.live.api.UserStateExportDto? = null
+    private var cachedUserStateAtMillis = 0L
     private var scopeKey: String? = null
     private var origin: ServerOrigin? = null
     private var account: AccountScope? = null
@@ -171,6 +177,8 @@ class LiveMusicCatalog(
         playlistTracks.clear()
         nodeChains.clear()
         searchChains.clear()
+        cachedUserState = null
+        cachedUserStateAtMillis = 0L
     }
 
     private fun currentScope(): AccountScope? = synchronized(this) { account }
@@ -452,17 +460,23 @@ class LiveMusicCatalog(
         }.getOrNull()
         val recentTracks = recent?.items.orEmpty().map { item ->
             val known = knownTrack(item.trackId)
+            val releaseId = item.releaseId?.takeIf { it.isNotBlank() } ?: known?.albumId.orEmpty()
             Track(
                 id = item.trackId,
                 title = item.title.ifBlank { known?.title ?: "Unknown song" },
-                artist = known?.artist.orEmpty(),
-                artistId = known?.artistId.orEmpty(),
-                albumId = known?.albumId.orEmpty(),
-                albumTitle = known?.albumTitle.orEmpty(),
+                artist = item.artistName?.takeIf { it.isNotBlank() } ?: known?.artist.orEmpty(),
+                artistId = item.artistId?.takeIf { it.isNotBlank() } ?: known?.artistId.orEmpty(),
+                albumId = releaseId,
+                albumTitle = item.releaseTitle?.takeIf { it.isNotBlank() }
+                    ?: known?.albumTitle.orEmpty(),
+                releaseYear = item.releaseYear ?: known?.releaseYear ?: 0,
                 durationMs = known?.durationMs ?: 0,
                 trackNumber = known?.trackNumber ?: 0,
                 discNumber = known?.discNumber ?: 0,
-                artwork = known?.artwork ?: ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, item.trackId)
+                artwork = releaseId.takeIf { it.isNotBlank() }
+                    ?.let { ownerArtwork(ctx.origin, ARTWORK_OWNER_RELEASE, it) }
+                    ?: known?.artwork
+                    ?: ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, item.trackId)
                     ?: Artwork.Local(R.drawable.art_placeholder),
                 assetId = known?.assetId.orEmpty(),
                 assetDigest = known?.assetDigest.orEmpty(),
@@ -580,6 +594,40 @@ class LiveMusicCatalog(
         return playlist
     }
 
+    override suspend fun addPlaylistEntry(playlistId: String, revision: Long, trackId: String): Long {
+        val ctx = context()
+        val result = session.authorized { _, token ->
+            api.addPlaylistEntry(ctx.origin, token, playlistId, revision, trackId)
+        }
+        synchronized(this) {
+            playlistsById[playlistId]?.let {
+                playlistsById[playlistId] = it.copy(
+                    revision = result.revision,
+                    entryCount = it.entryCount + 1,
+                )
+            }
+        }
+        return result.revision
+    }
+
+    override suspend fun createPlaylistWithTrack(title: String, trackId: String): String {
+        val ctx = context()
+        val request = org.melodee.android.live.api.PlaylistImportRequestDto(
+            mode = "create",
+            idempotencyKey = java.util.UUID.randomUUID().toString(),
+            playlist = org.melodee.android.live.api.PlaylistCreateDto(
+                title = title.trim(),
+                kind = "static",
+                visibility = "private",
+            ),
+            entries = listOf(org.melodee.android.live.api.PlaylistImportEntryDto(trackId = trackId)),
+        )
+        val result = session.authorized { _, token ->
+            api.importPlaylist(ctx.origin, token, request)
+        }
+        return result.playlistId
+    }
+
     /**
      * Static/concert playlists return their ordered entries in the detail response;
      * dynamic playlists are evaluated by the server with its own cursor. Entry order
@@ -613,12 +661,16 @@ class LiveMusicCatalog(
                     ?: Track(
                         id = entry.trackId,
                         title = entry.title.ifBlank { "Unknown song" },
-                        artist = "",
-                        albumId = "",
-                        albumTitle = "",
+                        artist = entry.artistName,
+                        artistId = entry.artistId,
+                        albumId = entry.releaseId,
+                        albumTitle = entry.releaseTitle,
+                        releaseYear = entry.releaseYear,
                         durationMs = 0,
                         trackNumber = entry.position,
-                        artwork = ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, entry.trackId)
+                        artwork = entry.releaseId.takeIf { it.isNotBlank() }
+                            ?.let { ownerArtwork(ctx.origin, ARTWORK_OWNER_RELEASE, it) }
+                            ?: ownerArtwork(ctx.origin, ARTWORK_OWNER_TRACK, entry.trackId)
                             ?: Artwork.Local(R.drawable.art_placeholder),
                     ).also(::rememberTrack)
             }
@@ -630,6 +682,30 @@ class LiveMusicCatalog(
             synchronized(this) { playlistTracks[id] = tracks }
         }
         return tracks
+    }
+
+    /**
+     * Dynamic playlists are evaluated with a bounded page; preserve whether the
+     * server reported another evaluation cursor so the UI can say "N+", not "N".
+     */
+    override suspend fun playlistTracksPage(id: String, limit: Int): org.melodee.android.model.PlaylistTracksPage {
+        val known = knownPlaylist(id)
+        if (known?.isDynamicPlaylist() != true) {
+            return org.melodee.android.model.PlaylistTracksPage(playlistTracks(id), false)
+        }
+        val ctx = context()
+        val detail = session.authorized { _, token ->
+            api.playlist(ctx.origin, token, id, limit.coerceIn(1, MusicCatalog.MAX_LIMIT))
+        }
+        val playlist = detail.toPlaylist(ctx.origin)
+        rememberPlaylist(playlist)
+        val tracks = detail.evaluated?.items.orEmpty().map { dto ->
+            dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+        }
+        return org.melodee.android.model.PlaylistTracksPage(
+            tracks = tracks,
+            hasMore = detail.evaluated?.nextCursor != null,
+        )
     }
 
     override suspend fun tracks(cursor: String?, limit: Int, query: String?): Page<Track> {
@@ -659,16 +735,42 @@ class LiveMusicCatalog(
      * This is intentionally not paged or cached: a "shuffle mix" is a fresh read, and
      * the caller decides what to do when the server has no eligible tracks.
      */
-    override suspend fun randomTracks(limit: Int): List<Track> {
+    override suspend fun randomTracks(
+        limit: Int,
+        favoriteOnly: Boolean,
+        minRating: Int,
+        ratingSource: String,
+        minCommunityRatingCount: Int,
+        excludeDisliked: Boolean,
+        excludeDislikedReleases: Boolean,
+        excludeDislikedArtists: Boolean,
+    ): List<Track> {
         val ctx = context()
         val page = session.authorized { _, token ->
             api.randomTracks(
                 ctx.origin,
                 token,
                 limit = limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                favoriteOnly = favoriteOnly,
+                minRating = minRating,
+                ratingSource = ratingSource,
+                minCommunityRatingCount = minCommunityRatingCount,
+                excludeDisliked = excludeDisliked,
+                excludeDislikedReleases = excludeDislikedReleases,
+                excludeDislikedArtists = excludeDislikedArtists,
             )
         }
         return page.items.map { dto: TrackDto ->
+            dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+        }
+    }
+
+    override suspend fun mqlTracks(query: String, limit: Int): List<Track> {
+        val ctx = context()
+        val result = session.authorized { _, token ->
+            api.mqlExecute(ctx.origin, token, query, limit.coerceIn(1, MusicCatalog.MAX_LIMIT))
+        }
+        return result.items.map { dto ->
             dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
         }
     }
@@ -710,6 +812,40 @@ class LiveMusicCatalog(
      * A deployment that predates `/stats/catalog` still returns listening and
      * portable-state counts. Cancellation is never converted into a failed section.
      */
+    /**
+     * One portable listener-state read shared by the stats card and row badges.
+     *
+     * A short cache prevents the startup library reload from downloading the same
+     * complete export twice. Explicit stats refresh forces a fresh read.
+     */
+    private suspend fun loadUserState(
+        force: Boolean,
+    ): org.melodee.android.live.api.UserStateExportDto = userStateLock.withLock {
+        val cached = cachedUserState
+        if (!force && cached != null &&
+            System.currentTimeMillis() - cachedUserStateAtMillis < USER_STATE_CACHE_MILLIS
+        ) {
+            return cached
+        }
+        val ctx = context()
+        val fresh = session.authorized { _, token -> api.userStateExport(ctx.origin, token) }
+        cachedUserState = fresh
+        cachedUserStateAtMillis = System.currentTimeMillis()
+        fresh
+    }
+
+    override suspend fun listenerIndex(): ListenerIndex =
+        loadUserState(force = false).document.toListenerIndex()
+
+    override suspend fun accountAvatar(): Artwork? {
+        val ctx = context()
+        val principal = session.authorized { _, token -> api.principal(ctx.origin, token) }
+        val revision = principal.avatarRevision ?: return null
+        return Artwork.Remote(
+            ctx.origin.api("api/v1/profile/avatar?revision=$revision").toString(),
+        )
+    }
+
     override suspend fun stats(): StatsSnapshot {
         val ctx = context()
         return coroutineScope {
@@ -720,7 +856,7 @@ class LiveMusicCatalog(
                     api.listeningStats(ctx.origin, token, timezone = timezone, limit = 10)
                 }
             }
-            val userState = async { statSection { api.userStateExport(ctx.origin, it) } }
+            val userState = async { statSection { loadUserState(force = true) } }
 
             val catalogResult = catalog.await()
             val listeningResult = listening.await()
@@ -774,6 +910,16 @@ class LiveMusicCatalog(
         }
         return page.mapPage { dto: ArtistDto ->
             dto.toArtist(ctx.origin).copy(favorite = true).also(::rememberArtist)
+        }
+    }
+
+    override suspend fun favoriteReleases(cursor: String?, limit: Int): Page<Album> {
+        val ctx = context()
+        val page = session.authorized { _, token ->
+            api.favoriteReleases(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        }
+        return page.mapPage { dto: org.melodee.android.live.api.ReleaseDto ->
+            dto.toAlbum(ctx.origin).copy(favorite = true).also(::rememberAlbum)
         }
     }
 
@@ -920,6 +1066,29 @@ class LiveMusicCatalog(
 
     // -- Internals ---------------------------------------------------------
 
+    override suspend fun resolveTrackContext(track: Track): Track {
+        var enriched = synchronized(this) { tracksById[track.id] } ?: track
+        if (enriched.artist.isBlank() || enriched.albumId.isBlank() || enriched.albumTitle.isBlank()) {
+            runCatching { fetchTrackDetail(track.id) }.getOrNull()?.let { enriched = it }
+        }
+        if (enriched.albumId.isNotBlank() &&
+            (enriched.releaseYear == 0 || enriched.artwork is Artwork.Local)
+        ) {
+            val cachedRelease = synchronized(this) { albumsById[enriched.albumId] }
+            (cachedRelease ?: runCatching { album(enriched.albumId) }.getOrNull())?.let { release ->
+                enriched = enriched.copy(
+                    artist = enriched.artist.ifBlank { release.artist },
+                    artistId = enriched.artistId.ifBlank { release.artistId },
+                    albumTitle = enriched.albumTitle.ifBlank { release.title },
+                    releaseYear = release.originalYear,
+                    artwork = release.artwork,
+                )
+            }
+        }
+        rememberTrack(enriched)
+        return enriched
+    }
+
     private suspend fun fetchTrackDetail(id: String): Track? {
         val ctx = context()
         val detail = session.authorized { _, token -> api.track(ctx.origin, token, id) }
@@ -1012,5 +1181,6 @@ class LiveMusicCatalog(
         const val ARTIST_PREFIX = "live:artist:"
         const val PLAYLIST_PREFIX = "live:playlist:"
         private const val MAX_PAGE_FETCHES_PER_REQUEST = 20
+        private const val USER_STATE_CACHE_MILLIS = 30_000L
     }
 }

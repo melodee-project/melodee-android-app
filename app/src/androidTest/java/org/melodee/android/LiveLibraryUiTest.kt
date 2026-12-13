@@ -7,9 +7,11 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -94,6 +96,45 @@ class LiveLibraryUiTest {
         compose.onNodeWithContentDescription("Refresh statistics").performClick()
         compose.waitUntil(10_000) { statsRequestCount() >= before + 3 }
         compose.onNodeWithText("Your server").assertExists()
+    }
+
+    @Test fun settingsOpenedFromTheAccountShortcutThenHomeTabReturnsHome() {
+        compose.waitUntil(20_000) {
+            compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Open settings").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Make yourself at home.").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("Home").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Find your moment.").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("Find your moment.").assertExists()
+        assertTrue(
+            "Settings must not remain on screen after the Home tab tap",
+            compose.onAllNodesWithText("Make yourself at home.").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty(),
+        )
+    }
+
+    @Test fun longPressTrackOpensTrackActions() {
+        compose.waitUntil(20_000) {
+            compose.onAllNodesWithText("Northern Lights").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("Search").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("Aurora")
+        compose.waitUntil(20_000) {
+            compose.onAllNodesWithText("Solar Wind").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("Solar Wind").performTouchInput { longClick() }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Track actions").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithText("Track actions").assertExists()
+        compose.onNodeWithText("Add to playlist").assertExists()
     }
 
     private fun statsRequestCount(): Int = synchronized(server.requests) {

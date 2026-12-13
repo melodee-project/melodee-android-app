@@ -15,7 +15,7 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, Home “Shuffle mix” random selection; entity-appropriate metadata (a Track summary never masquerades as an artist or release); Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home with dynamic-playlist labels | Accessibility/performance audit and final visual review |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, dynamic-playlist bounded counts, tab-root navigation; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized 1.9.0 server deployment for avatar/community live acceptance |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache, including an unknown-content-length byte ceiling | Real disk-full/large-FLAC/throughput/eviction measurements |
@@ -261,6 +261,37 @@ Independent review against PRD/SPEC/ADRs, dependency audit, clean-checkout build
 endurance, fault matrix, storage/account isolation and release signing/publication. The
 sideload signing key, tag workflow and v0.1.0 release are in place; Play App Signing, store
 listing and staged rollout are not.
+
+## 12.1 Phase 10 — Listener/UX review (2026-12-13)
+
+Implemented the 16-item listener/UX review from the approved plan:
+
+- **Display context and artwork:** additive 1.9.0 `Track`/`RecentTrack`/`PlaylistEntry`
+  context and release-year mapping, a bounded per-track fallback for older servers, and
+  release-artwork preference in every track creation path.
+- **Listener index:** one account-scoped `ListenerIndex` from the portable user-state
+  export drives badges, pinned albums and the Home highlight; local mutations merge into
+  it.
+- **Shuffle mix:** persisted source + inclusive minimum rating; personal favorites/MQL
+  sources work on 1.8.0, community sources are capability-gated, and every result passes
+  the client dislike guard.
+- **Favorites:** true track count with loading/error states, favorite release/artist
+  counts, a Releases section (new endpoint with portable-id fallback) and Refresh.
+- **Pinned/playlists:** pinned release details rendered above the album grid; Home
+  playlists prefer owned, then public/shared, then dynamic, and hide when empty.
+- **Track actions:** one long-press host with favorite, dislike and Add to playlist
+  (create via idempotent import or revision-guarded append with one conflict retry).
+- **Navigation and About:** destination-listener tab selection, tab-root popping, About
+  app/server/API versions with refresh.
+- **Dynamic counts:** tiles keep the dynamic label; detail shows a bounded `N`/`N+`/no-match
+  count and never `0 songs`.
+
+Evidence: 156 Android JVM tests, `:core:test`, `:app:lintDebug`, `:app:assembleDebug`, and
+live phone verification against `music.shildreth.com` (1.8.0) for navigation, metadata,
+artwork, favorites, pinned, playlists, long-press actions, badges, dynamic counts and About.
+The coordinated 1.9.0 server worktree (branch `feat/android-context-and-mix-clean`, contract
+1.9.0, API tests/prechecks green) provides the avatar, community and extended random
+filters; an authorized deployment is still required for live acceptance of those three.
 
 ## 13. Evidence format
 
