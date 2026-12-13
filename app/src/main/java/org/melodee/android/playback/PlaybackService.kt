@@ -17,6 +17,7 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
+import androidx.media3.session.SessionCommands
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
@@ -40,6 +41,7 @@ import org.melodee.android.BuildConfig
 import org.melodee.android.catalog.LiveMediaItems
 import org.melodee.android.catalog.LiveMusicCatalog
 import org.melodee.android.catalog.MusicCatalog
+import org.melodee.android.catalog.VoicePlaybackResolver
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.live.catalog.streamIdentity
@@ -51,6 +53,7 @@ import org.melodee.core.auth.AccountScope
 import org.melodee.core.cache.PlaybackContext
 import org.melodee.core.report.PlayEventFactory
 import org.melodee.core.report.PlaySessionTracker
+import org.melodee.core.voice.VoiceQuery
 
 /** The sole player owner. The Activity, car host and notification are session clients. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -428,6 +431,60 @@ class PlaybackService : MediaLibraryService() {
         return streamIdentity(track, account, origin.id)
     }
 
+    /**
+     * The authoritative queue a fresh controller should see.
+     *
+     * This is shared by `onPlaybackResumption` and an empty voice request
+     * ("play music on Melodee"): both must resume the same queue rather than
+     * inventing a different one.
+     */
+    private suspend fun resumeMediaItems(): MediaSession.MediaItemsWithStartPosition? {
+        initialStateReady.await()
+        if (player.mediaItemCount > 0) {
+            val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+            return MediaSession.MediaItemsWithStartPosition(
+                items,
+                player.currentMediaItemIndex.coerceAtLeast(0),
+                player.currentPosition.coerceAtLeast(0),
+            )
+        }
+        val selected = catalog()
+        val account = accountScope ?: container.session.currentAccount()?.let {
+            AccountScope(it.serverId, it.accountId).also { value -> accountScope = value }
+        }
+        val saved = account?.let { container.queueStore.load(it) }
+        if (saved != null) {
+            player.shuffleModeEnabled = saved.shuffle
+            player.repeatMode = saved.repeatMode
+            queueContext = saved.context
+            queueContextId = saved.contextId
+            val items = saved.entries.mapNotNull { entry ->
+                identityFor(entry.track)?.let { LiveMediaItems.mediaItem(entry.track, it) }
+            }
+            if (items.isNotEmpty()) {
+                return MediaSession.MediaItemsWithStartPosition(
+                    items,
+                    saved.currentIndex.coerceIn(items.indices),
+                    saved.positionMs.coerceAtLeast(0),
+                )
+            }
+        }
+        val fallbackTracks = try {
+            val album = selected.home().recentAlbums.firstOrNull()
+            if (album != null) selected.albumTracks(album.id) else emptyList()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val items = selected.mediaItemsFor(fallbackTracks)
+        return if (items.isEmpty()) {
+            null
+        } else {
+            MediaSession.MediaItemsWithStartPosition(items, 0, 0)
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onDestroy() {
@@ -445,9 +502,22 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
             if (controller.uid != Process.myUid() && !controller.isTrusted &&
-                !session.isMediaNotificationController(controller)
+                !session.isMediaNotificationController(controller) &&
+                !VoiceControllerPolicy.isKnownVoiceController(controller)
             ) {
                 return MediaSession.ConnectionResult.reject()
+            }
+            if (!controller.isTrusted && VoiceControllerPolicy.isKnownVoiceController(controller) &&
+                controller.uid != Process.myUid()
+            ) {
+                // A voice assistant needs playback commands to fulfill a search, but
+                // not library browsing. Library commands remain available only to
+                // trusted hosts. The service still resolves every requested media id
+                // against the authenticated catalog and never plays an external URI.
+                return MediaSession.ConnectionResult.accept(
+                    SessionCommands.EMPTY,
+                    Player.Commands.Builder().addAllCommands().build(),
+                )
             }
             return super.onConnect(session, controller)
         }
@@ -528,6 +598,27 @@ class PlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
             val selected = catalog()
+            val voiceItem = mediaItems.singleOrNull()
+                ?.takeIf { it.requestMetadata.searchQuery != null }
+            if (voiceItem != null) {
+                val query = VoiceQuery.fromSearch(
+                    voiceItem.requestMetadata.searchQuery,
+                    voiceItem.requestMetadata.extras.voiceExtras(),
+                )
+                if (query.isEmpty) {
+                    resumeMediaItems()?.let { return@future it }
+                    throw IllegalArgumentException("No matching media")
+                }
+                val playback = VoicePlaybackResolver(selected).resolve(query)
+                    ?: throw IllegalArgumentException("No matching media")
+                queueContext = playback.context
+                queueContextId = playback.contextId
+                return@future MediaSession.MediaItemsWithStartPosition(
+                    playback.items,
+                    playback.startIndex,
+                    0,
+                )
+            }
             val candidate = mediaItems.singleOrNull()
             val single = candidate?.takeIf { it.requestMetadata.searchQuery == null }
             val expanded = if (controller.uid != Process.myUid() && single != null) {
@@ -578,42 +669,9 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = future {
-            initialStateReady.await()
-            if (player.mediaItemCount > 0) {
-                val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
-                return@future MediaSession.MediaItemsWithStartPosition(
-                    items, player.currentMediaItemIndex.coerceAtLeast(0),
-                    player.currentPosition.coerceAtLeast(0),
-                )
-            }
-            val selected = catalog()
-            val account = accountScope ?: container.session.currentAccount()?.let {
-                AccountScope(it.serverId, it.accountId).also { value -> accountScope = value }
-            }
-            val saved = account?.let { container.queueStore.load(it) }
-            if (saved != null) {
-                player.shuffleModeEnabled = saved.shuffle
-                player.repeatMode = saved.repeatMode
-                queueContext = saved.context
-                queueContextId = saved.contextId
-                val items = saved.entries.mapNotNull { entry ->
-                    identityFor(entry.track)?.let { LiveMediaItems.mediaItem(entry.track, it) }
-                }
-                val index = if (items.isEmpty()) 0 else saved.currentIndex.coerceIn(items.indices)
-                MediaSession.MediaItemsWithStartPosition(
-                    items,
-                    index,
-                    saved.positionMs.coerceAtLeast(0),
-                )
-            } else {
-                val fallbackTracks = runCatching {
-                    val album = selected.home().recentAlbums.firstOrNull()
-                    if (album != null) selected.albumTracks(album.id) else emptyList()
-                }.getOrDefault(emptyList())
-                MediaSession.MediaItemsWithStartPosition(
-                    selected.mediaItemsFor(fallbackTracks), 0, 0,
-                )
-            }
+            resumeMediaItems() ?: MediaSession.MediaItemsWithStartPosition(
+                emptyList(), 0, 0,
+            )
         }
 
         private fun normalizedPosition(position: Long) = if (position == C.TIME_UNSET) 0L else position.coerceAtLeast(0)
@@ -622,7 +680,13 @@ class PlaybackService : MediaLibraryService() {
             items.flatMap { item ->
                 val query = item.requestMetadata.searchQuery
                 val resolved = when {
-                    query != null -> catalog.search(query, 1, 100)
+                    query != null -> {
+                        val voice = VoiceQuery.fromSearch(
+                            query,
+                            item.requestMetadata.extras.voiceExtras(),
+                        )
+                        VoicePlaybackResolver(catalog).resolve(voice)?.items.orEmpty()
+                    }
                     item.mediaId.startsWith(LiveMusicCatalog.TRACK_PREFIX) ->
                         catalog.mediaItems(listOf(item.mediaId.removePrefix(LiveMusicCatalog.TRACK_PREFIX)))
                     item.mediaId.startsWith(LiveMusicCatalog.ALBUM_PREFIX) ||
@@ -696,6 +760,18 @@ internal fun shouldSampleOnFinish(currentTrackId: String?, trackedTrackId: Strin
     currentTrackId != null && currentTrackId == trackedTrackId
 
 internal data class QueueContextSelection(val context: QueueContext, val contextId: String?)
+
+/**
+ * Converts Media3's request metadata extras into the string map the pure voice
+ * policy consumes. Media3 carries the original `onPlayFromSearch` Bundle here,
+ * including the Assistant's `EXTRA_MEDIA_*` slots.
+ */
+internal fun Bundle?.voiceExtras(): Map<String, String?> =
+    this?.let { bundle ->
+        bundle.keySet().associateWith { key ->
+            runCatching { bundle.getString(key) }.getOrNull()
+        }
+    }.orEmpty()
 
 /**
  * Reads the queue context carried by phone-supplied media items. Items without the

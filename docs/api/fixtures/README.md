@@ -1,9 +1,14 @@
-# Fixtures — current native API v1 contract
+# Fixtures — native API v1 baseline captures
 
-These files describe the **current** Melodee native API shapes used by the Android
+These files capture the **1.6.0 baseline** Melodee native API shapes used by the Android
 client. They are sanitised, contract-derived request/response captures: every identity,
 digest, cursor and credential is a placeholder (`<…>`, `{melodee-origin}`). They contain
 no real host, account, token, signed URL or private path.
+
+The vendored contract is now the additive **1.9.0** artifact. Its new fields and endpoints
+(track/recent/playlist context, extended random filters, favorite releases, self avatar,
+portable release identity and capability flags) are documented in
+[`../CONTRACT.md`](../CONTRACT.md) §8.1; this fixture set has not yet been extended for them.
 
 They are fixtures, not evidence of a live deployment. The authoritative artifact is
 [`../openapi-v1.json`](../openapi-v1.json) with provenance in [`../README.md`](../README.md);

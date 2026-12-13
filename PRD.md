@@ -1,8 +1,10 @@
 # Melodee Android — Product Requirements
 
-**Document version:** 0.1 • **Date:** 2026-11-26 • **Product:** Melodee  
+**Document version:** 0.2
+**Date:** 2026-12-13
+**Product:** Melodee
 **Delivery:** Greenfield Android starter, followed by staged implementation.  
-**Status:** User requirements accepted where identified; implementation proposals and tuning remain subject to validation.
+**Status:** User requirements accepted where identified; the 2026-12-13 listener/UX review is accepted and tracked in §4.2.1; implementation proposals and tuning remain subject to validation.
 
 ## 1. Product outcome
 
@@ -63,7 +65,7 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 | P-03 | Search | Search artists, albums, tracks and playlists with cancellation, empty and unavailable states. |
 | P-04 | Library | Browse artists, albums ("releases"), songs ("tracks"), liked songs and playlists with sensible sorting and server cursor pagination. |
 | P-05 | Details | Album, artist and playlist pages support playback and queue actions. |
-| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the 1.3.0–1.6.0 contract. |
+| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the current native contract (1.6.0 baseline plus additive 1.9.0 fields). |
 | P-07 | Background | Phone, lock screen, system media controls and Android Auto operate one playback session. |
 | P-08 | Album caching | Prefetch upcoming album content in playback order without delaying first audio. |
 | P-09 | Queue caching | Protect a rolling window; recompute immediately after skip, shuffle or edits. |
@@ -72,6 +74,30 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 | P-12 | Auto | Browse, search, voice requests, metadata, media buttons and queue behavior work on the vehicle host. |
 | P-13 | Settings | Playback, streaming data policy, temporary cache, appearance, server and connected-experience preferences are clear and accessible. |
 | P-14 | Diagnostics | Local diagnostics and user-triggered sanitized export support issue investigation. |
+
+### 4.2.1 Listener/UX review requirements (2026-12-13)
+
+| ID | Area | Required outcome |
+|---|---|---|
+| P-15 | Track context | Every track row, search result, Quick pick, recent row, mini-player, Now Playing and queue shows artist, release and release year when the server knows them; unknown segments are omitted, never invented. |
+| P-16 | Release context | Every release row/tile shows artist and release year. |
+| P-17 | Shuffle mix | Home shuffle is configurable by source (Everything / My favorites / My rated / Community rated) and an inclusive minimum rating; disliked tracks, releases and credited artists are always excluded. Community sources are unavailable unless the server supports them. |
+| P-18 | Home highlight | “From Your Library” shows a random favorite release, else the release with the most favorited-or-rated tracks, else the recent/first album. |
+| P-19 | Account identity | The signed-in account’s custom avatar appears on Home and Settings, with a display-name initial fallback. |
+| P-20 | About | About reports the app version, connected Melodee server version and native API version, or an honest unavailable/not-connected state. |
+| P-21 | Navigation | The bottom bar always highlights the visible tab; a tab tap returns to that tab’s root. |
+| P-22 | Favorites/library | Liked songs, favorite releases and favorite artists are all visible with truthful counts; pinned albums appear first; Home playlists prefer owned, then shared/public, then dynamic and hide when empty. |
+| P-23 | Track actions | Long-pressing a track opens favorite, dislike and Add-to-playlist (owned playlist or create a new one). |
+| P-24 | State badges | Search and list rows show the account’s favorite/dislike state for the result’s track, release or artist. |
+| P-25 | Random integrity | No shuffle/random path includes a disliked track, a track on a disliked release, or a track by a disliked artist. |
+| P-26 | Dynamic counts | Dynamic playlists show a label or a bounded `N`/`N+` count; never the false `0 songs`. |
+
+### 4.2.2 Voice request requirements (2026-12-13)
+
+| ID | Area | Required outcome |
+|---|---|---|
+| P-27 | Phone voice | On an assistant that supports App Actions, “play Rosalinda’s Eyes by Billy Joel on Melodee” starts that song in its album queue on the one service-owned session; title-only, album, artist, bounded playlist and randomized favorites requests resolve deterministically. |
+| P-28 | Voice boundaries | No-match requests leave the current queue intact and never play an external URI. Only named assistant packages receive player commands, and they receive no library-browse commands. Classic Assistant App Actions is supported; Gemini phone routing and AppFunctions are explicitly outside this release. |
 
 ### 4.3 Later, separately qualified capabilities
 

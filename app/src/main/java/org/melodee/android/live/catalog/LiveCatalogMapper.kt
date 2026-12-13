@@ -21,6 +21,7 @@ import org.melodee.android.model.Album
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Artist
 import org.melodee.android.model.ArtistRelationship
+import org.melodee.android.model.ListenerIndex
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
 import org.melodee.android.model.PlaylistEntry
@@ -138,6 +139,7 @@ internal fun MembershipDto.toTrack(origin: ServerOrigin, release: ReleaseDetailD
         artistId = release.mainArtist.id,
         albumId = release.id,
         albumTitle = release.title.ifBlank { "Unknown album" },
+        releaseYear = release.originalYear,
         durationMs = 0,
         trackNumber = position,
         discNumber = discNumber,
@@ -155,14 +157,17 @@ internal fun MembershipDto.toTrack(origin: ServerOrigin, release: ReleaseDetailD
 internal fun TrackDto.toTrack(origin: ServerOrigin, fallback: Track? = null): Track = Track(
     id = id,
     title = title.ifBlank { fallback?.title ?: "Unknown song" },
-    artist = fallback?.artist.orEmpty(),
-    artistId = fallback?.artistId.orEmpty(),
-    albumId = fallback?.albumId.orEmpty(),
-    albumTitle = fallback?.albumTitle.orEmpty(),
+    artist = artistName?.takeIf { it.isNotBlank() } ?: fallback?.artist.orEmpty(),
+    artistId = artistId?.takeIf { it.isNotBlank() } ?: fallback?.artistId.orEmpty(),
+    albumId = releaseId?.takeIf { it.isNotBlank() } ?: fallback?.albumId.orEmpty(),
+    albumTitle = releaseTitle?.takeIf { it.isNotBlank() } ?: fallback?.albumTitle.orEmpty(),
+    releaseYear = releaseYear ?: fallback?.releaseYear ?: 0,
     durationMs = durationMs.coerceAtLeast(fallback?.durationMs ?: 0),
     trackNumber = fallback?.trackNumber ?: 0,
     discNumber = fallback?.discNumber ?: 0,
-    artwork = fallback?.artwork
+    artwork = releaseId?.takeIf { it.isNotBlank() }
+        ?.let { ownerArtwork(origin, ARTWORK_OWNER_RELEASE, it) }
+        ?: fallback?.artwork
         ?: artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_TRACK, id)),
     assetId = fallback?.assetId.orEmpty(),
     assetDigest = fallback?.assetDigest.orEmpty(),
@@ -199,16 +204,14 @@ internal fun TrackDetailDto.toTrack(origin: ServerOrigin, fallback: Track? = nul
         albumId = membership?.releaseId ?: fallback?.albumId.orEmpty(),
         albumTitle = membership?.releaseTitle?.takeIf { it.isNotBlank() }
             ?: fallback?.albumTitle.orEmpty(),
+        releaseYear = membership?.releaseYear ?: fallback?.releaseYear ?: 0,
         durationMs = durationMs.coerceAtLeast(fallback?.durationMs ?: 0),
         trackNumber = membership?.position ?: fallback?.trackNumber ?: 0,
         discNumber = membership?.discNumber ?: fallback?.discNumber ?: 0,
-        artwork = fallback?.artwork ?: artworkOrPlaceholder(
-            ownerArtwork(
-                origin,
-                ARTWORK_OWNER_TRACK,
-                id,
-            ),
-        ),
+        artwork = membership?.releaseId?.takeIf { it.isNotBlank() }
+            ?.let { ownerArtwork(origin, ARTWORK_OWNER_RELEASE, it) }
+            ?: fallback?.artwork
+            ?: artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_TRACK, id)),
         editorialRevision = revision,
         assetId = preferredAsset?.id.orEmpty(),
         assetDigest = preferredAsset?.digest.orEmpty(),
@@ -265,6 +268,45 @@ internal fun PlaylistDetailDto.toPlaylist(origin: ServerOrigin): Playlist = Play
     trackIds = entries.map { it.trackId } + (evaluated?.items?.map { it.id } ?: emptyList()),
 )
 
+/**
+ * Map the portable listener-state document into the one account-scoped index the
+ * UI uses for badges, shuffle eligibility, pinned releases and the Home highlight.
+ */
+internal fun org.melodee.android.live.api.UserStateDocumentDto.toListenerIndex(): ListenerIndex {
+    fun org.melodee.android.live.api.PortableTrackRefDto.trackIdOrNull(): String? =
+        trackId?.takeIf { it.isNotBlank() }
+
+    val favoriteTrackIds = favorites.mapNotNull { it.track.trackIdOrNull() }.toSet()
+    val trackRatings = ratings.mapNotNull { item ->
+        item.track.trackIdOrNull()?.let { it to item.rating.coerceIn(1, 5) }
+    }.toMap()
+    val dislikedTrackIds = dislikes.mapNotNull { it.track.trackIdOrNull() }.toSet()
+    val trackReleaseIds = buildMap {
+        fun remember(track: org.melodee.android.live.api.PortableTrackRefDto) {
+            val id = track.trackIdOrNull() ?: return
+            track.releaseId?.takeIf { it.isNotBlank() }?.let { put(id, it) }
+        }
+        this@toListenerIndex.favorites.forEach { remember(it.track) }
+        this@toListenerIndex.ratings.forEach { remember(it.track) }
+    }
+    return ListenerIndex(
+        favoriteTracks = favoriteTrackIds,
+        dislikedTracks = dislikedTrackIds,
+        favoriteReleases = releaseFavorites
+            .mapNotNull { it.release.releaseId?.takeIf(String::isNotBlank) }.toSet(),
+        dislikedReleases = releaseDislikes
+            .mapNotNull { it.release.releaseId?.takeIf(String::isNotBlank) }.toSet(),
+        favoriteArtists = artistFavorites
+            .mapNotNull { it.artist.artistId?.takeIf(String::isNotBlank) }.toSet(),
+        dislikedArtists = artistDislikes
+            .mapNotNull { it.artist.artistId?.takeIf(String::isNotBlank) }.toSet(),
+        pinnedReleases = releasePins
+            .mapNotNull { it.release.releaseId?.takeIf(String::isNotBlank) }.toSet(),
+        trackRatings = trackRatings,
+        trackReleaseIds = trackReleaseIds,
+    )
+}
+
 internal fun PlaylistDetailDto.toEntries(): List<PlaylistEntry> = entries.map {
     PlaylistEntry(
         id = it.id,
@@ -273,6 +315,11 @@ internal fun PlaylistDetailDto.toEntries(): List<PlaylistEntry> = entries.map {
         position = it.position,
         section = it.section,
         available = it.available,
+        artistId = it.artistId.orEmpty(),
+        artistName = it.artistName.orEmpty(),
+        releaseId = it.releaseId.orEmpty(),
+        releaseTitle = it.releaseTitle.orEmpty(),
+        releaseYear = it.releaseYear ?: 0,
     )
 }
 

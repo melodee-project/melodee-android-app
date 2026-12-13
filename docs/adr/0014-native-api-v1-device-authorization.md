@@ -4,7 +4,7 @@
 - **Status:** Accepted for local implementation; live-server and vehicle qualification pending
 - **Supersedes:** [ADR-0011](0011-live-native-api-integration.md) (endpoint graph, signed-URL
   streaming, page-based pagination, metadata mirror)
-- **Related:** ADR-0001, ADR-0002, ADR-0003, ADR-0005, ADR-0006, ADR-0009, ADR-0010, ADR-0013
+- **Related:** ADR-0001, ADR-0002, ADR-0003, ADR-0005, ADR-0006, ADR-0009, ADR-0010, ADR-0013, ADR-0015
 - **Contract:** [docs/api/MIGRATION-MATRIX.md](../api/MIGRATION-MATRIX.md),
   [docs/api/CONTRACT.md](../api/CONTRACT.md)
 

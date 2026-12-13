@@ -21,6 +21,8 @@ data class Track(
     val artist: String,
     val albumId: String,
     val albumTitle: String,
+    /** Original release year, or 0 when the server did not provide one. */
+    val releaseYear: Int = 0,
     val durationMs: Long,
     val trackNumber: Int = 0,
     val discNumber: Int = 0,
@@ -116,6 +118,12 @@ data class PlaylistEntry(
     val position: Int,
     val section: String?,
     val available: Boolean,
+    /** Additive display context when the server provides it. */
+    val artistId: String = "",
+    val artistName: String = "",
+    val releaseId: String = "",
+    val releaseTitle: String = "",
+    val releaseYear: Int = 0,
 )
 
 data class SearchResults(
@@ -131,6 +139,17 @@ data class HomeFeed(
     val recentAlbums: List<Album> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
+)
+
+/**
+ * One bounded playlist evaluation.
+ *
+ * Dynamic playlists are evaluated server-side; `hasMore` means another evaluation
+ * cursor exists, so the loaded count must be shown as `N+`, never as a total.
+ */
+data class PlaylistTracksPage(
+    val tracks: List<Track>,
+    val hasMore: Boolean = false,
 )
 
 /** One cursor page. `nextCursor == null` means the server reported completion. */
@@ -168,3 +187,39 @@ data class ListenerState(
     val disliked: Boolean = false,
     val pinned: Boolean = false,
 )
+
+/**
+ * One account-scoped snapshot of the portable listener facts the UI needs.
+ *
+ * This is the single source for row badges, shuffle eligibility, the Pinned album
+ * section and the "From Your Library" fallback. It never stores credentials and is
+ * discarded when the account changes.
+ */
+data class ListenerIndex(
+    val favoriteTracks: Set<String> = emptySet(),
+    val dislikedTracks: Set<String> = emptySet(),
+    val favoriteReleases: Set<String> = emptySet(),
+    val dislikedReleases: Set<String> = emptySet(),
+    val favoriteArtists: Set<String> = emptySet(),
+    val dislikedArtists: Set<String> = emptySet(),
+    val pinnedReleases: Set<String> = emptySet(),
+    val trackRatings: Map<String, Int> = emptyMap(),
+    /** Track -> representative release, used for the fallback release ranking. */
+    val trackReleaseIds: Map<String, String> = emptyMap(),
+) {
+    fun trackFavorite(id: String): Boolean = id in favoriteTracks
+    fun trackDisliked(id: String): Boolean = id in dislikedTracks
+    fun releaseFavorite(id: String): Boolean = id in favoriteReleases
+    fun releaseDisliked(id: String): Boolean = id in dislikedReleases
+    fun artistFavorite(id: String): Boolean = id in favoriteArtists
+    fun artistDisliked(id: String): Boolean = id in dislikedArtists
+
+    /** Favorite or rated tracks per release, highest first with deterministic ties. */
+    fun releaseActivityCounts(): Map<String, Int> {
+        val active = favoriteTracks + trackRatings.keys
+        return active.mapNotNull { trackReleaseIds[it] }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+    }
+}

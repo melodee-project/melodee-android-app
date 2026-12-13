@@ -13,13 +13,13 @@ mock data, offline music or a download feature.
 The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.yml). It
 runs on every `v*` tag push and on manual dispatch.
 
-1. Resolve the version from the tag (`v0.1.0` → `0.1.0`) or the dispatch input. The
-   numeric version code is derived from the semantic version as
-   `major × 10000 + minor × 100 + patch`, so `0.1.0` is `100` and later releases increase
-   monotonically.
+1. Resolve the version from the tag (`v2026.12.1` → `2026.12.1`) or the dispatch input.
+   Releases use Calendar Versioning (`YYYY.MM.MICRO`), for example `2026.12.1`. The
+   numeric version code is `major × 10000 + minor × 100 + patch`, so `2026.12.1` is
+   `20261201` and later releases increase monotonically.
 2. Run the same verification gates as the main workflow: `:core:test`,
-   `:app:testDebugUnitTest` and `:app:lintDebug`.
-3. Assemble a signed `release` build with the repository signing secrets.
+   `:app:testDebugUnitTest`, `:app:lintDebug` and `:app:assembleRelease`.
+3. Assemble the signed `release` build with the repository signing secrets.
 4. Verify the APK with `apksigner`, check the package id, version code, minimum/target SDK
    and that the artifact is not debuggable, then write a SHA-256 checksum and release
    notes containing the signing certificate digest.
@@ -51,8 +51,8 @@ CC:6F:A4:15:5E:48:07:B8:42:0D:C3:7A:0A:18:07:2D:3C:0E:6E:84:A7:9F:89:B1:9A:CA:D0
 ## Publish a release
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v2026.12.1
+git push origin v2026.12.1
 ```
 
 Or run **Actions → Release → Run workflow** and provide the version without the leading

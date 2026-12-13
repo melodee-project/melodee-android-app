@@ -52,7 +52,9 @@ The Android application module no longer applies `org.jetbrains.kotlin.android`.
 
 ### Kotlin, Compose, Room and KSP
 
-Kotlin 2.4.21 is the current stable patch in the line that AGP 9.6 adopts by default, and its compatibility table covers Gradle up to 9.7.0. The Compose compiler plugin is version-aligned with Kotlin so no separate compiler artifact is managed. The existing Compose BOM 2025.10.01 and Media3 1.8.0 remain unchanged; no runtime dependency was upgraded for its own sake.
+Kotlin 2.4.21 is the current stable patch in the line that AGP 9.6 adopts by default, and its compatibility table covers Gradle up to 9.7.0. The Compose compiler plugin is version-aligned with Kotlin so no separate compiler artifact is managed. The existing Compose BOM 2025.10.01 and Media3 1.8.0 remained unchanged in this decision; no runtime dependency was upgraded for its own sake.
+
+**Addendum (2026-12-13):** the AGP 9.5.3 / Gradle 9.6.1 / Kotlin 2.4.21 / KSP 2.3.14 baseline is unchanged. The later 2026-12-11 dependency sweep updated runtime/test libraries (Compose BOM 2026.06.01, Media3 1.11.1, Coil 3.5.0, OkHttp 5.4.0 and others); the current pinned versions are in `gradle/libs.versions.toml` and the update evidence is in the CHANGELOG and `TOOLCHAIN-UPGRADE-RESULTS.md`.
 
 KSP 2.3.14 satisfies Google's AGP 9 guidance (2.3.6 minimum) and is independent of the Kotlin compiler version. Room 2.8.3 still generates the same schema; the checked-in `app/schemas/.../1.json` is unchanged and no destructive migration was introduced.
 

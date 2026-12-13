@@ -218,6 +218,8 @@ class LiveSessionManagerTest {
         assertEquals(45_000L, snapshot.playPolicy.minimumPlayedMs)
         assertEquals(4_000, snapshot.playPolicy.minimumFractionBasisPoints)
         assertEquals(100, snapshot.maxPageSize)
+        assertEquals("v1", snapshot.apiVersion)
+        assertEquals("1.1.0", snapshot.serverVersion)
         val request = server.takeRequest(5, TimeUnit.SECONDS)!!
         assertEquals("/api/v1/capabilities", request.path)
         assertEquals("Bearer device-token", request.getHeader("Authorization"))

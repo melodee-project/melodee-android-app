@@ -69,7 +69,8 @@ class ArtworkAuthInterceptor(
     }
 
     private fun HttpUrl.isArtworkRequest(): Boolean =
-        encodedPath.startsWith("/api/v1/artworks/")
+        encodedPath.startsWith("/api/v1/artworks/") ||
+            encodedPath == "/api/v1/profile/avatar"
 }
 
 /**

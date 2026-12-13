@@ -1,7 +1,9 @@
 package org.melodee.android.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -9,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import java.time.Instant
@@ -40,11 +43,23 @@ fun SettingsScreen(vm: PlayerViewModel, settings: UserSettings, library: Library
         item { SectionHeader("Your Melodee server") }
         if (library.signedIn) {
             item {
-                SettingRow(
-                    Icons.Rounded.CloudDone, library.accountName ?: "Connected",
-                    "Streaming from your Melodee server.",
-                    trailing = { TextButton(onClick = { confirmSignOut = true }) { Text("Sign out") } },
-                )
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(Surface).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AccountAvatar(library.avatar, library.accountName, 44)
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(library.accountName ?: "Connected", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Streaming from your Melodee server.",
+                            color = Muted,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                    }
+                    TextButton(onClick = { confirmSignOut = true }) { Text("Sign out") }
+                }
             }
             item {
                 SettingRow(
@@ -152,13 +167,35 @@ fun SettingsScreen(vm: PlayerViewModel, settings: UserSettings, library: Library
     )
     if (showAbout) AlertDialog(
         onDismissRequest = { showAbout = false },
-        title = { Text("Melodee") },
+        title = { Text("About Melodee") },
         text = {
-            Text(
-                "A calm home for your music.\n\nNative Android with a shared background player, " +
-                    "Android Auto discovery and account-scoped authentication. No telemetry, " +
-                    "no user-managed downloads.",
-            )
+            Column {
+                Text(
+                    "A calm home for your music.\n\nNative Android with a shared background player, " +
+                        "Android Auto discovery and account-scoped authentication. No telemetry, " +
+                        "no user-managed downloads.",
+                )
+                Spacer(Modifier.height(18.dp))
+                AboutVersion("App version", BuildConfig.VERSION_NAME)
+                AboutVersion(
+                    "Melodee server",
+                    library.serverInfo.serverVersion.ifBlank {
+                        if (library.signedIn) "Unavailable" else "Not connected"
+                    },
+                )
+                AboutVersion(
+                    "Native API",
+                    library.serverInfo.apiVersion.ifBlank {
+                        if (library.signedIn) "Unavailable" else "Not connected"
+                    },
+                )
+                if (library.signedIn) {
+                    TextButton(
+                        onClick = { vm.refreshServerInfo() },
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) { Text("Refresh server information", color = Accent) }
+                }
+            }
         },
         confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Close") } },
     )
@@ -176,6 +213,14 @@ fun SettingsScreen(vm: PlayerViewModel, settings: UserSettings, library: Library
         },
         dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun AboutVersion(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = SoftWhite)
+    }
 }
 
 private fun formatExpiry(epochMillis: Long): String = runCatching {
