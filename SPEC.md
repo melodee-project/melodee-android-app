@@ -17,6 +17,9 @@ Shuffle Mix, and explicit playback presence with Admin Now Playing threshold
 visibility. The client implements those flows with its 1.17.0 fallbacks retained; the
 server contract that carries them is not yet published or tagged. The decision and its
 qualification boundary are in [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md).
+Favorites continuation on servers without seeded paging, bounded playback recovery,
+shuffle-safe appends and normalized queue storage are recorded in
+[ADR-0019](docs/adr/0019-continuous-mix-recovery-and-queue-scale.md).
 
 ## 2. Build and project identity
 
@@ -84,7 +87,7 @@ The app persists preferences and account favorites through DataStore. Save trans
 - `Track` carries `releaseYear`; display text is `artist · release · year` with unknown segments omitted. Release rows use `artist · year`. Never substitute the app brand for missing context.
 - A list payload may omit context on older servers. A bounded resolver (track detail plus one release detail, four in flight, LRU-bounded) fills only returned facts. The starting track is resolved before the first MediaItem is built; no unbounded per-row fan-out is allowed on a 1.9.0 server.
 - Track artwork always prefers the release cover when the release is known. The server's track-artwork route also falls back to the release cover as defense-in-depth.
-- `ShuffleMix` is a persisted `(source, minRating)` pair with sources Everything, Favorites, My rated and Community rated. Community sources require the `mixFilters` and `communityRatings` capabilities. All results pass `ListenerIndex.disallows` (disliked track, any known disliked release, any known disliked artist).
+- `ShuffleMix` is a persisted `(source, minRating)` pair with sources Everything, Favorites, My rated and Community rated. Community sources require the `mixFilters` and `communityRatings` capabilities. All results pass `ListenerIndex.disallows` (disliked track, any known disliked release, any known disliked artist). Favorites always obtain a service-owned continuation: confirmed seeded paging, favorite-only random batches, or the canonical favorites cursor, never a silent 100-Track cap mislabelled as the full source.
 - Favorite releases use `GET /favorites/releases` when advertised, otherwise portable favorite ids plus bounded release details. Pinned releases are resolved from portable pins and rendered above the paged album grid. Home playlists prefer owned, then public/shared, then dynamic, and hide when empty.
 - Dynamic playlist tiles never show a stored entry count. The detail uses a bounded evaluation and shows `N songs`, `N+ songs`, or a no-match state. Static playlists keep their honest entry count.
 - A single long-press host opens Track actions (favorite, dislike, Add to playlist). New playlists are created through the idempotent import contract with the first track; existing playlists use a revision-guarded append with one conflict refresh/retry.
@@ -112,13 +115,13 @@ The canonical server identity should survive equivalent trailing slash normaliza
 
 ### Queue snapshot
 
-Persist queue-entry identities, playback context, actual order, shuffle order/seed where meaningful, repeat mode, index and last useful playback position. Preserve album-disc ordering and duplicate track occurrences. Changes increment a queue generation; asynchronous fetches and restoration must validate the generation before applying results.
+Persist queue-entry identities, playback context, actual order, shuffle order/seed where meaningful, repeat mode, index and last useful playback position. Preserve album-disc ordering and duplicate track occurrences. Changes increment a queue generation; asynchronous fetches and restoration must validate the generation before applying results. Store large live queues as small per-entry rows with a small state row, not one unbounded JSON blob; a load failure degrades to an empty restore.
 
 An album request supplies all known tracks in order, selects the requested start index and starts promptly. Large playlists may use repository paging but the player and prefetch planner must know a sufficient authoritative upcoming window. API pagination must not introduce a network dependency at the boundary to an already cached next track.
 
 ### Intent and restoration
 
-User pause/stop wins over automatic recovery. Record intended play state separately from temporary buffering. On process recreation restore state as permitted by an explicit user/host request and current auth state. Service discovery or a browse connection alone must not start audible playback. Resume does not mean blindly calling `play()` during application startup.
+User pause/stop wins over automatic recovery. Record intended play state separately from temporary buffering. On process recreation restore state as permitted by an explicit user/host request and current auth state. Service discovery or a browse connection alone must not start audible playback. Resume does not mean blindly calling `play()` during application startup. Automatic recovery is bounded: auth stops without skipping, one asset reload is allowed, transient failure uses backoff/connectivity wait, permanent track errors auto-skip up to a cap, and only READY-and-playing resets the limits.
 
 ## 6. Cache and prefetch subsystem
 

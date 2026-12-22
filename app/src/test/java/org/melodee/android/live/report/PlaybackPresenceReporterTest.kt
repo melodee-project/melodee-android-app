@@ -1,6 +1,9 @@
 package org.melodee.android.live.report
 
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.RecordedRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -71,9 +74,8 @@ class PlaybackPresenceReporterTest {
         server.enqueue(MockResponse().setResponseCode(204))
 
         reporter.update(account, "track-1", "playback-1", 42_000, 31_000, playing = true)
-        reporter.clear(account, "track-1", "playback-1")
-
         val put = server.takeRequest(5, TimeUnit.SECONDS)!!
+        reporter.clear(account, "track-1", "playback-1")
         val delete = server.takeRequest(5, TimeUnit.SECONDS)!!
         assertEquals("PUT", put.method)
         assertEquals("/api/v1/playback/presence", put.path)
@@ -85,6 +87,42 @@ class PlaybackPresenceReporterTest {
         assertEquals("DELETE", delete.method)
         assertTrue(delete.path!!.startsWith("/api/v1/playback/presence?"))
         assertTrue(delete.path!!.contains("playbackId=playback-1"))
+    }
+
+    @Test fun `rapid updates coalesce to the latest state instead of an unbounded backlog`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val observed = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                synchronized(observed) { observed += request.body.readUtf8() }
+                if (entered.count > 0) {
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+                return MockResponse().setResponseCode(204)
+            }
+        }
+        try {
+            reporter.update(account, "track-1", "playback-old", 1, 1, playing = true)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            reporter.update(account, "track-2", "playback-superseded", 2, 2, playing = true)
+            reporter.update(account, "track-3", "playback-latest", 3, 3, playing = false)
+            release.countDown()
+            val deadline = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < deadline &&
+                synchronized(observed) { observed.size } < 2
+            ) {
+                Thread.sleep(10)
+            }
+        } finally {
+            release.countDown()
+        }
+        synchronized(observed) {
+            assertEquals(2, observed.size)
+            assertTrue(observed.last().contains("\"playbackId\":\"playback-latest\""))
+            assertTrue(observed.last().contains("\"state\":\"paused\""))
+        }
     }
 
     @Test fun `operations for a different account are not sent with the current credential`() {

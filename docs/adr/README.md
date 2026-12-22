@@ -22,6 +22,7 @@ ADRs record decisions, their rationale and consequences. **Accepted** records re
 | [0016](0016-phone-voice-playback.md) | Phone voice playback, App Actions and assistant boundaries | Accepted for local implementation; Assistant NLU/Gemini/vehicle qualification pending |
 | [0017](0017-api-1-17-catalog-adoption.md) | Melodee API 1.17.0 adoption and catalog enhancements | Accepted for local implementation; live 1.17.0/device qualification pending |
 | [0018](0018-paged-mix-presence-and-list-counts.md) | List-level listener counts, paged Shuffle Mix and explicit playback presence | Accepted for local implementation; additive server capabilities and live/device qualification pending |
+| [0019](0019-continuous-mix-recovery-and-queue-scale.md) | Continuous favorites mix, bounded playback recovery and scalable queue persistence | Accepted for local implementation; physical fixture evidence recorded; live/soak/vehicle qualification pending |
 
 ## Template
 

@@ -1617,3 +1617,128 @@ Server-side evidence from the sibling work (not an Android claim):
 | Admin Now Playing on a live server | **NOT RUN** — server/Admin unit and component tests cover the threshold fields; no live UI/browser qualification was performed. |
 | Android Auto DHU and physical vehicle | **NOT RUN** — no vehicle/DHU run for this change. |
 | Signed release installation | **NOT RUN** — local release output is unsigned without signing environment variables. |
+
+## 33. Continuous favorites, recovery and large-queue qualification (2026-12-22)
+
+This section records the continuous-playback work in ADR-0019. The working branch
+is `feat/continuous-shuffle-playback` from `e289cf9`; the evidence below is from
+that working tree and does not include a release version bump.
+
+### 33.1 JVM and MockWebServer gates
+
+Executed with the baseline JDK 21:
+
+```text
+JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk \
+  PATH=/usr/lib/jvm/java-21-temurin-jdk/bin:$PATH \
+  ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug \
+    :app:assembleDebug :app:assembleRelease --console=plain
+BUILD SUCCESSFUL in 38s
+```
+
+The test tasks were then forced to execute under JDK 21 rather than reusing cached
+results:
+
+```text
+JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk \
+  PATH=/usr/lib/jvm/java-21-temurin-jdk/bin:$PATH \
+  ./gradlew :core:test :app:testDebugUnitTest --rerun-tasks --console=plain
+BUILD SUCCESSFUL in 39s
+```
+
+| Gate | Result |
+|---|---|
+| `:core:test` | **PASS** — 92 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:testDebugUnitTest` | **PASS** — 220 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:lintDebug` | **PASS** — `No issues found.` |
+| `:app:assembleDebug` / `:app:assembleRelease` | **PASS** — both APK tasks completed; release remains unsigned without signing secrets |
+| Continuation tests | **PASS** — MockWebServer seeded pages beyond 1,200 Tracks, favorite-only random deduplication/exhaustion, favorites-cursor paging, current-dislike filtering and capability-to-mode fallback |
+| Policy/store tests | **PASS** — `ShuffleMixPolicyTest`, `PlaybackRecoveryPolicyTest`, `PrefetchPlannerTest`, `PlaybackFailureFactsMapperTest`, `PrefetchExecutorTest`, `CancellableDownloadTest`, `LiveQueueStoreTest`, `PlaybackUiProgressTest` |
+
+The physical queue-size test uses 1,200 Tracks through real Room rows. The persistence
+probe measured a 26 ms maximum main-looper gap while encoding and saving that queue;
+this is a scheduling probe, not a frame-rendering benchmark.
+
+### 33.2 Physical device fixture suite
+
+Device confirmed with `adb devices -l` and `getprop`:
+
+- **Model:** Samsung SM-S901U1 (Galaxy S22)
+- **Android:** 16 (API 36), serial `R5CT7231YFN`, USB-connected
+- **Build under test:** debug APK and debug instrumentation APK from the JDK 21 tree
+- **Fixture:** `MockMelodeeServer` over loopback; fixture token is synthetic
+
+```text
+JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk \
+  PATH=/usr/lib/jvm/java-21-temurin-jdk/bin:$PATH \
+  ./gradlew :app:connectedDebugAndroidTest --console=plain
+BUILD SUCCESSFUL in 3m 40s
+```
+
+**42 tests, 0 failures, 0 errors, 0 skipped.**
+
+Coverage added for this change:
+
+- `ShuffleMixContinuityTest` (5): multi-page service continuation; refill while
+  skipping in `STATE_BUFFERING`; resume after a late page following `STATE_ENDED`;
+  pause cancels an in-flight refill; shuffle disabled at mix start and a later
+  re-enabled shuffle preserves the old order and appends new items after it.
+- `PlaybackRecoveryDeviceTest` (4): 404 auto-skip, transient 5xx same-track retry,
+  416 asset-change reload, and user pause canceling a pending retry.
+- `CacheWriterCancellationTest` (1): a throttled real `CacheWriter` download is
+  cancelled and the coroutine completes promptly.
+- `LargeQueuePersistenceTest` (1): 1,200 entries save and restore through Room rows;
+  main-looper probe, not a frame benchmark.
+- `PlaybackDatabaseMigrationTest` (3): the existing 1→3 tests plus 3→4 table
+  creation and legacy row preservation.
+- Existing playback, presence, catalog, startup, artwork, session, and soak tests
+  remained in the suite. `PresenceLifecycleTest` now accepts replacement by a new
+  occurrence's PUT as well as an explicit DELETE, matching the server's tombstone
+  contract and the coalescing policy.
+
+### 33.3 Logcat, leak and responsiveness evidence
+
+Logcat was cleared, the 42-test suite was run, and the full `adb logcat -d -v
+threadtime` buffer was scanned:
+
+| Check | Result |
+|---|---|
+| Uncaught exceptions / `FATAL EXCEPTION` in the Melodee process | **None found** |
+| `ANR in org.melodee` | **None found** |
+| `SQLiteBlobTooBigException` | **None found** |
+| Fixture token, `Bearer` header, or signed/loopback stream URL in Melodee-tagged logs | **None found** |
+| Expected playback-fault logs | Present only as stable `MelodeePlayback` kind/action records from the injected 404/5xx/416 tests |
+| Rapid-skip main-looper probe | **Max gap 31 ms** in the final JDK 21 run |
+| 1,200-entry persistence main-looper probe | **Max gap 26 ms** |
+| Debug UI frame capture during `LiveLibraryUiTest` | **147 frames, 28 janky (19.05%)**, 90th/95th/99th percentiles 34/109/250 ms |
+
+The frame capture is not a queue-specific 1,200-Track UI benchmark. It shows that
+absolute “zero dropped frames” is **not established** by this evidence; the O(N²)
+tick rebuild and two-second full-queue rewrite were removed and tested, while a
+release-mode frame-time benchmark and a 1,200-Track live UI/soak run remain required.
+The existing caught warning `Playback state could not be restored` can appear when a
+service starts without a restorable account/queue; it did not produce an uncaught
+failure.
+
+The debug APK was installed and cold-launched on the same phone:
+
+```text
+./gradlew :app:installDebug
+BUILD SUCCESSFUL
+adb shell am start -W -n org.melodee.android/.MainActivity
+Status: ok / TotalTime: 605 ms
+```
+
+The signed-out smoke process remained alive and produced no fatal exception. The
+debug instrumentation suite, not a live server, provided playback evidence.
+
+### 33.4 Not qualified
+
+| Item | Status |
+|---|---|
+| Live Melodee server with 1,200+ favorites and continuous history | **NOT RUN** — no live server credentials/candidate deployment were used |
+| Exact server distributions for old-server favorites cursor and random-batch exhaustion | **NOT RUN** live; MockWebServer/fixture only |
+| Real multi-hour screen-off/network-transition soak | **NOT RUN** — fixture playback is not a genuine endurance run |
+| Release-mode 1,200-Track UI frame-time and animation benchmark | **NOT RUN** — debug capture above is not qualifying evidence |
+| Physical vehicle/Android Auto qualification for this change | **NOT RUN** |
+| Google Play/production deployment | **NOT RUN** |

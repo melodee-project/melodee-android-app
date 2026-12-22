@@ -33,7 +33,11 @@ data class PrefetchPolicy(
 
 data class PrefetchPlan(
     val currentTrackId: String?,
-    /** Whole-track fetches, current first. The executor must throttle behind active playback. */
+    /**
+     * Whole-track fetches for upcoming tracks only. The current track streams through
+     * ExoPlayer's shared cache and is never a speculative CacheWriter target; it is
+     * still protected and reserves budget below.
+     */
     val fetchTrackIds: List<String>,
     /** Current, admitted upcoming, then already-cached previous tracks. */
     val protectedTrackIds: Set<String>,
@@ -51,8 +55,9 @@ data class PrefetchPlan(
  * Album context targets all remaining tracks. Bounded contexts target both count
  * and duration. Backward retention is lower priority than upcoming audio. Unknown
  * sizes are estimated; the executor MUST enforce the actual byte cap and react to
- * free-space pressure. An oversized current track reserves the budget but is not
- * scheduled as a complete fetch: the player uses bounded streaming spans instead.
+ * free-space pressure. The current track always reserves the budget but is never
+ * scheduled: ExoPlayer is already streaming it, and a second writer would race for
+ * the same cache key. An oversized current track uses bounded streaming spans.
  */
 class PrefetchPlanner {
     fun plan(
@@ -83,8 +88,6 @@ class PrefetchPlanner {
         reserved = minOf(currentSize, policy.maxCacheBytes)
         if (currentSize > policy.maxCacheBytes) {
             limited = true
-        } else if (cached[current.id]?.complete != true) {
-            fetch += current.id
         }
 
         val allRemaining = context == PlaybackContext.ALBUM ||

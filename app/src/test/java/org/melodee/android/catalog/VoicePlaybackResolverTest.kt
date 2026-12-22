@@ -106,6 +106,24 @@ class VoicePlaybackResolverTest {
     }
 
     @Test
+    fun `voice favorites carry the canonical cursor continuation`() = runTest {
+        val catalog = FakeVoiceCatalog(
+            tracks = listOf(rosalinda),
+            albums = emptyList(),
+            albumTracks = emptyMap(),
+            favorites = listOf(rosalinda),
+            favoritesNextCursor = "page-2",
+        )
+
+        val playback = VoicePlaybackResolver(catalog)
+            .resolve(VoiceQuery.fromSearch("play my favorites"))
+            ?: error("expected a favorites queue")
+
+        assertEquals(org.melodee.android.model.ShuffleMixMode.FAVORITES_CURSOR, playback.mix?.mode)
+        assertEquals("page-2", playback.mix?.nextCursor)
+    }
+
+    @Test
     fun `a disliked favorite is not part of the voice favorites queue`() = runTest {
         val catalog = FakeVoiceCatalog(
             tracks = listOf(rosalinda, bigShot),
@@ -176,6 +194,7 @@ class VoicePlaybackResolverTest {
         private val albums: List<Album>,
         private val albumTracks: Map<String, List<Track>>,
         private val favorites: List<Track> = emptyList(),
+        private val favoritesNextCursor: String? = null,
         private val disliked: Set<String> = emptySet(),
     ) : VoiceCatalog {
         val trackCalls = mutableListOf<TrackCall>()
@@ -229,7 +248,7 @@ class VoicePlaybackResolverTest {
         override suspend fun playlistTracks(id: String): List<Track> = emptyList()
 
         override suspend fun favorites(cursor: String?, limit: Int): Page<Track> =
-            Page(favorites, null)
+            Page(favorites, favoritesNextCursor)
 
         override suspend fun listenerIndex(): ListenerIndex =
             ListenerIndex(dislikedTracks = disliked)

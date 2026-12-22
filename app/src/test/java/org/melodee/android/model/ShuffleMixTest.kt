@@ -45,4 +45,54 @@ class ShuffleMixTest {
         assertEquals(1, ShuffleMix(ShuffleSource.MY_RATED, 1).minRating)
         assertEquals(5, ShuffleMix(ShuffleSource.MY_RATED, 5).minRating)
     }
+    @Test
+    fun `favorites always receive a continuation with an honest fallback`() {
+        assertEquals(
+            ShuffleMixMode.SEEDED_CURSOR,
+            shuffleMixModeFor(ShuffleSource.FAVORITES, true, true, true),
+        )
+        assertEquals(
+            ShuffleMixMode.RANDOM_FAVORITES,
+            shuffleMixModeFor(ShuffleSource.FAVORITES, true, false, true),
+        )
+        assertEquals(
+            ShuffleMixMode.FAVORITES_CURSOR,
+            shuffleMixModeFor(ShuffleSource.FAVORITES, true, false, false),
+        )
+        // A failed cold-start capability probe is not a confirmed old server.
+        assertEquals(
+            ShuffleMixMode.FAVORITES_CURSOR,
+            shuffleMixModeFor(ShuffleSource.FAVORITES, false, false, false),
+        )
+    }
+
+    @Test
+    fun `other sources only continue when seeded paging is confirmed`() {
+        assertEquals(
+            ShuffleMixMode.SEEDED_CURSOR,
+            shuffleMixModeFor(ShuffleSource.EVERYTHING, true, true, true),
+        )
+        assertEquals(
+            ShuffleMixMode.NONE,
+            shuffleMixModeFor(ShuffleSource.EVERYTHING, true, false, true),
+        )
+        assertEquals(
+            ShuffleMixMode.NONE,
+            shuffleMixModeFor(ShuffleSource.MY_RATED, false, true, true),
+        )
+    }
+
+    @Test
+    fun `cursorless random mode is not exhausted by a null cursor`() {
+        val random = ShuffleMixState(
+            ShuffleSource.FAVORITES, 4, ShuffleMixMode.RANDOM_FAVORITES,
+        )
+        assertTrue(random.canContinue)
+        val cursor = ShuffleMixState(
+            ShuffleSource.FAVORITES, 4, ShuffleMixMode.FAVORITES_CURSOR,
+            nextCursor = null,
+        )
+        assertFalse(cursor.canContinue)
+    }
+
 }

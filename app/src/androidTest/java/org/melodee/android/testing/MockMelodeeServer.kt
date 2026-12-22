@@ -21,6 +21,13 @@ class MockMelodeeServer(
     private val playMinimumPlayedMs: Int = 30_000,
     private val playMinimumFractionBasisPoints: Int = 5_000,
 ) : AutoCloseable {
+    /**
+     * Test-only response interception. Return null for the normal fixture behavior,
+     * or a response to simulate a slow page, range failure, corrupt stream or 5xx.
+     */
+    @Volatile
+    var responseOverride: ((RecordedRequest) -> MockResponse?)? = null
+
     private val audioBytes = context.assets.open("audio/first-light.ogg").use { it.readBytes() }
     val streamEtag: String = "\"sha256:" + audioBytes.size.toString(16).padStart(64, '0') + "\""
 
@@ -40,6 +47,10 @@ class MockMelodeeServer(
     /** Presence PUT JSON bodies observed, for threshold/lifecycle assertions. */
     val presencePuts = mutableListOf<String>()
 
+    /** Authenticated fixture audio for a test-supplied track id/response. */
+    fun audioStreamResponseForTest(request: RecordedRequest, etag: String = streamEtag): MockResponse =
+        Dispatcher().stream(request, etag)
+
     override fun close() {
         server.shutdown()
     }
@@ -53,6 +64,7 @@ class MockMelodeeServer(
                 val body = request.body.readUtf8()
                 synchronized(presencePuts) { presencePuts += body }
             }
+            responseOverride?.invoke(request)?.let { return it }
             return when {
                 method == "GET" && path == "/api/v1/auth/capabilities" -> json(AUTH_CAPABILITIES)
                 method == "POST" && path == "/api/v1/auth/device/code" -> json(deviceCodeJson())
@@ -145,7 +157,7 @@ class MockMelodeeServer(
             }
         }
 
-        private fun stream(request: RecordedRequest): MockResponse {
+        fun stream(request: RecordedRequest, responseEtag: String = streamEtag): MockResponse {
             if (request.getHeader("Authorization")?.startsWith("Bearer ") != true) {
                 return MockResponse().setResponseCode(401)
                     .addHeader("Content-Type", "application/json")
@@ -153,12 +165,12 @@ class MockMelodeeServer(
             }
             val range = request.getHeader("Range")
             val ifRange = request.getHeader("If-Range")
-            if (ifRange != null && ifRange != streamEtag) {
+            if (ifRange != null && ifRange != responseEtag) {
                 // The server ignores the range when the validator no longer matches.
                 return MockResponse().setResponseCode(200)
                     .addHeader("Content-Type", "audio/ogg")
                     .addHeader("Accept-Ranges", "bytes")
-                    .addHeader("ETag", streamEtag)
+                    .addHeader("ETag", responseEtag)
                     .addHeader("Cache-Control", "private, max-age=0, must-revalidate")
                     .setBody(Buffer().write(audioBytes))
             }
@@ -167,7 +179,7 @@ class MockMelodeeServer(
                 return MockResponse().setResponseCode(200)
                     .addHeader("Content-Type", "audio/ogg")
                     .addHeader("Accept-Ranges", "bytes")
-                    .addHeader("ETag", streamEtag)
+                    .addHeader("ETag", responseEtag)
                     .addHeader("Cache-Control", "private, max-age=0, must-revalidate")
                     .setBody(Buffer().write(audioBytes))
             }
@@ -184,7 +196,7 @@ class MockMelodeeServer(
             return MockResponse().setResponseCode(206)
                 .addHeader("Content-Type", "audio/ogg")
                 .addHeader("Accept-Ranges", "bytes")
-                .addHeader("ETag", streamEtag)
+                .addHeader("ETag", responseEtag)
                 .addHeader("Content-Range", "bytes $start-$end/${audioBytes.size}")
                 .addHeader("Cache-Control", "private, max-age=0, must-revalidate")
                 .setBody(Buffer().write(slice))

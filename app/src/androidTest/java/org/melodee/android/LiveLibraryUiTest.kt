@@ -166,6 +166,12 @@ class LiveLibraryUiTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Up next").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
+        // The navigation transition may still be settling after "Up next" enters
+        // the semantics tree. Wait for the authoritative on-screen assertion rather
+        // than treating existence as visibility; the final assertions are unchanged.
+        compose.waitUntil(10_000) {
+            runCatching { compose.onNodeWithText("Up next").assertIsDisplayed() }.isSuccess
+        }
 
         // Every control is on screen without a scroll gesture on a phone.
         compose.onNodeWithText("Up next").assertIsDisplayed()

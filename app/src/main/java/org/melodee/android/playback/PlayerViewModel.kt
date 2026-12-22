@@ -42,11 +42,15 @@ import org.melodee.android.model.Playlist
 import org.melodee.android.model.QueueContext
 import org.melodee.android.model.SearchPolicy
 import org.melodee.android.model.SearchResults
+import org.melodee.android.model.ShuffleMixMode
 import org.melodee.android.model.ShuffleMixState
+import org.melodee.android.model.ShuffleSource
+import org.melodee.android.model.shuffleMixModeFor
 import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
 import org.melodee.android.model.isDynamicPlaylist
 import org.melodee.core.auth.AuthenticationState
+import org.melodee.core.mix.ShuffleMixPolicy
 import org.melodee.core.paging.CursorPage
 import org.melodee.core.paging.CursorPageState
 import org.melodee.core.paging.CursorPager
@@ -64,6 +68,20 @@ data class PlaybackUiState(
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val error: String? = null,
+)
+
+/** Updates only high-frequency playback progress; queue lists keep their identity. */
+internal fun PlaybackUiState.withPlaybackProgress(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+): PlaybackUiState = copy(
+    connected = true,
+    isPlaying = isPlaying,
+    isBuffering = isBuffering,
+    positionMs = positionMs,
+    durationMs = durationMs,
 )
 
 data class LibraryUiState(
@@ -265,6 +283,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var favoriteReleasesJob: Job? = null
     private var pinnedAlbumsJob: Job? = null
     private var homeFeatureJob: Job? = null
+    private var shuffleMixJob: Job? = null
+    private var lastPlaybackError: String? = null
     private val signInCancelled = AtomicBoolean(false)
     private var searchGeneration = 0L
     private var lastSearchQuery = ""
@@ -311,9 +331,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ).buildAsync()
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) { update() }
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (lastPlaybackError != null && player.playerError == null && player.isPlaying) {
+                if (mutableState.value.error == lastPlaybackError) {
+                    mutableState.value = mutableState.value.copy(error = null)
+                }
+                lastPlaybackError = null
+            }
+            val structural = !mutableState.value.connected || events.containsAny(
+                Player.EVENT_TIMELINE_CHANGED,
+                Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+            )
+            update(rebuildQueue = structural)
+        }
         override fun onPlayerError(error: PlaybackException) {
-            mutableState.value = mutableState.value.copy(error = friendlyPlaybackError(error))
+            val message = friendlyPlaybackError(error)
+            lastPlaybackError = message
+            mutableState.value = mutableState.value.copy(error = message)
         }
     }
 
@@ -372,7 +407,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
-            while (isActive) { delay(250); update() }
+            while (isActive) { delay(250); update(rebuildQueue = false) }
         }
     }
 
@@ -873,8 +908,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         mutableLibrary.value = mutableLibrary.value.copy(artistReleases = it)
     }, Album::id)
 
-    private fun update() {
+    private fun update(rebuildQueue: Boolean = true) {
         val player = controller ?: return
+        if (!rebuildQueue) {
+            mutableState.value = mutableState.value.withPlaybackProgress(
+                isPlaying = player.isPlaying,
+                isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+                    ?: mutableState.value.current?.durationMs ?: 0,
+            )
+            return
+        }
         val catalog = activeCatalog
         val library = mutableLibrary.value
         fun withListenerState(track: Track): Track = track.copy(
@@ -888,10 +933,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             catalog.trackFromMediaItem(player.getMediaItemAt(index))?.let(::withListenerState)
         }
         current?.let { ensureListenerState(it.id) }
+        // Use a HashSet: a list membership check makes a 1,200-item order walk O(N²).
         val order = mutableListOf<Int>()
+        val visited = HashSet<Int>()
         val timeline = player.currentTimeline
         var index = timeline.getFirstWindowIndex(player.shuffleModeEnabled)
-        while (index != C.INDEX_UNSET && index !in order && order.size < player.mediaItemCount) {
+        while (index != C.INDEX_UNSET && visited.add(index) && order.size < player.mediaItemCount) {
             order += index
             index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
         }
@@ -941,6 +988,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
             controller?.apply {
+                if (mix != null) shuffleModeEnabled = false
                 setMediaItems(items, index.coerceIn(items.indices), 0)
                 prepare()
                 play()
@@ -1009,86 +1057,119 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun playShuffleMix(
         mix: org.melodee.android.model.ShuffleMix = settings.value.shuffleMix,
-    ) = viewModelScope.launch {
-        val server = mutableLibrary.value.serverInfo
-        val source = mix.source
-        if (source == org.melodee.android.model.ShuffleSource.COMMUNITY_RATED &&
-            (!server.mixFilters || !server.communityRatings)
-        ) {
-            mutableState.value = mutableState.value.copy(
-                error = "Community-rated mixes aren't available on this server yet.",
-            )
-            return@launch
-        }
-        // A paged mix is a stable seeded sequence owned by the server. The first
-        // page is still started through the normal controller call; only the
-        // playback service may append later pages.
-        val paged = server.seededRandomPaging && server.mixFilters
-        var continuation: ShuffleMixState? = null
-        val tracks = try {
-            if (paged) {
-                val seed = java.util.UUID.randomUUID().toString()
-                val page = activeCatalog.shuffleMixPage(mix, seed, null, 100)
-                continuation = ShuffleMixState(
-                    source = source,
-                    minRating = mix.minRating,
-                    seed = seed,
-                    nextCursor = page.nextCursor,
-                )
-                page.items
+    ) {
+        shuffleMixJob?.cancel()
+        shuffleMixJob = viewModelScope.launch {
+            val source = mix.source
+            val initial = mutableLibrary.value.serverInfo
+            val confirmed = if (initial.fetchedAtMillis == 0L) {
+                container.confirmServerInfo()
             } else {
-                when (source) {
-                    org.melodee.android.model.ShuffleSource.EVERYTHING ->
-                        activeCatalog.randomTracks(
-                            limit = 50,
-                            excludeDisliked = true,
-                            // Older servers ignore only the track flag; the client
-                            // filter below still removes known disliked contexts.
-                            excludeDislikedReleases = server.mixFilters,
-                            excludeDislikedArtists = server.mixFilters,
-                        )
-                    org.melodee.android.model.ShuffleSource.FAVORITES ->
-                        activeCatalog.favorites(null, 100).items
-                    org.melodee.android.model.ShuffleSource.MY_RATED ->
-                        activeCatalog.mqlTracks("preference.rating >= ${mix.minRating}", 100)
-                    org.melodee.android.model.ShuffleSource.COMMUNITY_RATED ->
-                        activeCatalog.randomTracks(
-                            limit = 50,
-                            minRating = mix.minRating,
-                            ratingSource = "community",
-                            minCommunityRatingCount = 1,
-                            excludeDisliked = true,
-                            excludeDislikedReleases = true,
-                            excludeDislikedArtists = true,
-                        )
-                }
+                initial
             }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            mutableState.value = mutableState.value.copy(
-                error = when (source) {
-                    org.melodee.android.model.ShuffleSource.COMMUNITY_RATED ->
-                        "Community-rated mixes aren't available on this server yet."
-                    org.melodee.android.model.ShuffleSource.MY_RATED ->
-                        "Rated mixes aren't available on this server yet."
-                    else -> libraryError(error)
-                },
+            val server = confirmed ?: org.melodee.android.live.auth.ServerInfo()
+            if (source == ShuffleSource.COMMUNITY_RATED &&
+                (!server.mixFilters || !server.communityRatings)
+            ) {
+                mutableState.value = mutableState.value.copy(
+                    error = "Community-rated mixes aren't available on this server yet.",
+                )
+                return@launch
+            }
+            // A missing capability is not a confirmed "false" flag. Favorites always
+            // continue: seeded when confirmed, favorite-random on mix-filter servers,
+            // otherwise the canonical favorites cursor.
+            val mode = shuffleMixModeFor(
+                source = source,
+                capabilitiesConfirmed = confirmed != null,
+                seededRandomPaging = server.seededRandomPaging,
+                mixFilters = server.mixFilters,
             )
-            return@launch
+            val listenerIndex = mutableLibrary.value.listenerIndex
+            val loader = ShuffleMixPageLoader(activeCatalog)
+            var continuation: ShuffleMixState? = null
+            val tracks = try {
+                if (mode != ShuffleMixMode.NONE) {
+                    val seed = if (mode == ShuffleMixMode.SEEDED_CURSOR) {
+                        java.util.UUID.randomUUID().toString()
+                    } else {
+                        ""
+                    }
+                    var batch = loader.initial(mode, mix, seed, listenerIndex)
+                    var emptyPages = if (batch.items.isEmpty()) 1 else 0
+                    while (batch.items.isEmpty() && batch.state.canContinue) {
+                        val canKeep = when (mode) {
+                            ShuffleMixMode.RANDOM_FAVORITES ->
+                                ShuffleMixPolicy.shouldContinueAfterEmptyRandomBatch(emptyPages)
+                            else -> ShuffleMixPolicy.shouldContinueAfterEmptyCursorPage(
+                                emptyPages, batch.state.nextCursor,
+                            )
+                        }
+                        if (!canKeep) {
+                            batch = batch.copy(state = batch.state.copy(exhausted = true))
+                            break
+                        }
+                        batch = loader.next(batch.state, emptySet(), listenerIndex)
+                        emptyPages++
+                    }
+                    continuation = batch.state.takeIf {
+                        it.mode != ShuffleMixMode.NONE && it.canContinue
+                    }
+                    batch.items
+                } else {
+                    when (source) {
+                        ShuffleSource.EVERYTHING ->
+                            activeCatalog.randomTracks(
+                                limit = 50,
+                                excludeDisliked = true,
+                                // Older servers ignore only the track flag; the client
+                                // filter below still removes known disliked contexts.
+                                excludeDislikedReleases = server.mixFilters,
+                                excludeDislikedArtists = server.mixFilters,
+                            )
+                        ShuffleSource.FAVORITES ->
+                            activeCatalog.favorites(null, 100).items
+                        ShuffleSource.MY_RATED ->
+                            activeCatalog.mqlTracks("preference.rating >= ${mix.minRating}", 100)
+                        ShuffleSource.COMMUNITY_RATED ->
+                            activeCatalog.randomTracks(
+                                limit = 50,
+                                minRating = mix.minRating,
+                                ratingSource = "community",
+                                minCommunityRatingCount = 1,
+                                excludeDisliked = true,
+                                excludeDislikedReleases = true,
+                                excludeDislikedArtists = true,
+                            )
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    error = when (source) {
+                        ShuffleSource.COMMUNITY_RATED ->
+                            "Community-rated mixes aren't available on this server yet."
+                        ShuffleSource.MY_RATED ->
+                            "Rated mixes aren't available on this server yet."
+                        else -> libraryError(error)
+                    },
+                )
+                return@launch
+            }
+            val index = mutableLibrary.value.listenerIndex
+            val eligible = tracks
+                .distinctBy(Track::id)
+                .filterNot { index.disallows(it) }
+                .let { if (mode == ShuffleMixMode.NONE) it.shuffled() else it }
+            if (eligible.isEmpty()) {
+                mutableState.value = mutableState.value.copy(
+                    error = "No songs match this shuffle mix yet.",
+                )
+                return@launch
+            }
+            play(eligible, 0, QueueContext.RADIO, "shuffle", continuation)
         }
-        val index = mutableLibrary.value.listenerIndex
-        val eligible = tracks
-            .distinctBy(Track::id)
-            .filterNot { index.disallows(it) }
-            .let { if (paged) it else it.shuffled() }
-        if (eligible.isEmpty()) {
-            mutableState.value = mutableState.value.copy(
-                error = "No songs match this shuffle mix yet.",
-            )
-            return@launch
-        }
-        play(eligible, 0, QueueContext.RADIO, "shuffle", continuation)
     }
 
     fun togglePlay() {
