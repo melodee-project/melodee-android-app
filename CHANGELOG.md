@@ -9,6 +9,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 
 ## [Unreleased]
 
+## [2026.12.3] - 2026-12-22
+
 ### Added
 - Vendored the released Melodee API **1.17.0** contract (tag `v1.17.0`, commit `4e6ed95`): 267 paths, 328 operations and 444 schemas, additive over the previous 1.9.0 worktree target.
 - Search section headers now show complete server match totals when the server publishes `Search.counts`; absent totals stay unknown.
@@ -32,6 +34,7 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Dynamic playlist list rendering no longer opens a server evaluation session per row. Counts come from the bounded playlist-list summary (unknown stays nonnumeric, confirmed zero says “No matches”) and a stale count is cleared after a listener-state change instead of outliving the mutation.
 - Favorite and dislike overrides now clear on a full reload or account switch; in-flight listener state and track actions from a superseded account or load cannot reapply stale values.
 - A missing dynamic-playlist evaluation is reported as an unavailable playlist rather than an empty “0 songs” result.
+- Fixed empty cursor-page advancement in `PlaybackService.extendShuffleMix()` so an all-filtered/duplicate cursor page advances `queueMix` to `nextCursor` instead of re-fetching the same cursor until `MAX_EMPTY_CURSOR_PAGES` trips (covered by `ShuffleMixContinuityTest.emptyCursorPageAdvancesToNextCursor` on Samsung SM-S901U1, Android 16).
 - Removed the compiler/tooling warnings surfaced by the refresh: migrated the deprecated Compose clipboard/Slider APIs and auto-mirrored icon, switched the instrumentation Compose rule to the `junit4.v2` API, replaced the deprecated asset `srcDir` DSL, removed an empty `super.onCleared()` call, replaced side-effecting `runCatching` calls with explicit best-effort helpers, reduced Android Auto vector intrinsics below the lint threshold, and explicitly declared the two prebuilt native libraries as keep-debug-symbols so AGP no longer reports a failed strip pass.
 
 ## [2026.12.2] - 2026-12-13
@@ -109,7 +112,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Direct authenticated streaming (`GET /api/v1/tracks/{id}/stream`) with per-connection credentials, `Range`/`If-Range` validation, shared bounded `AudioCache`, and context-aware `PrefetchPlanner`.
 - Durable idempotent play outbox (`POST /api/v1/plays`), bounded Coil artwork caches, and account-scoped Room queue snapshots.
 
-[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.2...HEAD
+[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.3...HEAD
+[2026.12.3]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.2...v2026.12.3
 [2026.12.2]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.1...v2026.12.2
 [2026.12.1]: https://github.com/melodee-project/melodee-android-app/compare/v1.0.0...v2026.12.1
 [1.0.0]: https://github.com/melodee-project/melodee-android-app/compare/v0.1.0...v1.0.0

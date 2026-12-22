@@ -1,6 +1,6 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-22 • **App:** 2026.12.2 (released); the unreleased tree targets API 1.17.0 plus the unreleased additive capabilities in ADR-0018
+**Date:** 2026-12-22 • **App:** 2026.12.3 (targets API 1.17.0 plus capability-gated additive capabilities in ADR-0018 and continuous playback/recovery/queue-scale work in ADR-0019)
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
