@@ -219,7 +219,11 @@ class VoicePlaybackResolverTest {
             limit: Int,
         ): Page<Album> = Page(albums, null)
 
-        override suspend fun playlists(cursor: String?, limit: Int): Page<Playlist> =
+        override suspend fun playlists(
+            cursor: String?,
+            limit: Int,
+            includeDynamicCounts: Boolean,
+        ): Page<Playlist> =
             Page(emptyList(), null)
 
         override suspend fun playlistTracks(id: String): List<Track> = emptyList()

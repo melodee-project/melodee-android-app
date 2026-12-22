@@ -70,6 +70,9 @@ data class ServerPolicySnapshot(
     val favoritesReleases: Boolean = false,
     val accountAvatar: Boolean = false,
     val dynamicPlaylists: Boolean = false,
+    val playlistListCounts: Boolean = false,
+    val seededRandomPaging: Boolean = false,
+    val nativePlaybackPresence: Boolean = false,
 )
 
 /**
@@ -88,6 +91,9 @@ data class ServerInfo(
     val favoritesReleases: Boolean = false,
     val accountAvatar: Boolean = false,
     val dynamicPlaylists: Boolean = false,
+    val playlistListCounts: Boolean = false,
+    val seededRandomPaging: Boolean = false,
+    val nativePlaybackPresence: Boolean = false,
 )
 
 class NotSignedInException : Exception("Sign in to a Melodee server")
@@ -337,6 +343,9 @@ class LiveSessionManager(
             favoritesReleases = capabilities.favoritesReleases,
             accountAvatar = capabilities.accountAvatar,
             dynamicPlaylists = capabilities.dynamicPlaylists != null,
+            playlistListCounts = capabilities.playlistListCounts,
+            seededRandomPaging = capabilities.seededRandomPaging,
+            nativePlaybackPresence = capabilities.nativePlaybackPresence,
         )
     }
 

@@ -1,8 +1,8 @@
 package org.melodee.android.playback
 
 import org.melodee.android.model.Playlist
-import org.melodee.android.model.PlaylistCount
 import org.melodee.android.model.Track
+import org.melodee.android.model.isDynamicPlaylist
 import org.melodee.core.paging.CursorPageState
 
 /** Home mirrors the first page at the same size its initial feed requests. */
@@ -70,6 +70,14 @@ internal fun LibraryUiState.withRefreshedPlaylists(
 }
 
 /**
+ * Apply a count-free Home-strip refresh without touching the count-bearing Library
+ * chain. Home requests no dynamic counts and therefore must not erase the rows
+ * the Playlists tab is displaying.
+ */
+internal fun LibraryUiState.withRefreshedHomePlaylists(items: List<Playlist>): LibraryUiState =
+    copy(home = home.copy(playlists = items.take(HOME_PLAYLIST_LIMIT)))
+
+/**
  * The already-visible evaluation to use when the listener immediately starts the
  * open playlist. Returning null means no matching loaded detail exists (or the
  * evaluation was empty) and the caller must read the server.
@@ -77,9 +85,24 @@ internal fun LibraryUiState.withRefreshedPlaylists(
 internal fun LibraryUiState.playlistTracksForPlayback(id: String): List<Track>? =
     selectedPlaylistTracks.takeIf { selectedPlaylist?.id == id && it.isNotEmpty() }
 
-/** A dynamic count only applies to the playlist revision that was evaluated. */
-internal fun LibraryUiState.playlistCountFor(playlist: Playlist): PlaylistCount? =
-    playlistCounts[playlist.id]?.takeIf { it.revision == playlist.revision }
+/** Drop a list-level count that was fetched before the listener state changed. */
+internal fun Playlist.withoutDynamicCount(): Playlist =
+    if (isDynamicPlaylist() && (resultCount != null || hasMoreMatches)) {
+        copy(resultCount = null, hasMoreMatches = false)
+    } else {
+        this
+    }
+
+/**
+ * Clear count-bearing dynamic rows after a listener-state change. The next
+ * Playlists refresh reloads them from the server; until then the honest
+ * nonnumeric label is safer than a number known to be stale.
+ */
+internal fun LibraryUiState.invalidateDynamicPlaylistCounts(): LibraryUiState = copy(
+    playlists = playlists.copy(items = playlists.items.map(Playlist::withoutDynamicCount)),
+    home = home.copy(playlists = home.playlists.map(Playlist::withoutDynamicCount)),
+    selectedPlaylist = selectedPlaylist?.withoutDynamicCount(),
+)
 
 /**
  * Mark a failed targeted refresh without discarding the last good playlist page or

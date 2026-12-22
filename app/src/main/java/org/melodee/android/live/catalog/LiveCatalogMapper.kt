@@ -274,6 +274,8 @@ internal fun PlaylistDto.toPlaylist(origin: ServerOrigin, trackIds: List<String>
     owned = owned,
     revision = revision,
     trackIds = trackIds,
+    resultCount = resultCount,
+    hasMoreMatches = hasMoreMatches == true,
 )
 
 internal fun PlaylistDetailDto.toPlaylist(origin: ServerOrigin): Playlist = Playlist(

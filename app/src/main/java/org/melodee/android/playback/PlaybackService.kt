@@ -26,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -48,9 +49,11 @@ import org.melodee.android.live.catalog.streamIdentity
 import org.melodee.android.model.PlaybackSnapshot
 import org.melodee.android.model.QueueContext
 import org.melodee.android.model.QueueEntry
+import org.melodee.android.model.ShuffleMixState
 import org.melodee.android.model.Track
 import org.melodee.core.auth.AccountScope
 import org.melodee.core.cache.PlaybackContext
+import org.melodee.core.mix.ShuffleMixPolicy
 import org.melodee.core.report.PlayEventFactory
 import org.melodee.core.report.PlaySessionTracker
 import org.melodee.core.voice.VoiceQuery
@@ -70,10 +73,19 @@ class PlaybackService : MediaLibraryService() {
     private var accountScope: AccountScope? = null
     private var queueContext = QueueContext.MANUAL
     private var queueContextId: String? = null
+    private var queueMix: ShuffleMixState? = null
+    private var mixJob: Job? = null
+    private var mixGeneration = 0L
+    private var mixRetryAttempt = 0
+    private var mixRetryAtMillis = 0L
 
     private var playTracker = PlaySessionTracker()
     private val playEventFactory = PlayEventFactory()
     private var playPostedForItem = false
+
+    private var presencePlaybackId: String? = null
+    private var presenceTrackId: String? = null
+    private var presenceThresholdReported = false
 
     override fun onCreate() {
         super.onCreate()
@@ -150,10 +162,13 @@ class PlaybackService : MediaLibraryService() {
             while (isActive) {
                 delay(1_000)
                 samplePlayback()
+                maybeExtendShuffleMix()
             }
         }
         scope.launch {
             container.sessionCleared.collect {
+                clearPresence()
+                setQueueMix(null)
                 cachedCatalog = null
                 accountScope = null
                 playTracker.cancel()
@@ -167,6 +182,8 @@ class PlaybackService : MediaLibraryService() {
             container.accountFlow.distinctUntilChanged().collect { account ->
                 val current = account?.let { "${it.serverId}|${it.accountId}" }
                 if (previous != current) {
+                    clearPresence()
+                    setQueueMix(null)
                     container.prefetchExecutor.cancel()
                     cachedCatalog = null
                     accountScope = null
@@ -200,9 +217,12 @@ class PlaybackService : MediaLibraryService() {
                 if (isPlaying) {
                     schedulePrefetch()
                     startTrackIfNeeded()
+                    reportPresence()
+                    maybeExtendShuffleMix()
                 } else {
                     container.prefetchExecutor.cancel()
                     samplePlayback()
+                    if (!player.playWhenReady) reportPresence()
                 }
             }
 
@@ -210,10 +230,27 @@ class PlaybackService : MediaLibraryService() {
                 finishCurrentPlay(endedNaturally = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
                 startTrackIfNeeded()
                 schedulePrefetch()
+                maybeExtendShuffleMix()
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (player.mediaItemCount == 0) {
+                    finishCurrentPlay(endedNaturally = false)
+                    setQueueMix(null)
+                }
                 schedulePrefetch()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                    reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+                ) {
+                    reportPresence()
+                }
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -246,6 +283,46 @@ class PlaybackService : MediaLibraryService() {
                 positionMs = player.currentPosition.coerceAtLeast(0),
             )
             playPostedForItem = false
+            presencePlaybackId = java.util.UUID.randomUUID().toString()
+            presenceTrackId = track.id
+            presenceThresholdReported = false
+            reportPresence()
+        }
+    }
+
+    private fun reportPresence() {
+        if (!container.serverInfo.value.nativePlaybackPresence) return
+        if (player.playbackState == Player.STATE_ENDED && !playTracker.isActive()) return
+        val trackId = presenceTrackId ?: return
+        val occurrence = presencePlaybackId ?: return
+        val account = accountScope ?: return
+        if (playTracker.currentTrackId != trackId) return
+        container.playbackPresenceReporter.update(
+            account = account,
+            trackId = trackId,
+            playbackId = occurrence,
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            playedMs = playTracker.accumulatedMs,
+            playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
+        )
+        if (playTracker.hasReachedThreshold()) presenceThresholdReported = true
+    }
+
+    private fun maybeReportPresenceThreshold() {
+        if (presenceThresholdReported) return
+        if (!playTracker.isActive() || playTracker.currentTrackId != presenceTrackId) return
+        if (playTracker.hasReachedThreshold()) reportPresence()
+    }
+
+    private fun clearPresence() {
+        val account = accountScope
+        val trackId = presenceTrackId
+        val occurrence = presencePlaybackId
+        presencePlaybackId = null
+        presenceTrackId = null
+        presenceThresholdReported = false
+        if (account != null && trackId != null && occurrence != null) {
+            container.playbackPresenceReporter.clear(account, trackId, occurrence)
         }
     }
 
@@ -259,6 +336,101 @@ class PlaybackService : MediaLibraryService() {
             isPlaying = player.isPlaying && player.playbackState == Player.STATE_READY,
             nowMillis = System.currentTimeMillis(),
         )
+        maybeReportPresenceThreshold()
+    }
+
+    /**
+     * The playback service is the sole owner of Shuffle Mix continuation. Earlier
+     * pages remain playable while a later page is fetched; no UI timer participates.
+     */
+    private fun maybeExtendShuffleMix() {
+        val mix = queueMix ?: return
+        if (!player.isPlaying) return
+        val effectiveIndex = effectiveQueueIndex() ?: return
+        if (!ShuffleMixPolicy.shouldExtend(
+                itemCount = player.mediaItemCount,
+                effectiveIndex = effectiveIndex,
+                repeatActive = player.repeatMode != Player.REPEAT_MODE_OFF,
+                exhausted = mix.nextCursor == null,
+                inFlight = mixJob?.isActive == true,
+                nowMillis = System.currentTimeMillis(),
+                retryAtMillis = mixRetryAtMillis,
+            )
+        ) {
+            return
+        }
+        val cursor = mix.nextCursor ?: return
+        val generation = mixGeneration
+        val job = scope.launch {
+            try {
+                val selected = catalog()
+                if (generation != mixGeneration) return@launch
+                val page = selected.shuffleMixPage(
+                    org.melodee.android.model.ShuffleMix(mix.source, mix.minRating),
+                    mix.seed,
+                    cursor,
+                    100,
+                )
+                if (generation != mixGeneration) return@launch
+                val added = appendShufflePage(selected, page, generation)
+                if (generation != mixGeneration) return@launch
+                // A cursor that does not advance after a request would ask for the
+                // same page forever; treat that as the end rather than spin.
+                val next = page.nextCursor.takeUnless { it == cursor }
+                queueMix = mix.copy(nextCursor = next)
+                mixRetryAttempt = 0
+                mixRetryAtMillis = 0
+                if (added > 0 || next != null) saveBookmark()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation == mixGeneration) {
+                    mixRetryAttempt = (mixRetryAttempt + 1).coerceAtMost(4)
+                    mixRetryAtMillis = System.currentTimeMillis() +
+                        ShuffleMixPolicy.retryDelayMillis(mixRetryAttempt - 1)
+                }
+            } finally {
+                if (generation == mixGeneration) mixJob = null
+            }
+        }
+        mixJob = job
+    }
+
+    private suspend fun appendShufflePage(
+        selected: MusicCatalog,
+        page: org.melodee.android.model.Page<Track>,
+        generation: Long,
+    ): Int {
+        if (page.items.isEmpty()) return 0
+        val known = HashSet<String>()
+        for (index in 0 until player.mediaItemCount) {
+            LiveMediaItems.trackFrom(player.getMediaItemAt(index))?.let { known += it.id }
+        }
+        val unique = page.items.filter { known.add(it.id) }
+        if (unique.isEmpty()) return 0
+        val items = selected.mediaItemsFor(unique)
+            .map { LiveMediaItems.withQueueContext(it, queueContext, queueContextId) }
+        if (items.isEmpty() || generation != mixGeneration) return 0
+        player.addMediaItems(items)
+        return items.size
+    }
+
+    private fun effectiveQueueIndex(): Int? {
+        if (!player.shuffleModeEnabled) {
+            return player.currentMediaItemIndex.takeIf { it in 0 until player.mediaItemCount }
+        }
+        val order = actualOrder()
+        if (order.size != player.mediaItemCount) return null
+        return order.indexOf(player.currentMediaItemIndex).takeIf { it >= 0 }
+    }
+
+    private fun setQueueMix(mix: ShuffleMixState?) {
+        mixGeneration += 1
+        mixJob?.cancel()
+        mixJob = null
+        queueMix = mix
+        mixRetryAttempt = 0
+        mixRetryAtMillis = 0
     }
 
     /**
@@ -267,6 +439,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun finishCurrentPlay(endedNaturally: Boolean) {
         if (!playTracker.isActive() || playPostedForItem) {
+            clearPresence()
             playTracker.cancel()
             return
         }
@@ -276,6 +449,7 @@ class PlaybackService : MediaLibraryService() {
         if (shouldSampleOnFinish(currentTrackId, playTracker.currentTrackId)) {
             samplePlayback()
         }
+        clearPresence()
         val event = playTracker.finish(
             endedNaturally = endedNaturally,
             nowMillis = System.currentTimeMillis(),
@@ -382,6 +556,7 @@ class PlaybackService : MediaLibraryService() {
                 shuffleOrder = actualOrder(),
                 context = queueContext,
                 contextId = queueContextId,
+                mix = queueMix,
             ),
         )
     }
@@ -408,6 +583,7 @@ class PlaybackService : MediaLibraryService() {
         restoreModes(saved.shuffle, saved.repeatMode, saved.shuffleOrder, items.size)
         queueContext = saved.context
         queueContextId = saved.contextId
+        setQueueMix(saved.mix)
         player.prepare()
     }
 
@@ -458,6 +634,7 @@ class PlaybackService : MediaLibraryService() {
             player.repeatMode = saved.repeatMode
             queueContext = saved.context
             queueContextId = saved.contextId
+            setQueueMix(saved.mix)
             val items = saved.entries.mapNotNull { entry ->
                 identityFor(entry.track)?.let { LiveMediaItems.mediaItem(entry.track, it) }
             }
@@ -613,6 +790,7 @@ class PlaybackService : MediaLibraryService() {
                     ?: throw IllegalArgumentException("No matching media")
                 queueContext = playback.context
                 queueContextId = playback.contextId
+                setQueueMix(null)
                 return@future MediaSession.MediaItemsWithStartPosition(
                     playback.items,
                     playback.startIndex,
@@ -638,6 +816,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 val items = selected.mediaItems(expanded)
                 if (items.isNotEmpty()) {
+                    setQueueMix(null)
                     val selectedId = single.mediaId.removePrefix(LiveMusicCatalog.TRACK_PREFIX)
                     val index = expanded.indexOf(selectedId).takeIf { it >= 0 } ?: 0
                     return@future MediaSession.MediaItemsWithStartPosition(
@@ -654,9 +833,11 @@ class PlaybackService : MediaLibraryService() {
                 val selection = queueContextSelection(resolved)
                 queueContext = selection.context
                 queueContextId = selection.contextId
+                setQueueMix(resolved.asSequence().mapNotNull(LiveMediaItems::shuffleMixState).firstOrNull())
             } else {
                 queueContext = QueueContext.MANUAL
                 queueContextId = null
+                setQueueMix(null)
             }
             MediaSession.MediaItemsWithStartPosition(resolved, index, normalizedPosition(startPositionMs))
         }

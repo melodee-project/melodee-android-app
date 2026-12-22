@@ -26,6 +26,8 @@ import org.melodee.android.live.auth.LiveAccount
 import org.melodee.android.live.auth.LiveSessionManager
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Playlist
+import org.melodee.android.model.ShuffleMix
+import org.melodee.android.model.ShuffleSource
 import org.melodee.android.model.isDynamicPlaylist
 import org.melodee.core.auth.AccountScope
 import org.melodee.core.auth.Credential
@@ -180,58 +182,61 @@ class LiveMusicCatalogTest {
         assertEquals("next-artist", results.nextArtistCursor)
     }
 
-    @Test fun `dynamic playlist count reads one bounded evaluation and cancels it`() = runTest {
-        server.enqueue(
-            MockResponse().setResponseCode(201).addHeader("Content-Type", "application/json")
-                .setBody(
-                    """{"evaluationId":"evaluation-1","resultCount":25,"hasMoreMatches":true,""" +
-                        """"evaluatedAtMillis":1,"expiresAtMillis":2,"mode":"explicit",""" +
-                        """"appliedPolicy":{"order":"random","maxTracks":25},""" +
-                        """"knownDurationMillis":0,"unknownDurationCount":0,"items":[]}""",
-                ),
+    @Test fun `a shuffle mix page keeps its source filters seed and cursor`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"track-1","title":"First","durationMs":180000}],
+             "nextCursor":"next-page"}
+        """))
+
+        val page = catalog.shuffleMixPage(
+            ShuffleMix(ShuffleSource.FAVORITES, 4),
+            seed = "mix-seed",
+            cursor = "cursor-1",
+            limit = 100,
         )
-        server.enqueue(MockResponse().setResponseCode(204))
 
-        val count = catalog.dynamicPlaylistCount("playlist-dynamic", revision = 7)
-
-        assertEquals(7L, count?.revision)
-        assertEquals(25, count?.count)
-        assertTrue(count?.hasMoreMatches == true)
-        val create = server.takeRequest()
-        assertEquals("POST", create.method)
-        assertEquals("/api/v1/playlists/playlist-dynamic/evaluations", create.path)
-        assertTrue(create.getHeader("Idempotency-Key")!!.isNotBlank())
-        val body = create.body.readUtf8()
-        assertTrue(body.contains("\"revision\":7"))
-        assertTrue(body.contains("\"pageSize\":1"))
-        val cancel = server.takeRequest()
-        assertEquals("DELETE", cancel.method)
-        assertEquals("/api/v1/playlist-evaluations/evaluation-1", cancel.path)
+        val request = server.takeRequest()
+        val path = request.path!!
+        assertTrue(path.startsWith("/api/v1/tracks/random?"))
+        assertTrue(path.contains("favoriteOnly=true"))
+        assertTrue(path.contains("seed=mix-seed"))
+        assertTrue(path.contains("cursor=cursor-1"))
+        assertTrue(path.contains("excludeDislikedReleases=true"))
+        assertTrue(path.contains("excludeDislikedArtists=true"))
+        assertEquals("track-1", page.items.single().id)
+        assertEquals("next-page", page.nextCursor)
     }
 
-    @Test fun `dynamic playlist count falls back to bounded detail pages when a policy is required`() = runTest {
-        server.enqueue(
-            MockResponse().setResponseCode(409).addHeader("Content-Type", "application/json")
-                .setBody("""{"error":{"code":"result_policy_required","message":"save a policy"}}"""),
-        )
+    @Test fun `playlist list rows carry opt-in dynamic counts without any evaluation call`() = runTest {
         server.enqueue(json("""
-            {"id":"playlist-dynamic","kind":"dynamic","evaluated":{
-              "items":[{"id":"track-1","title":"First"},{"id":"track-2","title":"Second"}],
-              "nextCursor":"next"}}
-        """))
-        server.enqueue(json("""
-            {"id":"playlist-dynamic","kind":"dynamic","evaluated":{
-              "items":[{"id":"track-3","title":"Third"}],"nextCursor":null}}
+            {"items":[{"id":"playlist-dynamic","title":"Fresh Finds","kind":"dynamic",
+              "revision":7,"entryCount":0,"resultCount":25,"hasMoreMatches":true}],
+             "nextCursor":null}
         """))
 
-        val count = catalog.dynamicPlaylistCount("playlist-dynamic", revision = 3)
+        val page = catalog.playlists(cursor = null, limit = 25, includeDynamicCounts = true)
 
-        assertEquals(3, count?.count)
-        assertEquals(false, count?.hasMoreMatches)
-        assertEquals("/api/v1/playlists/playlist-dynamic/evaluations", server.takeRequest().path)
-        assertEquals("/api/v1/playlists/playlist-dynamic?limit=100", server.takeRequest().path)
-        val second = server.takeRequest()
-        assertEquals("/api/v1/playlists/playlist-dynamic?limit=100&cursor=next", second.path)
+        val request = server.takeRequest()
+        assertTrue(request.path!!.contains("includeDynamicCounts=true"))
+        val playlist = page.items.single()
+        assertEquals(7L, playlist.revision)
+        assertEquals(25, playlist.resultCount)
+        assertTrue(playlist.hasMoreMatches)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `a dynamic detail with no evaluation is an error rather than an empty playlist`() = runTest {
+        server.enqueue(json("""
+            {"id":"playlist-dynamic","title":"Fresh Finds","kind":"dynamic","visibility":"public",
+             "entryCount":0}
+        """))
+
+        val result = runCatching { catalog.playlistTracksPage("playlist-dynamic") }
+
+        assertTrue(result.isFailure)
+        val request = server.takeRequest()
+        assertTrue(request.path!!.startsWith("/api/v1/playlists/playlist-dynamic"))
+        assertFalse(request.path!!.contains("/evaluations"))
     }
 
     @Test fun `dynamic playlist tracks re-evaluate on every call while static tracks stay cached`() = runTest {

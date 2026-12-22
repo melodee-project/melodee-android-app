@@ -113,6 +113,44 @@ class MelodeeStreamDataSourceTest {
     }
 
     @Test
+    fun `explicit presence clients do not let stream requests replace Now Playing`() {
+        deviceCredential()
+        val upstream = FakeUpstream(null)
+        val source = MelodeeStreamDataSource(
+            upstream = upstream,
+            session = manager(),
+            api = MelodeeApi(OkHttpClient()),
+            allowInsecureLoopback = true,
+            validators = StreamValidators(),
+            explicitPresence = { true },
+        )
+
+        source.open(dataSpec())
+
+        assertEquals(
+            "explicit",
+            upstream.requests.single().httpRequestHeaders["X-Melodee-Presence"],
+        )
+    }
+
+    @Test
+    fun `legacy clients keep stream-derived presence`() {
+        deviceCredential()
+        val upstream = FakeUpstream(null)
+        val source = MelodeeStreamDataSource(
+            upstream = upstream,
+            session = manager(),
+            api = MelodeeApi(OkHttpClient()),
+            allowInsecureLoopback = true,
+            validators = StreamValidators(),
+        )
+
+        source.open(dataSpec())
+
+        assertNull(upstream.requests.single().httpRequestHeaders["X-Melodee-Presence"])
+    }
+
+    @Test
     fun `401 on a session credential rotates once and retries with the new bearer`() {
         sessionCredential()
         val upstream = FakeUpstream(401, null)

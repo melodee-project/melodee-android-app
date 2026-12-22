@@ -74,4 +74,14 @@ class PlaySessionTracker(
     }
 
     fun isActive(): Boolean = active
+
+    /**
+     * Whether this occurrence has crossed the local scrobble policy threshold.
+     *
+     * The admin presence indicator uses this only to know when to refresh its
+     * threshold status; it never turns presence into a play report. The terminal
+     * play event is still created by [finish] when the occurrence ends.
+     */
+    fun hasReachedThreshold(): Boolean =
+        active && policy.qualifies(playedMs, durationMs)
 }

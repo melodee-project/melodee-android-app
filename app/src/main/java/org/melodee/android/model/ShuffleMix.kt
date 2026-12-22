@@ -32,6 +32,24 @@ data class ShuffleMix(
 }
 
 /**
+ * The continuation of a server-paged Shuffle Mix.
+ *
+ * The first page is started through the normal queue controller call. Later
+ * pages are requested only by the playback service, using the same seed and
+ * cursor, and this state is persisted with the authoritative queue.
+ */
+data class ShuffleMixState(
+    val source: ShuffleSource,
+    val minRating: Int,
+    val seed: String,
+    val nextCursor: String?,
+) {
+    init {
+        require(minRating in 1..5)
+    }
+}
+
+/**
  * The randomization guard shared by every shuffle source.
  *
  * A track is disqualified if it is disliked, if any known containing release is

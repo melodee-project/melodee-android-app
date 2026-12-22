@@ -114,6 +114,14 @@ data class Playlist(
     val owned: Boolean,
     val revision: Long,
     val trackIds: List<String> = emptyList(),
+    /**
+     * Server-confirmed bounded match count for a dynamic playlist list row.
+     * Null means the count was not requested, the server could not supply it, or
+     * this server does not expose list-level dynamic counts; it is never zero by
+     * default.
+     */
+    val resultCount: Int? = null,
+    val hasMoreMatches: Boolean = false,
 )
 
 /** One occurrence in a playlist. Entry identity is independent of Track identity. */
@@ -170,19 +178,6 @@ data class PlaylistTracksPage(
     val hasMore: Boolean = false,
 )
 
-/**
- * A bounded evaluated result count for one dynamic playlist revision.
- *
- * Dynamic playlists have no stored entries; this count comes from a short-lived
- * server evaluation. [hasMoreMatches] means more tracks match the saved query than
- * the server's result policy returned, so the count must be presented as `N+`.
- */
-data class PlaylistCount(
-    val revision: Long,
-    val count: Int,
-    val hasMoreMatches: Boolean = false,
-)
-
 /** One cursor page. `nextCursor == null` means the server reported completion. */
 data class Page<T>(val items: List<T>, val nextCursor: String?) {
     companion object {
@@ -207,6 +202,7 @@ data class PlaybackSnapshot(
     val shuffleOrder: List<Int>,
     val context: QueueContext = QueueContext.MANUAL,
     val contextId: String? = null,
+    val mix: ShuffleMixState? = null,
     val updatedAtMillis: Long = 0,
 )
 

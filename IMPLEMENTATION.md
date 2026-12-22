@@ -1,12 +1,14 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-22 • **App:** 2026.12.2 (released); the unreleased tree targets API 1.17.0
+**Date:** 2026-12-22 • **App:** 2026.12.2 (released); the unreleased tree targets API 1.17.0 plus the unreleased additive capabilities in ADR-0018
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
 
 An authenticated native Android client for Melodee, targeting the **released additive 1.17.0**
-native v1 contract (prior 1.9.0 worktree, 1.6.0 and 1.3.0 baselines). It has a branded Compose UI, a service-owned Media3 player, a
+native v1 contract (prior 1.9.0 worktree, 1.6.0 and 1.3.0 baselines) with capability-gated
+support for the unreleased additive paged-mix, list-count and presence surface in
+[ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md). It has a branded Compose UI, a service-owned Media3 player, a
 cursor-paged live catalog, a Keystore-backed credential record, direct authenticated
 byte streaming and Android-independent policy foundations. Authentication is mandatory:
 there is no offline catalog, demo library or user-managed download.
@@ -15,14 +17,14 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, dynamic-playlist bounded counts, complete search totals, server-aware Album/Artist sorting, Release count/runtime and primary-artwork awareness, tab-root navigation, compact Now Playing with the rating on the action line and artwork yielding height on a 360 × 780 dp phone; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized live qualification of the 1.17.0 catalog additions plus the earlier 1.9.0 avatar/community deployment |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, list-level dynamic counts, complete search totals, server-aware Album/Artist sorting, Release count/runtime and primary-artwork awareness, paged Shuffle Mix continuation, explicit presence reporting, tab-root navigation, compact Now Playing with the rating on the action line and artwork yielding height on a 360 × 780 dp phone; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized live qualification of the 1.17.0 catalog additions, the unreleased paged-mix/list-count/presence capabilities, and the earlier 1.9.0 avatar/community deployment |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05) and against the user's 1.8.0 account (2026-12-13 listener/UX run); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
 | Voice | Headless `MEDIA_PLAY_FROM_SEARCH` dispatch, classic Assistant `PLAY_MEDIA` App Actions, server-filtered title/artist/album resolution and named-assistant controller policy | Direct device intents verified; Assistant NLU indexing, Gemini phone routing (known unsupported) and vehicle voice remain |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache, including an unknown-content-length byte ceiling | Real disk-full/large-FLAC/throughput/eviction measurements |
 | Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Live grants exercised on the local dev stack and the user's live 1.8.0 server; every deployment must still register `melodee-android` |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
-| Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification | Live completed/qualified play observed; delayed outbox flush across a reboot observed |
+| Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification, explicit playback presence and Admin Now Playing threshold signal on capable servers | Live completed/qualified play observed; delayed outbox flush across a reboot observed; 30-test fixture instrumentation suite passed on physical SM-S901U1 (Android 16), including threshold/skip presence and a service mix refill; live-server qualification of the candidate capabilities pending |
 | Artwork | Bounded Coil memory/disk caches, ETag/304/no-store handling, release-cover preference, self-avatar revisioning, credential scoped to same-origin artwork | Live artist/release/release-cover loads observed; repeat-open produced no artwork request; self-avatar end-to-end awaits a 1.9.0 deployment with a custom avatar row |
 | Docs | Migration matrix, 1.17.0 contract provenance, condensed contract, baseline fixtures, ADRs, validation and a listener/UX verification record | Keep the current contract, quality-gate evidence and 1.17.0 deployment caveat aligned after every phase |
 
@@ -191,14 +193,19 @@ catalog/listener surface used by the app:
   a "Related artists" section on the artist screen. A `404` means the deployment predates
   1.6.0 and is treated as an empty list; any other failure is non-fatal for the artist
   screen and leaves the loaded artist and releases visible.
-- **Configurable shuffle mix** — `GET /api/v1/tracks/random` returns an unpaged `PageTrack`.
-  Home opens a prominent source/rating sheet (Everything, Favorites, My rated, Community
-  rated) and starts the result with `QueueContext.RADIO`. The 1.9.0 filters
-  (`favoriteOnly`, `minRating`, `ratingSource`, `minCommunityRatingCount`,
-  `excludeDislikedReleases`, `excludeDislikedArtists`) are sent only when the capability
-  flags advertise them; personal favorites/rated sources use the existing
-  `/favorites`/MQL reads as fallbacks. Every result passes the client dislike guard, and an
-  empty/404 response produces a short message rather than an empty queue.
+- **Configurable shuffle mix** — Home opens a prominent source/rating sheet (Everything,
+  Favorites, My rated, Community rated) and starts the result with `QueueContext.RADIO`.
+  The 1.9.0 filters (`favoriteOnly`, `minRating`, `ratingSource`,
+  `minCommunityRatingCount`, `excludeDislikedReleases`, `excludeDislikedArtists`) are
+  sent only when the capability flags advertise them; personal favorites/rated sources
+  use the existing `/favorites`/MQL reads as fallbacks. On a server that advertises
+  seeded random paging, the first page is a stable seeded order and the playback service
+  owns continuation: it requests the next page once 90% of the effective queue is
+  consumed, appends it with the same source/seed/cursor and persists that descriptor
+  with the queue. The queue ends at source exhaustion rather than inventing repeat
+  tracks; the 1.17.0 one-shot path remains the fallback. Every result passes the client
+  dislike guard, and an empty/404 response produces a short message rather than an empty
+  queue. See [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md).
 - **1.9.0 display/listener context** — nullable `artistId`, `artistName`, `releaseId`,
   `releaseTitle`, `releaseYear` on Track/RecentTrack/PlaylistEntry; one
   account-scoped `ListenerIndex`; `GET /api/v1/favorites/releases`;
@@ -227,22 +234,24 @@ follows:
   Home exposes the same targeted playlist refresh, and its "Your playlists" row reads
   `home.playlists`, so it stays in sync. Show-more results are ignored when their playlist
   generation was superseded.
-- `playlistSubtitle(playlist, preferDescription, count)` is the shared label rule.
-  Dynamic playlists prefer a non-blank server description on Home tiles/Auto and otherwise
-  say `Dynamic playlist`; the compact Library row says `Dynamic playlist` when no evaluated
-  count is available. Static playlists keep the honest `countLabel(entryCount, "song")` text.
-  The Home tile eyebrow reads `DYNAMIC PLAYLIST` when applicable.
-- **Dynamic song counts in Library → Playlists:** when the server publishes the
-  `dynamicPlaylists` capability, `PlayerViewModel` serially requests one short-lived
-  bounded evaluation per dynamic playlist revision (`POST /playlists/{id}/evaluations`
-  with `mode = "explicit"`, `pageSize = 1`, an idempotency key, then
-  `DELETE /playlist-evaluations/{evaluationId}` in a non-cancellable cleanup). The
-  `resultCount` and `hasMoreMatches` are stored in `LibraryUiState.playlistCounts` keyed
-  by playlist id and revision, so the row shows `N songs` / `N+ songs` and the result is
-  reused across tab switches and Show-more loads. A `409 result_policy_required` answer
-  falls back to bounded detail evaluation pages (at most 10 × 100, then `N+`); a
-  `404/405` or a server without the capability keeps the non-numeric `Dynamic playlist`
-  label. Never the false stored `0 songs`.
+- `playlistSubtitle(playlist, preferDescription)` is the shared label rule. Dynamic
+  playlists prefer a confirmed list-level match count, then a non-blank server
+  description on Home tiles/Auto, and otherwise say `Dynamic playlist`; the compact
+  Library row says `Dynamic playlist` when no count is available. Unknown means no
+  numeric claim, a confirmed zero is `No matches` and a capped count is `N+ songs`.
+  Static playlists keep the honest `countLabel(entryCount, "song")` text. The Home tile
+  eyebrow reads `DYNAMIC PLAYLIST` when applicable.
+- **Dynamic song counts in Library → Playlists:** the client requests list-level
+  `resultCount`/`hasMoreMatches` with the playlist page when the server advertises
+  `playlistListCounts`; the server computes bounded summaries in one request without
+  creating evaluation sessions. The client no longer creates, reads or cancels per-row
+  evaluation sessions, and no longer keeps a revision-only count cache. The current
+  Playlists chain carries the capability-gated request through Show-more. A local
+  favorite/dislike/rating/pin mutation or a server-confirmed qualified play increments
+  the shared listener-state revision, which removes numeric counts until the next
+  Playlists refresh rather than showing a value known to be stale. A server without the
+  capability keeps the non-numeric label. A dynamic detail response without its
+  `evaluated` payload is an unavailable/error state, never a false `0 songs`.
 - `LiveMusicCatalog.playlistTracks(id)` never serves or pins a dynamic playlist's
   evaluated tracks in the in-memory cache, so a subsequent open performs a fresh server
   evaluation (including random ordering). Static/concert playlists remain cached.
@@ -279,6 +288,29 @@ consumer-facing additions, with older-server fallbacks retained:
 
 Unit/MockWebServer evidence for these additions is in [VALIDATION.md](VALIDATION.md) §31.
 They have not been exercised against a live 1.17.0 server, a phone or a vehicle.
+
+### 6.6 Paged mix, explicit presence and listener override isolation (2026-12-22)
+
+- **Shuffle Mix continuation:** the service-owned queue carries a persisted
+  `ShuffleMixState` (source, minimum rating, seed, next cursor). The service refills at
+  the 90% effective-queue point, applies a 10-Track minimum lookahead, serializes the
+  request, retries failures with bounded backoff, de-duplicates against queued Tracks
+  and discards a page if its account/queue generation was superseded. It saves the new
+  cursor with the queue snapshot so a service restart can continue. Repeat-one/all
+  suspend refilling because those modes already prevent the queue ending.
+- **Listener override isolation:** favorite/dislike overrides are one account-scoped
+  state used by both rendering and toggles; they clear on reload/account change.
+  `ListenerRequestGeneration` invalidates listener-state reads after a reload or account
+  change while allowing a same-account accepted toggle to apply; all local track-action
+  results capture the account token.
+- **Explicit presence:** when the server advertises `nativePlaybackPresence`, the
+  service sends occurrence-tagged position, listened milliseconds and state at start,
+  pause/resume, seek and threshold crossing, and clears on completion, skip, stop,
+  queue replacement, account loss and destruction. Stream requests carry the explicit
+  presence marker so prefetch/cache traffic cannot overwrite Now Playing. Presence is
+  ephemeral and never opens the durable play outbox; the single terminal `POST /plays`
+  remains the history fact and Admin Now Playing derives its threshold badge from the
+  reported listened time. See [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md).
 
 ## 7. Phase 4 — Streaming and recovery
 

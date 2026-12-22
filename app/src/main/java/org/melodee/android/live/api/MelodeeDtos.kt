@@ -197,6 +197,12 @@ data class ServerCapabilitiesDto(
     val accountAvatar: Boolean = false,
     /** Present when the server supports bounded dynamic-playlist evaluations. */
     val dynamicPlaylists: DynamicPlaylistCapabilitiesDto? = null,
+    /** Additive list-level dynamic count summaries. */
+    val playlistListCounts: Boolean = false,
+    /** Additive stable cursor pagination for seeded shuffle sources. */
+    val seededRandomPaging: Boolean = false,
+    /** Additive explicit native playback presence and threshold reporting. */
+    val nativePlaybackPresence: Boolean = false,
 )
 
 @Serializable
@@ -525,6 +531,20 @@ data class PlayResponseDto(
     @Serializable(with = FlexibleIntSerializer::class) val policyRevision: Int = 1,
 )
 
+/**
+ * Native playback presence is observational, not a play fact. [playedMs] is the
+ * cumulative listening time for this occurrence and is separate from the seek
+ * position. It never creates a listening event.
+ */
+@Serializable
+data class PlaybackPresenceRequestDto(
+    val trackId: String,
+    val playbackId: String,
+    @Serializable(with = FlexibleLongSerializer::class) val positionMs: Long,
+    @Serializable(with = FlexibleLongSerializer::class) val playedMs: Long,
+    val state: String,
+)
+
 // ---------------------------------------------------------------------------
 // Stats dashboard
 // ---------------------------------------------------------------------------
@@ -776,6 +796,9 @@ data class PlaylistDto(
     @Serializable(with = FlexibleLongSerializer::class) val updatedAtMillis: Long = 0,
     val owned: Boolean = false,
     val artworkUrl: String? = null,
+    /** Additive list summary fields for dynamic playlists. */
+    @Serializable(with = FlexibleIntSerializer::class) val resultCount: Int? = null,
+    val hasMoreMatches: Boolean? = null,
 )
 
 @Serializable
@@ -814,20 +837,4 @@ data class PlaylistDetailDto(
     val artworkUrl: String? = null,
     val entries: List<PlaylistEntryDto> = emptyList(),
     val evaluated: EvaluatedDto? = null,
-)
-
-/** `POST /api/v1/playlists/{id}/evaluations` request for a short-lived count read. */
-@Serializable
-data class PlaylistEvaluationCreateDto(
-    @Serializable(with = FlexibleLongSerializer::class) val revision: Long,
-    val mode: String = "explicit",
-    @Serializable(with = FlexibleIntSerializer::class) val pageSize: Int = 1,
-)
-
-/** Only the fields needed to read and cancel a bounded result count. */
-@Serializable
-data class PlaylistEvaluationPageDto(
-    val evaluationId: String = "",
-    @Serializable(with = FlexibleIntSerializer::class) val resultCount: Int = 0,
-    val hasMoreMatches: Boolean = false,
 )

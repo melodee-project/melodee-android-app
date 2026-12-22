@@ -70,6 +70,7 @@ class MelodeeStreamDataSource(
     private val resolveTimeoutMillis: Long = 20_000,
     private val onValidated: (StreamIdentity, String) -> Unit = { _, _ -> },
     private val onAssetChanged: (StreamIdentity) -> Unit = { _ -> },
+    private val explicitPresence: () -> Boolean = { false },
 ) : HttpDataSource by upstream {
 
     override fun open(dataSpec: DataSpec): Long {
@@ -98,9 +99,14 @@ class MelodeeStreamDataSource(
         var retriedAfterUnauthorized = false
 
         while (true) {
+            val headers = if (explicitPresence()) {
+                plan.headers + (HEADER_PRESENCE_MODE to PRESENCE_EXPLICIT)
+            } else {
+                plan.headers
+            }
             val request = dataSpec.buildUpon()
                 .setUri(url.toString().toUri())
-                .setHttpRequestHeaders(plan.headers)
+                .setHttpRequestHeaders(headers)
                 .build()
             val length = try {
                 upstream.open(request)
@@ -177,6 +183,8 @@ class MelodeeStreamDataSource(
     companion object {
         const val HTTP_UNAUTHORIZED = 401
         const val HTTP_RANGE_NOT_SATISFIABLE = 416
+        const val HEADER_PRESENCE_MODE = "X-Melodee-Presence"
+        const val PRESENCE_EXPLICIT = "explicit"
     }
 }
 
@@ -190,6 +198,7 @@ class MelodeeStreamDataSourceFactory(
     private val validators: StreamValidators,
     private val resolveTimeoutMillis: Long = 20_000,
     private val onAssetChanged: (StreamIdentity) -> Unit = { _ -> },
+    private val explicitPresence: () -> Boolean = { false },
 ) : HttpDataSource.Factory by upstreamFactory {
 
     override fun createDataSource(): HttpDataSource = MelodeeStreamDataSource(
@@ -200,6 +209,7 @@ class MelodeeStreamDataSourceFactory(
         validators = validators,
         resolveTimeoutMillis = resolveTimeoutMillis,
         onAssetChanged = onAssetChanged,
+        explicitPresence = explicitPresence,
     )
 }
 

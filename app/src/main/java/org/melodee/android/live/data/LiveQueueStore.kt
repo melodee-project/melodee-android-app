@@ -10,6 +10,8 @@ import org.melodee.android.model.Artwork
 import org.melodee.android.model.PlaybackSnapshot
 import org.melodee.android.model.QueueContext
 import org.melodee.android.model.QueueEntry
+import org.melodee.android.model.ShuffleMixState
+import org.melodee.android.model.ShuffleSource
 import org.melodee.android.model.Track
 import org.melodee.core.auth.AccountScope
 
@@ -53,6 +55,7 @@ private data class QueueSnapshotDto(
     val shuffleOrder: List<Int>,
     val context: String,
     val contextId: String? = null,
+    val mix: QueueMixDto? = null,
     val updatedAtMillis: Long,
 ) {
     fun toDomain(): PlaybackSnapshot? {
@@ -69,8 +72,23 @@ private data class QueueSnapshotDto(
                 ?: tracks.indices.toList(),
             context = runCatching { QueueContext.valueOf(context) }.getOrDefault(QueueContext.MANUAL),
             contextId = contextId,
+            mix = mix?.toDomain(),
             updatedAtMillis = updatedAtMillis,
         )
+    }
+}
+
+@Serializable
+private data class QueueMixDto(
+    val source: String,
+    val minRating: Int,
+    val seed: String,
+    val nextCursor: String? = null,
+) {
+    fun toDomain(): ShuffleMixState? {
+        val parsedSource = runCatching { ShuffleSource.valueOf(source) }.getOrNull() ?: return null
+        if (minRating !in 1..5 || seed.isBlank()) return null
+        return ShuffleMixState(parsedSource, minRating, seed, nextCursor)
     }
 }
 
@@ -135,6 +153,7 @@ private fun PlaybackSnapshot.toDto(timestamp: Long) = QueueSnapshotDto(
     shuffleOrder = shuffleOrder,
     context = context.name,
     contextId = contextId,
+    mix = mix?.let { QueueMixDto(it.source.name, it.minRating, it.seed, it.nextCursor) },
     updatedAtMillis = timestamp,
 )
 

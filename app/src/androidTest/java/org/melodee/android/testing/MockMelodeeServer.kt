@@ -16,7 +16,11 @@ import okio.Buffer
  * reporting, artwork, and an authenticated byte-range stream with a strong ETag.
  * All credentials and identities are synthetic.
  */
-class MockMelodeeServer(context: Context) : AutoCloseable {
+class MockMelodeeServer(
+    context: Context,
+    private val playMinimumPlayedMs: Int = 30_000,
+    private val playMinimumFractionBasisPoints: Int = 5_000,
+) : AutoCloseable {
     private val audioBytes = context.assets.open("audio/first-light.ogg").use { it.readBytes() }
     val streamEtag: String = "\"sha256:" + audioBytes.size.toString(16).padStart(64, '0') + "\""
 
@@ -33,6 +37,9 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
     /** Requests observed, for assertions about the migrated request graph. */
     val requests = mutableListOf<String>()
 
+    /** Presence PUT JSON bodies observed, for threshold/lifecycle assertions. */
+    val presencePuts = mutableListOf<String>()
+
     override fun close() {
         server.shutdown()
     }
@@ -42,6 +49,10 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
             val path = request.requestUrl?.encodedPath ?: return notFound("missing path")
             val method = request.method ?: "GET"
             synchronized(requests) { requests += "$method $path" }
+            if (method == "PUT" && path == "/api/v1/playback/presence") {
+                val body = request.body.readUtf8()
+                synchronized(presencePuts) { presencePuts += body }
+            }
             return when {
                 method == "GET" && path == "/api/v1/auth/capabilities" -> json(AUTH_CAPABILITIES)
                 method == "POST" && path == "/api/v1/auth/device/code" -> json(deviceCodeJson())
@@ -49,13 +60,15 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
                 method == "DELETE" && path == "/api/v1/auth/automation-tokens/self" ->
                     MockResponse().setResponseCode(204)
                 method == "GET" && path == "/api/v1/auth/principal" -> json(PRINCIPAL)
-                method == "GET" && path == "/api/v1/capabilities" -> json(CAPABILITIES)
+                method == "GET" && path == "/api/v1/capabilities" ->
+                    json(capabilitiesJson(playMinimumPlayedMs, playMinimumFractionBasisPoints))
 
                 method == "GET" && path == "/api/v1/releases" -> json(releasesJson())
                 method == "GET" && path == "/api/v1/releases/release-1" -> json(releaseDetailJson())
                 method == "GET" && path == "/api/v1/artists" -> json(artistsJson())
                 method == "GET" && path == "/api/v1/artists/artist-1" -> json(artistDetailJson())
                 method == "GET" && path == "/api/v1/tracks" -> json(tracksJson())
+                method == "GET" && path == "/api/v1/tracks/random" -> json(tracksJson())
                 method == "GET" && path == "/api/v1/tracks/track-1" -> json(trackDetailJson("track-1", "Solar Wind"))
                 method == "GET" && path == "/api/v1/tracks/track-2" -> json(trackDetailJson("track-2", "Aurora"))
                 method == "GET" && path == "/api/v1/search" -> json(searchJson())
@@ -121,6 +134,9 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
                     json("""{"releaseId":"release-1","pinned":false}""")
                 method == "GET" && path == "/api/v1/ratings/releases" ->
                     json("""{"items":[{"id":"release-1","title":"Northern Lights","mainArtist":"Aurora","rating":3,"ratedAtMillis":1}],"nextCursor":null}""")
+
+                path == "/api/v1/playback/presence" &&
+                    (method == "PUT" || method == "DELETE") -> MockResponse().setResponseCode(204)
 
                 path.startsWith("/api/v1/artworks/") -> notFound("artwork")
                 path == "/api/v1/tracks/track-1/stream" -> stream(request)
@@ -320,11 +336,16 @@ class MockMelodeeServer(context: Context) : AutoCloseable {
              "automationScopes":["catalog.read","catalog.favorite.write","listener.read","listener.write","playback.report"],
              "authenticatedAtMillis":null}
         """
-        const val CAPABILITIES = """
+        private fun capabilitiesJson(
+            playMinimumPlayedMs: Int,
+            playMinimumFractionBasisPoints: Int,
+        ) = """
             {"apiVersion":"v1","serverVersion":"test","authentication":["bearer","cookie"],
              "maxPageSize":100,"rangeStreaming":true,"streamValidator":"sha256",
-             "playPolicyRevision":1,"playMinimumPlayedMs":30000,
-             "playMinimumFractionBasisPoints":5000}
+             "playPolicyRevision":1,"playMinimumPlayedMs":$playMinimumPlayedMs,
+             "playMinimumFractionBasisPoints":$playMinimumFractionBasisPoints,
+             "nativePlaybackPresence":true,
+             "seededRandomPaging":true,"mixFilters":true,"communityRatings":true}
         """
     }
 }

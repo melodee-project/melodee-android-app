@@ -5,12 +5,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import org.melodee.android.BuildConfig
 import org.melodee.android.R
 import org.melodee.android.live.api.ApiException
@@ -49,7 +47,6 @@ import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.ListenerIndex
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
-import org.melodee.android.model.PlaylistCount
 import org.melodee.android.model.SearchCounts
 import org.melodee.android.model.SearchResults
 import org.melodee.android.model.StatsSnapshot
@@ -611,10 +608,20 @@ class LiveMusicCatalog(
             .distinctBy(ArtistRelationship::id)
     }
 
-    override suspend fun playlists(cursor: String?, limit: Int): Page<Playlist> {
+    override suspend fun playlists(
+        cursor: String?,
+        limit: Int,
+        includeDynamicCounts: Boolean,
+    ): Page<Playlist> {
         val ctx = context()
         val page = session.authorized { _, token ->
-            api.playlists(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+            api.playlists(
+                ctx.origin,
+                token,
+                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                cursor,
+                includeDynamicCounts,
+            )
         }
         return page.mapPage { dto: PlaylistDto -> dto.toPlaylist(ctx.origin).also(::rememberPlaylist) }
     }
@@ -684,7 +691,8 @@ class LiveMusicCatalog(
         val playlist = detail.toPlaylist(ctx.origin)
         rememberPlaylist(playlist)
         val tracks: List<Track> = if (playlist.isDynamicPlaylist()) {
-            val items = detail.evaluated?.items.orEmpty()
+            val items = detail.evaluated?.items
+                ?: error("The server did not evaluate this dynamic playlist.")
             items.map { dto ->
                 dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
             }
@@ -733,87 +741,15 @@ class LiveMusicCatalog(
         }
         val playlist = detail.toPlaylist(ctx.origin)
         rememberPlaylist(playlist)
-        val tracks = detail.evaluated?.items.orEmpty().map { dto ->
+        val evaluated = detail.evaluated
+            ?: error("The server did not evaluate this dynamic playlist.")
+        val tracks = evaluated.items.map { dto ->
             dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
         }
         return org.melodee.android.model.PlaylistTracksPage(
             tracks = tracks,
-            hasMore = detail.evaluated?.nextCursor != null,
+            hasMore = evaluated.nextCursor != null,
         )
-    }
-
-    /**
-     * Read a bounded dynamic-playlist result count through a short-lived evaluation.
-     *
-     * The server caps evaluation sessions per account, so one count is created,
-     * read with `pageSize = 1`, and cancelled immediately. A server that requires an
-     * explicit saved result policy answers `409 result_policy_required`; that older
-     * shape falls back to counting bounded detail evaluation pages instead.
-     */
-    override suspend fun dynamicPlaylistCount(playlistId: String, revision: Long): PlaylistCount? {
-        val ctx = context()
-        val evaluation = try {
-            session.authorized { _, token ->
-                api.createPlaylistEvaluation(
-                    origin = ctx.origin,
-                    accessToken = token,
-                    playlistId = playlistId,
-                    revision = revision,
-                    idempotencyKey = java.util.UUID.randomUUID().toString(),
-                    pageSize = 1,
-                )
-            }
-        } catch (error: ApiException) {
-            if (error.statusCode == 409 && error.code == "result_policy_required") {
-                return legacyDynamicPlaylistCount(ctx, playlistId, revision)
-            }
-            if (error.statusCode == 404 || error.statusCode == 405) return null
-            throw error
-        }
-        return try {
-            PlaylistCount(
-                revision = revision,
-                count = evaluation.resultCount,
-                hasMoreMatches = evaluation.hasMoreMatches,
-            )
-        } finally {
-            if (evaluation.evaluationId.isNotBlank()) {
-                withContext(NonCancellable) {
-                    runCatching {
-                        session.authorized { _, token ->
-                            api.deletePlaylistEvaluation(ctx.origin, token, evaluation.evaluationId)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun legacyDynamicPlaylistCount(
-        ctx: Ctx,
-        playlistId: String,
-        revision: Long,
-    ): PlaylistCount {
-        var cursor: String? = null
-        var counted = 0
-        repeat(LEGACY_DYNAMIC_COUNT_MAX_PAGES) {
-            val detail = session.authorized { _, token ->
-                api.playlist(
-                    ctx.origin,
-                    token,
-                    playlistId,
-                    limit = LEGACY_DYNAMIC_COUNT_PAGE_SIZE,
-                    cursor = cursor,
-                )
-            }
-            val evaluated = detail.evaluated
-            counted += evaluated?.items?.size ?: 0
-            cursor = evaluated?.nextCursor
-            if (cursor.isNullOrBlank()) {
-                return PlaylistCount(revision = revision, count = counted)
-            }
-        }
-        return PlaylistCount(revision = revision, count = counted, hasMoreMatches = true)
     }
 
     override suspend fun tracks(cursor: String?, limit: Int, query: String?): Page<Track> {
@@ -903,6 +839,42 @@ class LiveMusicCatalog(
         return page.items.map { dto: TrackDto ->
             dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
         }
+    }
+
+    override suspend fun shuffleMixPage(
+        mix: org.melodee.android.model.ShuffleMix,
+        seed: String,
+        cursor: String?,
+        limit: Int,
+    ): Page<Track> {
+        val ctx = context()
+        val source = mix.source
+        val favoriteOnly = source == org.melodee.android.model.ShuffleSource.FAVORITES
+        val rated = source == org.melodee.android.model.ShuffleSource.MY_RATED ||
+            source == org.melodee.android.model.ShuffleSource.COMMUNITY_RATED
+        val community = source == org.melodee.android.model.ShuffleSource.COMMUNITY_RATED
+        val page = session.authorized { _, token ->
+            api.randomTracks(
+                ctx.origin,
+                token,
+                limit = limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                favoriteOnly = favoriteOnly,
+                minRating = if (rated) mix.minRating else 0,
+                ratingSource = if (community) "community" else "mine",
+                minCommunityRatingCount = 1,
+                excludeDisliked = true,
+                excludeDislikedReleases = true,
+                excludeDislikedArtists = true,
+                seed = seed,
+                cursor = cursor,
+            )
+        }
+        return Page(
+            items = page.items.map { dto: TrackDto ->
+                dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+            },
+            nextCursor = page.nextCursor,
+        )
     }
 
     override suspend fun mqlTracks(query: String, limit: Int): List<Track> {
@@ -1329,7 +1301,5 @@ class LiveMusicCatalog(
         const val PLAYLIST_PREFIX = "live:playlist:"
         private const val MAX_PAGE_FETCHES_PER_REQUEST = 20
         private const val USER_STATE_CACHE_MILLIS = 30_000L
-        private const val LEGACY_DYNAMIC_COUNT_PAGE_SIZE = 100
-        private const val LEGACY_DYNAMIC_COUNT_MAX_PAGES = 10
     }
 }

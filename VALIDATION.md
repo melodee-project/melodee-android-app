@@ -1421,6 +1421,10 @@ release rather than inventing a popularity ranking.
 
 ## 30. Library playlist song counts, including dynamic playlists — 2026-12-22
 
+> **Historical evidence:** this per-row evaluation-session design was removed by the
+> 2026-12-22 correctness follow-up. Current behavior (list-level summaries, unknown
+> versus confirmed zero, and listener-state invalidation) is in §32 and ADR-0018.
+
 Library → Playlists now shows each playlist's song count. Dynamic playlists, whose
 stored `entryCount` is always zero, read a bounded evaluated count instead of a
 placeholder label.
@@ -1508,7 +1512,108 @@ BUILD SUCCESSFUL in 1m 54s
 | Check | Status |
 |---|---|
 | Live 1.17.0 server qualification | **NOT RUN** — no live 1.17.0 deployment was available; evidence is committed-contract plus JVM/MockWebServer only |
-| Phone/emulator instrumentation | **NOT RUN** — the debug instrumentation APK compiles but `connectedDebugAndroidTest` was not executed; the optional workflow remains `workflow_dispatch` |
+| Phone/emulator instrumentation | **NOT RUN at that time** — the debug instrumentation APK compiled but `connectedDebugAndroidTest` was not executed for the 1.17.0 refresh; later physical-device instrumentation is recorded in §32. |
 | Android Auto DHU and physical vehicle | **NOT RUN** — prior DHU evidence is unchanged; no vehicle was available |
 | Signed release installation | **NOT RUN** — local release APK is unsigned without signing environment variables |
 | Server cargo/prechecks at the 1.17.0 tag | **NOT RE-RUN** — the tag's committed contract and recorded release evidence were used as the reference; the Android client was not newly qualified against a running server |
+
+## 32. Listener-state, paged Shuffle Mix, presence and contract-candidate work — 2026-12-22
+
+This change implements the approved follow-up from the 2026-12-22 review: remove
+per-row dynamic-playlist count evaluations, make listener overrides account/load
+safe, continue Shuffle Mix beyond its first 100 Tracks, and make Admin Now Playing
+show scrobble-threshold progress from explicit presence without changing the
+terminal-play contract. The server and Admin UI side was implemented in the sibling
+`melodee` checkout; the Android client consumes it only when the capabilities are
+advertised.
+
+### 32.1 Contract and server capability
+
+| Item | Result |
+|---|---|
+| Released baseline | OpenAPI 1.17.0 from tag `v1.17.0` at `4e6ed95`; 267 paths / 328 operations / 444 schemas; SHA-256 `62b9fa6e…`. |
+| Current unreleased candidate | Local server worktree on `sph.2026-12-22.01`, base commit `1a584c9`, with uncommitted additive changes; `info.version` remains **1.17.0**; 272 paths / 334 operations / 454 schemas; 1,020,312 bytes; SHA-256 `0ec7f49d92f2f52a4ce72ee0995c5d1d0668ce1f3fbd6003fb642387dec58d04`. Not committed, tagged or published. |
+| Delta over released 1.17.0 | +5 paths / +6 operations / +10 schemas, no removals. Four new paths are the server's unreleased MusicBrainz administration surface and are not used by Android; the Android-relevant additions are list-level dynamic counts, seeded random paging and explicit playback presence plus the Admin Now Playing threshold fields. |
+| New capability flags | `playlistListCounts`, `seededRandomPaging`, `nativePlaybackPresence`. |
+| Android-side wire use | `GET /playlists?includeDynamicCounts=true` with optional `resultCount`/`hasMoreMatches`; `GET /tracks/random?seed&cursor` with `nextCursor`; `PUT`/`DELETE /playback/presence`; stream header `X-Melodee-Presence: explicit`. |
+| Unreleased status | The Android vendored [openapi-v1.json](docs/api/openapi-v1.json) is a candidate copy, not a published contract. Its `info.version` and provenance metadata remain the 1.17.0 release-baseline values because the server release process owns version bumps. |
+
+The server work added ADR-0105 and covered the list summaries, seeded keyset
+pagination, presence occurrence/tombstone storage, stream opt-out, Admin threshold
+badges, the presence migration, OpenAPI/consumer re-vendoring and changelogs.
+
+### 32.2 Android implementation
+
+- **Playlist counts:** removed the per-row evaluation routine, its cancellation job,
+  count DTOs/API methods and revision-only cache. Playlist list rows now carry the
+  server-summary fields; unknown stays nonnumeric, confirmed zero is “No matches” and
+  more matches render `N+`. A missing dynamic-detail evaluation is an error, not
+  `0 songs`.
+- **Listener state:** one account-scoped override source for favorite/dislike display
+  and toggles; full reloads and account switches clear overrides; a tested generation
+  guard discards superseded listener reads and accepts only same-account local
+  results. A listener revision invalidates displayed counts, including on a
+  server-confirmed qualified play. Home playlist refresh is separate and count-free so
+  it cannot erase the Library chain.
+- **Shuffle Mix continuation:** a persisted `ShuffleMixState` (source, minimum rating,
+  seed, cursor) is attached to the first page and to the queue snapshot. The playback
+  service refills 100 Tracks at the 90% effective-queue point, with a 10-Track minimum
+  lookahead, single-flight/generation checks, de-duplication, bounded retry, persisted
+  cursor and source-exhaustion stop. Repeat modes that prevent an end suspend
+  refilling. The 1.17.0 one-shot path remains the fallback.
+- **Presence:** the service reports occurrence id, position, listened milliseconds and
+  playing/paused state through a serialized best-effort reporter; streams opt out of
+  server inference on capable servers; completion/skip/stop/queue/account loss clear
+  presence; the terminal play outbox is unchanged and remains the one listening fact.
+- **Tests:** added core policy and tracker tests, API/contract and repository tests,
+  listener-generation/reset tests, queue mix round-trip and media metadata tests,
+  presence reporter serialization/account-filter tests, stream opt-out tests and physical
+  instrumentation assertions for explicit presence, threshold/skip completion and service
+  mix refilling. No new Android dependencies were added.
+
+### 32.3 Automated gates
+
+Executed with `JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk`:
+
+```text
+./gradlew clean :core:test :app:testDebugUnitTest :app:lintDebug \
+  :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease \
+  --warning-mode=all --console=plain
+BUILD SUCCESSFUL in 4s
+150 actionable tasks: 63 executed, 83 from cache, 4 up-to-date
+```
+
+| Gate | Result |
+|---|---|
+| `:core:test` | **PASS** — 74 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:testDebugUnitTest` | **PASS** — 197 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:lintDebug` | **PASS** — “No issues found” (`app/build/reports/lint-results-debug.txt`) |
+| `:app:assembleDebug` / `:app:assembleRelease` | **PASS** — debug APK built; unsigned release APK produced (5,951,496 bytes) |
+| `:app:assembleDebugAndroidTest` | **PASS** — instrumentation APK built |
+| `:app:connectedDebugAndroidTest` | **PASS** — **30 tests, 0 failures, 0 errors, 0 skipped** on a USB-connected Samsung SM-S901U1 (Galaxy S22), Android 16; `BUILD SUCCESSFUL in 2m 26s` |
+| Physical playback smoke | **PASS** — `LivePlaybackSmokeTest`: the signed stream/queue path and explicit presence PUT; the new shuffle test set a one-item queue with a synthetic mix descriptor and observed the service append the next page from `GET /api/v1/tracks/random` |
+| Physical presence lifecycle | **PASS** — `PresenceLifecycleTest`: fixture policy 1,000 ms/1%; service sent a threshold presence PUT with `playedMs >= 1000`, then after a skip sent a presence DELETE and a terminal `POST /api/v1/plays` |
+| Compiler/Gradle warnings | None reported in the final `--warning-mode=all` run |
+
+Server-side evidence from the sibling work (not an Android claim):
+
+| Check | Result |
+|---|---|
+| `cargo nextest run --lib` | **PASS** — 379 passed (server agent run; no library code changed by the final Android-side integration adjustment) |
+| `cargo nextest run --test api_v1 --test dynamic_playlists` | **PASS** — 159 passed (server agent run before the final fail-open summary adjustment) |
+| Final fail-open summary adjustment | The Android integration made optional playlist summaries omit counts on timeout/actor failure instead of failing the list. `cargo fmt --all`, `cargo clippy --all-targets --all-features -- -D warnings` and the targeted disposable-DB test `playlist_list_dynamic_counts_are_opt_in_bounded_and_sessionless` all **PASS** afterward. |
+| `cargo clippy --all-targets --all-features -- -D warnings` and `cargo fmt --all -- --check` | **PASS** (after fixes) |
+| Admin UI `npm run gate` | **PASS** — format, lint (0 errors), typecheck, contract/version/secrets/licenses/deps checks, 309 tests, production build |
+| `contract_api` | **PARTIAL** — 7/8; an existing MusicBrainz admin route-scope/inventory mismatch remains outside this change |
+| Full server aggregate gate / website precheck | **NOT RUN / BLOCKED** — the final root aggregate was not run; the website check is environment-blocked by the installed npm version; the release-version check intentionally still pins the tagged v1.17.0 digest because no release bump was authorized |
+
+### 32.4 Not run / limits
+
+| Check | Status |
+|---|---|
+| Live server qualification of the new capabilities | **NOT RUN** — no running server with the unreleased candidate was contacted; evidence is deterministic server/Android tests plus MockWebServer. |
+| Live 1,200-Track Shuffle Mix | **NOT RUN** — the 90% refill policy, page/cursor mapping, source exhaustion and queue persistence are unit-tested, and the physical fixture test exercises a service refill; the full live queue crawl was not performed. |
+| Instrumentation against a real candidate server | **NOT RUN** — the 30-test physical suite uses the deterministic `MockMelodeeServer` fixture, not the user's live server or the unreleased candidate deployment. |
+| Admin Now Playing on a live server | **NOT RUN** — server/Admin unit and component tests cover the threshold fields; no live UI/browser qualification was performed. |
+| Android Auto DHU and physical vehicle | **NOT RUN** — no vehicle/DHU run for this change. |
+| Signed release installation | **NOT RUN** — local release output is unsigned without signing environment variables. |

@@ -11,6 +11,13 @@ This repository is an authenticated native Android client for **Melodee**. Its A
 
 The full production architecture below is a target specification. A Kotlin policy or coordinator with unit tests is not equivalent to an integrated, qualified streaming subsystem. As of 2026-12-22 the client targets the released additive native API v1 contract: the vendored **1.17.0** artifact from Melodee tag `v1.17.0` (`4e6ed95`), with the prior local 1.9.0 worktree artifact and 1.6.0 / 1.3.0 baselines retained in the contract history. Device-authorization sign-in, cursor catalog/search, direct authenticated streaming with per-connection credentials, account-scoped queue persistence, a shared bounded audio cache, the prefetch executor, idempotent play reporting and Android Auto browsing/search are implemented and tested against deterministic fixtures. The 2026-12-13 listener/UX review added the listener index, track/release display context, configurable shuffle mix, favorite releases, pinned albums, long-press Track actions, self-avatar plumbing, About versions and dynamic counts; it was exercised on a physical Galaxy S22 against a live 1.8.0 account. The 2026-12-22 API refresh adds complete search totals, Artist/Release sorting, Release count/runtime metadata and primary-artwork awareness; those additions are unit/MockWebServer tested and await live 1.17.0 qualification. The earlier 1.9.0 avatar, community-rated mix and release/artist dislike filters also await an authorized deployment. Real range/validator faults, DHU/physical-vehicle testing, a multi-hour soak and endurance remain outstanding. The implementation status table is maintained in [IMPLEMENTATION.md](IMPLEMENTATION.md); measured results belong in [VALIDATION.md](VALIDATION.md).
 
+A further approved 2026-12-22 change adds an **unreleased** additive native surface
+behind capability flags: list-level dynamic playlist counts, seeded cursor paging for
+Shuffle Mix, and explicit playback presence with Admin Now Playing threshold
+visibility. The client implements those flows with its 1.17.0 fallbacks retained; the
+server contract that carries them is not yet published or tagged. The decision and its
+qualification boundary are in [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md).
+
 ## 2. Build and project identity
 
 | Item | Starter selection |

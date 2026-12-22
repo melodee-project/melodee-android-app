@@ -19,6 +19,7 @@ import org.melodee.android.live.data.LiveQueueStore
 import org.melodee.android.live.prefetch.Media3TrackDownloader
 import org.melodee.android.live.prefetch.PrefetchExecutor
 import org.melodee.android.live.report.PlayReporter
+import org.melodee.android.live.report.PlaybackPresenceReporter
 import org.melodee.core.cache.PrefetchPolicy
 
 /**
@@ -46,6 +47,18 @@ class MelodeeContainer(private val app: MelodeeApplication) {
     /** App-facing server/API versions, read from the authenticated capabilities call. */
     val serverInfo = mutableServerInfo.asStateFlow()
 
+    private val mutableListenerStateRevision = MutableStateFlow(0L)
+    /**
+     * Monotonic signal for listener-state changes that can alter dynamic playlist
+     * membership: local favorite/dislike/rating/pin mutations and server-confirmed
+     * qualified plays. Count-bearing playlist rows must never outlive this signal.
+     */
+    val listenerStateRevision = mutableListenerStateRevision.asStateFlow()
+
+    fun noteListenerStateChanged() {
+        mutableListenerStateRevision.value += 1
+    }
+
     val session: LiveSessionManager = LiveSessionManager(
         api = api,
         store = sessionStore,
@@ -66,7 +79,13 @@ class MelodeeContainer(private val app: MelodeeApplication) {
     val preferences get() = app.preferences
 
     val audioCache: AudioCache by lazy {
-        AudioCache(app, session, api, allowInsecureLoopback = BuildConfig.DEBUG)
+        AudioCache(
+            app,
+            session,
+            api,
+            allowInsecureLoopback = BuildConfig.DEBUG,
+            supportsExplicitPresence = { mutableServerInfo.value.nativePlaybackPresence },
+        )
     }
 
     val queueStore: LiveQueueStore by lazy { LiveQueueStore(app.database.queueSnapshotDao()) }
@@ -81,7 +100,22 @@ class MelodeeContainer(private val app: MelodeeApplication) {
         )
     }
     val playReporter: PlayReporter by lazy {
-        PlayReporter(app.database.pendingPlayDao(), session, api, appScope)
+        PlayReporter(
+            app.database.pendingPlayDao(),
+            session,
+            api,
+            appScope,
+            onQualifiedPlay = { noteListenerStateChanged() },
+        )
+    }
+
+    val playbackPresenceReporter: PlaybackPresenceReporter by lazy {
+        PlaybackPresenceReporter(
+            api = api,
+            session = session,
+            scope = appScope,
+            enabled = { mutableServerInfo.value.nativePlaybackPresence },
+        )
     }
 
     init {
@@ -113,6 +147,9 @@ class MelodeeContainer(private val app: MelodeeApplication) {
                     favoritesReleases = snapshot.favoritesReleases,
                     accountAvatar = snapshot.accountAvatar,
                     dynamicPlaylists = snapshot.dynamicPlaylists,
+                    playlistListCounts = snapshot.playlistListCounts,
+                    seededRandomPaging = snapshot.seededRandomPaging,
+                    nativePlaybackPresence = snapshot.nativePlaybackPresence,
                 )
             }
         }

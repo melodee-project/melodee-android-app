@@ -245,6 +245,27 @@ device credential must not satisfy recent authentication); and public-profile br
 (`/public/profiles/...`), a separate social product surface. These exclusions do not
 reduce what the client can read for the signed-in account.
 
+## 8.3 Unreleased additive playback and list capabilities
+
+The following are additive to 1.17.0 in the unreleased Melodee server tree and carry
+no API version bump yet. The Android client uses them only when the corresponding
+`/api/v1/capabilities` flag is true; the 1.17.0 fallbacks remain.
+
+| Area | Addition | Client rule |
+|---|---|---|
+| Dynamic list counts | `GET /api/v1/playlists` accepts `includeDynamicCounts=true`; Playlist rows may carry optional `resultCount` and `hasMoreMatches`. Capability: `playlistListCounts`. | Request counts only for the Library Playlists chain. Missing remains unknown and must not render as zero; a confirmed zero is “No matches”. The client makes no per-row `/evaluations` calls. |
+| Seeded mix paging | `GET /api/v1/tracks/random` accepts optional `seed` and `cursor` and returns `nextCursor` for the stable sequence. Capability: `seededRandomPaging`. | The first page is 100 Tracks; the playback service requests the next page when 90% of the effective queue is consumed and appends it while the source continues. `nextCursor` is opaque, not a UUID. |
+| Explicit presence | `PUT /api/v1/playback/presence` with JSON `{trackId, playbackId, positionMs, playedMs, state}` and `DELETE /api/v1/playback/presence?trackId=…&playbackId=…`; both return 204. Capability: `nativePlaybackPresence`. | Presence is operational state, tagged by occurrence and never queued as a play. The terminal `POST /api/v1/plays` remains the only listening fact. |
+| Presence-aware streaming | Documented `X-Melodee-Presence: explicit` request header on the stream route. | Sent only when `nativePlaybackPresence` is advertised, so prefetch and cache requests cannot overwrite Admin Now Playing. |
+| Admin progress | `GET /api/v1/admin/now-playing` exposes optional `playedMs` and `scrobbleThresholdReached`. | Server-computed for the Admin UI; the Android client does not consume this administrative response. |
+
+The capability flags are `playlistListCounts`, `seededRandomPaging` and
+`nativePlaybackPresence`. A server that does not advertise them keeps the descriptive
+playlist label, the finite one-shot mix and stream-inferred presence. The candidate also
+documents `PageTrack.nextCursor` as an opaque string rather than a UUID format, because a
+seeded continuation is account/seed/filter-bound; the Android client already treats every
+cursor as opaque.
+
 ## 9. Unsupported controls
 
 Artist, Release and Track detail responses embed the authenticated caller's
@@ -268,6 +289,9 @@ See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
   sort, release runtime/count and the primary-artwork flag are implemented and
   unit/MockWebServer tested; a live 1.17.0 deployment still requires authorized
   qualification.
+- The paged Shuffle Mix, list-level counts and explicit presence are implemented and
+  unit/MockWebServer tested against the additive unreleased contract; they are not
+  qualified against a running server, the 1200-Track live library, a phone or a vehicle.
 - No four-hour live soak, no Android Auto Desktop Head Unit run, no physical vehicle run.
 - No live refresh rotation (the Android credential cannot rotate), no dead-zone endurance,
   no disk-full or large-lossless measurement.

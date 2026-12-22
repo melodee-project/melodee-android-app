@@ -83,7 +83,11 @@ interface MusicCatalog : VoiceCatalog {
     /** Verified factual relationships for an artist; empty on pre-1.6.0 servers. */
     suspend fun artistRelationships(artistId: String): List<ArtistRelationship>
 
-    override suspend fun playlists(cursor: String?, limit: Int): Page<Playlist>
+    override suspend fun playlists(
+        cursor: String?,
+        limit: Int,
+        includeDynamicCounts: Boolean,
+    ): Page<Playlist>
     suspend fun playlist(id: String): Playlist?
 
     /** Append one track occurrence; returns the playlist's new revision. */
@@ -103,17 +107,6 @@ interface MusicCatalog : VoiceCatalog {
     ): org.melodee.android.model.PlaylistTracksPage =
         org.melodee.android.model.PlaylistTracksPage(playlistTracks(id), false)
 
-    /**
-     * Bounded evaluated result count for one dynamic playlist revision.
-     *
-     * Returns null when the server does not expose the evaluation surface; callers
-     * then keep the non-numeric dynamic label instead of inventing a count.
-     */
-    suspend fun dynamicPlaylistCount(
-        playlistId: String,
-        revision: Long,
-    ): org.melodee.android.model.PlaylistCount? = null
-
     suspend fun tracks(cursor: String? = null, limit: Int = DEFAULT_LIMIT, query: String? = null): Page<Track>
 
     /** One-shot server-random eligible tracks for a shuffle mix. */
@@ -127,6 +120,17 @@ interface MusicCatalog : VoiceCatalog {
         excludeDislikedReleases: Boolean = true,
         excludeDislikedArtists: Boolean = true,
     ): List<Track>
+
+    /**
+     * One stable server-seeded page for a Shuffle Mix. The playback service uses
+     * this after the first page to continue a mix without changing its source.
+     */
+    suspend fun shuffleMixPage(
+        mix: org.melodee.android.model.ShuffleMix,
+        seed: String,
+        cursor: String? = null,
+        limit: Int = MAX_LIMIT,
+    ): Page<Track>
 
     /** Read-only MQL query for a rated/favorite mix when the server supports it. */
     suspend fun mqlTracks(query: String, limit: Int = MAX_LIMIT): List<Track>

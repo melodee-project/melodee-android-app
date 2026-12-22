@@ -45,7 +45,11 @@ class PlayReporterTest {
         server.shutdown()
     }
 
-    private fun reporter(scope: kotlinx.coroutines.CoroutineScope, signedIn: Boolean = true): PlayReporter {
+    private fun reporter(
+        scope: kotlinx.coroutines.CoroutineScope,
+        signedIn: Boolean = true,
+        onQualifiedPlay: () -> Unit = {},
+    ): PlayReporter {
         val origin = OriginPolicy.normalize(server.url("/").toString(), allowInsecureLoopback = true).getOrThrow()
         val store = MemorySessionStore(
             if (signedIn) {
@@ -70,7 +74,14 @@ class PlayReporterTest {
             nowMillis = { 1_000L },
             sleep = { },
         )
-        return PlayReporter(dao, session, api, scope, now = { nowMillis })
+        return PlayReporter(
+            dao,
+            session,
+            api,
+            scope,
+            now = { nowMillis },
+            onQualifiedPlay = onQualifiedPlay,
+        )
     }
 
     private fun play(id: String = "event-1") = PendingPlay(
@@ -94,6 +105,19 @@ class PlayReporterTest {
         val request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!
         assertEquals("/api/v1/plays", request.path)
         assertTrue(request.body.readUtf8().contains("\"eventId\":\"event-1\""))
+    }
+
+    @Test fun `a qualified server decision invalidates listener-derived views`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(201)
+                .setBody("""{"eventId":"event-1","qualification":"qualified","recorded":true}"""),
+        )
+        var qualified = 0
+        val reporter = reporter(this) { qualified += 1 }
+        reporter.enqueue(AccountScope(server.url("/").toString().trimEnd('/'), "account-1"), play())
+
+        assertEquals(1, reporter.flush())
+        assertEquals(1, qualified)
     }
 
     @Test fun `a transient failure keeps the event for a later idempotent retry`() = runTest {

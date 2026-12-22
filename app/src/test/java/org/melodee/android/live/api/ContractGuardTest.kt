@@ -31,6 +31,8 @@ class ContractGuardTest {
         "api/v1/user/last-played",
         "song/stream/",
         "refresh-token",
+        "playlist-evaluations",
+        "/evaluations",
     )
 
     /** Paths the migrated client must use instead. */
@@ -60,6 +62,7 @@ class ContractGuardTest {
         "api/v1/user-state/export",
         "api/v1/playlists",
         "api/v1/plays",
+        "api/v1/playback/presence",
         "api/v1/artworks",
     )
 
@@ -82,6 +85,21 @@ class ContractGuardTest {
         val combined = runtimeSources().joinToString("\n") { it.readText() }
         requiredPaths.forEach { required ->
             assertTrue("Migrated client is missing $required", combined.contains(required))
+        }
+    }
+
+    @Test
+    fun `the vendored contract carries the capability-gated playback additions`() {
+        val contract = projectRoot().resolve("docs/api/openapi-v1.json").readText()
+        listOf(
+            "/api/v1/playback/presence",
+            "includeDynamicCounts",
+            "seededRandomPaging",
+            "nativePlaybackPresence",
+            "scrobbleThresholdReached",
+            "X-Melodee-Presence",
+        ).forEach { marker ->
+            assertTrue("Vendored contract is missing $marker", contract.contains(marker))
         }
     }
 

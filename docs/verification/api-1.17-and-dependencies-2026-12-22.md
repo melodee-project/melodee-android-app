@@ -119,7 +119,7 @@ build-policy decision.
 | Check | Status |
 |---|---|
 | Live 1.17.0 server qualification | **NOT RUN** — no live 1.17.0 deployment was available |
-| Phone/emulator instrumentation | **NOT RUN** — the clean gate did not run `connectedDebugAndroidTest`; the optional workflow remains `workflow_dispatch` |
+| Phone/emulator instrumentation | **NOT RUN at that time** — the clean gate did not run `connectedDebugAndroidTest`; later physical-device instrumentation is recorded in [playback-correctness-2026-12-22.md](playback-correctness-2026-12-22.md) and `VALIDATION.md` §32. |
 | Android Auto DHU / physical vehicle | **NOT RUN** — prior DHU evidence is unchanged and no vehicle was available |
 | Signed release installation | **NOT RUN** — local release APK is unsigned unless signing environment variables are provided |
 | Server cargo/prechecks for the 1.17.0 tag | **NOT RE-RUN** — the tag's committed contract and its recorded release evidence are the reference; the Android client was not newly qualified against a running server |

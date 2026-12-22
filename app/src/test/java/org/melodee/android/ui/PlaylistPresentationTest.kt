@@ -6,7 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Playlist
-import org.melodee.android.model.PlaylistCount
 import org.melodee.android.model.addablePlaylists
 import org.melodee.android.model.homePlaylists
 import org.melodee.android.model.isDynamicPlaylist
@@ -38,41 +37,32 @@ class PlaylistPresentationTest {
     }
 
     @Test
-    fun `dynamic playlists show the bounded evaluated count for their revision`() {
+    fun `dynamic list rows use only an explicit server count`() {
         val dynamic = playlist(kind = "dynamic", entryCount = 0, revision = 4)
 
         assertEquals(
             "25 songs",
-            playlistSubtitle(
-                dynamic,
-                preferDescription = false,
-                count = PlaylistCount(revision = 4, count = 25),
-            ),
+            playlistSubtitle(dynamic.copy(resultCount = 25), preferDescription = false),
         )
         assertEquals(
             "25+ songs",
             playlistSubtitle(
-                dynamic,
+                dynamic.copy(resultCount = 25, hasMoreMatches = true),
                 preferDescription = false,
-                count = PlaylistCount(revision = 4, count = 25, hasMoreMatches = true),
             ),
         )
         assertEquals(
             "1 song",
-            playlistSubtitle(
-                dynamic,
-                preferDescription = false,
-                count = PlaylistCount(revision = 4, count = 1),
-            ),
+            playlistSubtitle(dynamic.copy(resultCount = 1), preferDescription = false),
         )
-        // A count from an older revision must not label the current definition.
+        assertEquals(
+            "No matches",
+            playlistSubtitle(dynamic.copy(resultCount = 0), preferDescription = false),
+        )
+        // No count on the row is unknown, never zero.
         assertEquals(
             "Dynamic playlist",
-            playlistSubtitle(
-                dynamic,
-                preferDescription = false,
-                count = PlaylistCount(revision = 3, count = 25),
-            ),
+            playlistSubtitle(dynamic, preferDescription = false),
         )
     }
 

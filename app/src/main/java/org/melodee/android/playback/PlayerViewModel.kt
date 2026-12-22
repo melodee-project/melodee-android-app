@@ -39,10 +39,10 @@ import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.disallows
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
-import org.melodee.android.model.PlaylistCount
 import org.melodee.android.model.QueueContext
 import org.melodee.android.model.SearchPolicy
 import org.melodee.android.model.SearchResults
+import org.melodee.android.model.ShuffleMixState
 import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
 import org.melodee.android.model.isDynamicPlaylist
@@ -86,11 +86,6 @@ data class LibraryUiState(
     val albumSort: AlbumSort = AlbumSort.LIBRARY_ORDER,
     val artistSort: ArtistSort = ArtistSort.LIBRARY_ORDER,
     val playlists: CursorPageState<Playlist> = CursorPageState(),
-    /**
-     * Bounded evaluated song counts for dynamic playlists, keyed by playlist id and
-     * bound to the revision evaluated. Static playlists keep their stored entry count.
-     */
-    val playlistCounts: Map<String, PlaylistCount> = emptyMap(),
     val tracks: CursorPageState<Track> = CursorPageState(),
     val favorites: CursorPageState<Track> = CursorPageState(),
     /**
@@ -238,12 +233,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val container = app.container
     private var activeCatalog: MusicCatalog = container.liveCatalog
     private val trackRatingOverrides = mutableMapOf<String, Int>()
-    private val favoriteOverrides = mutableMapOf<String, Boolean>()
-    private val dislikedOverrides = mutableMapOf<String, Boolean>()
     private val pinnedOverrides = mutableMapOf<String, Boolean>()
     private val listenerStateLoaded = mutableSetOf<String>()
     private val contextRequests = mutableSetOf<String>()
     private val contextSemaphore = Semaphore(4)
+
+    private val listenerGeneration = ListenerRequestGeneration()
+
+    /** Whether the current playlist cursor chain is allowed to request list counts. */
+    private var playlistIncludeDynamicCounts = false
 
     val settings = app.preferences.settings.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings(),
@@ -260,7 +258,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var selectionJob: Job? = null
     private var signInJob: Job? = null
     private var playlistRefreshJob: Job? = null
-    private var playlistCountsJob: Job? = null
+    private var homePlaylistRefreshJob: Job? = null
+    private var homePlaylistRefreshGeneration = 0L
     private var albumSortJob: Job? = null
     private var artistSortJob: Job? = null
     private var favoriteReleasesJob: Job? = null
@@ -293,7 +292,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         ).asCursorPage()
     }
     private val playlistPager = CursorPager<Playlist> { cursor ->
-        activeCatalog.playlists(cursor, PAGE_SIZE).asCursorPage()
+        playlistPage(cursor, playlistIncludeDynamicCounts).asCursorPage()
     }
     private val trackPager = CursorPager<Track> { cursor ->
         activeCatalog.tracks(cursor, PAGE_SIZE).asCursorPage()
@@ -333,20 +332,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }, ContextCompat.getMainExecutor(app))
         viewModelScope.launch {
             container.accountFlow.distinctUntilChanged().collect {
+                listenerGeneration.accountChanged()
                 trackRatingOverrides.clear()
-                favoriteOverrides.clear()
-                dislikedOverrides.clear()
                 pinnedOverrides.clear()
                 listenerStateLoaded.clear()
                 contextRequests.clear()
-                mutableLibrary.value = mutableLibrary.value.copy(trackContexts = emptyMap())
+                mutableLibrary.value = mutableLibrary.value
+                    .withClearedTrackOverrides()
+                    .copy(trackContexts = emptyMap())
                 reloadLibrary()
             }
         }
         viewModelScope.launch {
             container.serverInfo.collect { info ->
                 mutableLibrary.value = mutableLibrary.value.copy(serverInfo = info)
-                loadDynamicPlaylistCounts()
+            }
+        }
+        viewModelScope.launch {
+            container.listenerStateRevision.collect {
+                mutableLibrary.value = mutableLibrary.value.invalidateDynamicPlaylistCounts()
             }
         }
         viewModelScope.launch {
@@ -374,30 +378,48 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun <T> Page<T>.asCursorPage(): CursorPage<T> = CursorPage(items, nextCursor)
 
+    /**
+     * One playlist page. List counts are a point-in-time server summary; if the
+     * listener state changed while the request was in flight, discard those counts
+     * rather than displaying a value that is already known to be stale.
+     */
+    private suspend fun playlistPage(cursor: String?, includeCounts: Boolean): Page<Playlist> {
+        val listenerRevision = container.listenerStateRevision.value
+        val requestCounts = includeCounts && mutableLibrary.value.serverInfo.playlistListCounts
+        val page = activeCatalog.playlists(cursor, PAGE_SIZE, requestCounts)
+        if (container.listenerStateRevision.value == listenerRevision) return page
+        return page.copy(items = page.items.map(Playlist::withoutDynamicCount))
+    }
+
     private suspend fun currentArtistReleases(cursor: String?): Page<Album> {
         val artist = mutableLibrary.value.selectedArtist ?: return Page.empty()
         return activeCatalog.artistReleases(artist.id, cursor, PAGE_SIZE)
     }
 
     private fun reloadLibrary() {
+        listenerGeneration.libraryReloaded()
         libraryJob?.cancel()
         statsJob?.cancel()
         playlistRefreshJob?.cancel()
-        playlistCountsJob?.cancel()
+        homePlaylistRefreshJob?.cancel()
+        homePlaylistRefreshGeneration += 1
         albumSortJob?.cancel()
         artistSortJob?.cancel()
         statsGeneration++
+        playlistIncludeDynamicCounts = false
+        listenerStateLoaded.clear()
+        trackRatingOverrides.clear()
+        pinnedOverrides.clear()
         val playlistGeneration = playlistRefreshes.next()
         playlistPager.begin(playlistGeneration)
         libraryJob = viewModelScope.launch {
-            mutableLibrary.value = mutableLibrary.value.copy(
+            mutableLibrary.value = mutableLibrary.value.withClearedTrackOverrides().copy(
                 loading = true, error = null, avatar = null, selectedAlbum = null, selectedPlaylist = null,
                 selectedArtist = null, selectedArtistRelationships = emptyList(),
                 selectedPlaylistTracks = emptyList(),
                 selectionLoading = false, selectionError = null,
                 stats = null, statsLoading = true, statsError = null,
                 listenerIndex = org.melodee.android.model.ListenerIndex(),
-                playlistCounts = emptyMap(),
                 favoriteReleases = emptyList(), favoriteReleasesLoading = false,
                 favoriteReleasesError = null,
                 pinnedAlbums = emptyList(), pinnedAlbumsLoading = false,
@@ -462,23 +484,49 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * plus cancellation means only the newest request may update state; a failure
      * keeps the previous playlist rows visible and reports the error.
      */
-    fun refreshPlaylists() {
+    fun refreshPlaylists(includeDynamicCounts: Boolean = false) {
         if (!mutableLibrary.value.signedIn) return
         val generation = playlistRefreshes.next()
         playlistRefreshJob?.cancel()
         playlistPager.begin(generation)
+        playlistIncludeDynamicCounts = includeDynamicCounts
         mutableLibrary.value = mutableLibrary.value.playlistRefreshStarted(generation)
-        playlistRefreshJob = viewModelScope.launch { loadPlaylistsPage(generation) }
+        playlistRefreshJob = viewModelScope.launch {
+            loadPlaylistsPage(generation, includeDynamicCounts)
+        }
     }
 
-    private suspend fun loadPlaylistsPage(generation: Long) {
+    /**
+     * Refresh Home's playlist strip without requesting counts or replacing the
+     * count-bearing Library → Playlists chain.
+     */
+    fun refreshHomePlaylists() {
+        if (!mutableLibrary.value.signedIn) return
+        val generation = ++homePlaylistRefreshGeneration
+        homePlaylistRefreshJob?.cancel()
+        homePlaylistRefreshJob = viewModelScope.launch {
+            try {
+                val page = activeCatalog.playlists(null, PAGE_SIZE, includeDynamicCounts = false)
+                if (generation != homePlaylistRefreshGeneration) return@launch
+                mutableLibrary.value = mutableLibrary.value.withRefreshedHomePlaylists(page.items)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == homePlaylistRefreshGeneration) {
+                    mutableLibrary.value = mutableLibrary.value.copy(error = libraryError(error))
+                }
+            }
+        }
+    }
+
+    private suspend fun loadPlaylistsPage(generation: Long, includeDynamicCounts: Boolean = false) {
         if (!playlistRefreshes.isCurrent(generation)) return
         mutableLibrary.value = mutableLibrary.value.playlistRefreshStarted(generation)
         try {
             // Fetch directly rather than through CursorPager.first(): the pager is
             // reset for the new generation so Show more starts from this page, but a
             // direct read keeps this path independent of any other pager load.
-            val page = activeCatalog.playlists(null, PAGE_SIZE)
+            val page = playlistPage(null, includeDynamicCounts)
             if (!playlistRefreshes.isCurrent(generation)) return
             mutableLibrary.value = mutableLibrary.value.withRefreshedPlaylists(
                 generation = generation,
@@ -487,7 +535,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 nextCursor = page.nextCursor,
                 endReached = page.nextCursor == null,
             ) ?: return
-            loadDynamicPlaylistCounts()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -497,39 +544,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 activeGeneration = playlistRefreshes.current,
                 message = libraryError(error),
             ) ?: return
-        }
-    }
-
-    /**
-     * Load bounded evaluated song counts for dynamic playlists on the current page.
-     *
-     * Counts are serialized (one short-lived evaluation at a time) because the
-     * server bounds live evaluation sessions per account. A count already stored for
-     * the playlist's current revision is reused, so switching back to the Playlists
-     * tab does not re-evaluate every row. Servers without the dynamic-playlist
-     * capability keep the honest non-numeric label.
-     */
-    private fun loadDynamicPlaylistCounts() {
-        val state = mutableLibrary.value
-        if (!state.signedIn || !state.serverInfo.dynamicPlaylists) return
-        val pending = state.playlists.items
-            .filter { it.isDynamicPlaylist() && state.playlistCountFor(it) == null }
-            .distinctBy(Playlist::id)
-        if (pending.isEmpty()) return
-        playlistCountsJob?.cancel()
-        playlistCountsJob = viewModelScope.launch {
-            for (playlist in pending) {
-                val count = try {
-                    activeCatalog.dynamicPlaylistCount(playlist.id, playlist.revision)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                mutableLibrary.value = mutableLibrary.value.copy(
-                    playlistCounts = mutableLibrary.value.playlistCounts + (playlist.id to count),
-                )
-            }
         }
     }
 
@@ -840,8 +854,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!playlistRefreshes.isCurrent(generation)) return
         more(playlistPager, mutableLibrary.value.playlists, {
             mutableLibrary.value = mutableLibrary.value.copy(playlists = it)
-        }, Playlist::id, isCurrent = { playlistRefreshes.isCurrent(generation) },
-            onLoaded = ::loadDynamicPlaylistCounts)
+        }, Playlist::id, isCurrent = { playlistRefreshes.isCurrent(generation) })
     }
 
     fun loadMoreTracks() = more(trackPager, mutableLibrary.value.tracks, {
@@ -863,10 +876,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun update() {
         val player = controller ?: return
         val catalog = activeCatalog
+        val library = mutableLibrary.value
         fun withListenerState(track: Track): Track = track.copy(
             rating = trackRatingOverrides[track.id] ?: track.rating,
-            favorite = favoriteOverrides[track.id] ?: track.favorite,
-            disliked = dislikedOverrides[track.id] ?: track.disliked,
+            favorite = library.trackFavoriteOverrides[track.id] ?: track.favorite,
+            disliked = library.trackDislikeOverrides[track.id] ?: track.disliked,
             pinned = pinnedOverrides[track.id] ?: track.pinned,
         )
         val current = player.currentMediaItem?.let(catalog::trackFromMediaItem)?.let(::withListenerState)
@@ -901,6 +915,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         index: Int = 0,
         context: QueueContext = QueueContext.MANUAL,
         contextId: String? = null,
+        mix: ShuffleMixState? = null,
     ) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
@@ -920,6 +935,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             val items = activeCatalog.mediaItemsFor(playable)
                 .map { LiveMediaItems.withQueueContext(it, context, contextId) }
+                .map { item -> mix?.let { LiveMediaItems.withShuffleMix(item, it) } ?: item }
             if (items.isEmpty()) {
                 mutableState.value = mutableState.value.copy(error = "That music is no longer available.")
                 return@launch
@@ -996,37 +1012,55 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ) = viewModelScope.launch {
         val server = mutableLibrary.value.serverInfo
         val source = mix.source
+        if (source == org.melodee.android.model.ShuffleSource.COMMUNITY_RATED &&
+            (!server.mixFilters || !server.communityRatings)
+        ) {
+            mutableState.value = mutableState.value.copy(
+                error = "Community-rated mixes aren't available on this server yet.",
+            )
+            return@launch
+        }
+        // A paged mix is a stable seeded sequence owned by the server. The first
+        // page is still started through the normal controller call; only the
+        // playback service may append later pages.
+        val paged = server.seededRandomPaging && server.mixFilters
+        var continuation: ShuffleMixState? = null
         val tracks = try {
-            when (source) {
-                org.melodee.android.model.ShuffleSource.EVERYTHING ->
-                    activeCatalog.randomTracks(
-                        limit = 50,
-                        excludeDisliked = true,
-                        // Older servers ignore only the track flag; the client
-                        // filter below still removes known disliked contexts.
-                        excludeDislikedReleases = server.mixFilters,
-                        excludeDislikedArtists = server.mixFilters,
-                    )
-                org.melodee.android.model.ShuffleSource.FAVORITES ->
-                    activeCatalog.favorites(null, 100).items
-                org.melodee.android.model.ShuffleSource.MY_RATED ->
-                    activeCatalog.mqlTracks("preference.rating >= ${mix.minRating}", 100)
-                org.melodee.android.model.ShuffleSource.COMMUNITY_RATED -> {
-                    if (!server.mixFilters || !server.communityRatings) {
-                        mutableState.value = mutableState.value.copy(
-                            error = "Community-rated mixes aren't available on this server yet.",
+            if (paged) {
+                val seed = java.util.UUID.randomUUID().toString()
+                val page = activeCatalog.shuffleMixPage(mix, seed, null, 100)
+                continuation = ShuffleMixState(
+                    source = source,
+                    minRating = mix.minRating,
+                    seed = seed,
+                    nextCursor = page.nextCursor,
+                )
+                page.items
+            } else {
+                when (source) {
+                    org.melodee.android.model.ShuffleSource.EVERYTHING ->
+                        activeCatalog.randomTracks(
+                            limit = 50,
+                            excludeDisliked = true,
+                            // Older servers ignore only the track flag; the client
+                            // filter below still removes known disliked contexts.
+                            excludeDislikedReleases = server.mixFilters,
+                            excludeDislikedArtists = server.mixFilters,
                         )
-                        return@launch
-                    }
-                    activeCatalog.randomTracks(
-                        limit = 50,
-                        minRating = mix.minRating,
-                        ratingSource = "community",
-                        minCommunityRatingCount = 1,
-                        excludeDisliked = true,
-                        excludeDislikedReleases = true,
-                        excludeDislikedArtists = true,
-                    )
+                    org.melodee.android.model.ShuffleSource.FAVORITES ->
+                        activeCatalog.favorites(null, 100).items
+                    org.melodee.android.model.ShuffleSource.MY_RATED ->
+                        activeCatalog.mqlTracks("preference.rating >= ${mix.minRating}", 100)
+                    org.melodee.android.model.ShuffleSource.COMMUNITY_RATED ->
+                        activeCatalog.randomTracks(
+                            limit = 50,
+                            minRating = mix.minRating,
+                            ratingSource = "community",
+                            minCommunityRatingCount = 1,
+                            excludeDisliked = true,
+                            excludeDislikedReleases = true,
+                            excludeDislikedArtists = true,
+                        )
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1047,14 +1081,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val eligible = tracks
             .distinctBy(Track::id)
             .filterNot { index.disallows(it) }
-            .shuffled()
+            .let { if (paged) it else it.shuffled() }
         if (eligible.isEmpty()) {
             mutableState.value = mutableState.value.copy(
                 error = "No songs match this shuffle mix yet.",
             )
             return@launch
         }
-        play(eligible, 0, QueueContext.RADIO, "shuffle")
+        play(eligible, 0, QueueContext.RADIO, "shuffle", continuation)
     }
 
     fun togglePlay() {
@@ -1090,13 +1124,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             ?: mutableState.value.current?.takeIf { it.id == trackId }
 
     fun favorite(trackId: String) {
+        val listenerToken = listenerGeneration.snapshot()
         viewModelScope.launch {
             val loaded = mutableLibrary.value
             val knownTrack = loadedTrack(trackId)
             // Match the row display semantics: any loaded source saying favorite wins,
             // and a successful session toggle outranks them all. Reading only the
             // favorites page mis-read tracks opened from another list.
-            val liked = favoriteOverrides[trackId]
+            val liked = loaded.trackFavoriteOverrides[trackId]
                 ?: (
                     loaded.favorites.items.firstOrNull { it.id == trackId }?.favorite == true ||
                         loaded.listenerIndex.trackFavorite(trackId) ||
@@ -1105,12 +1140,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val target = !liked
             runCatching { activeCatalog.setFavorite(trackId, target) }
                 .onSuccess {
+                    if (!listenerGeneration.isAccountCurrent(listenerToken)) return@onSuccess
                     // Queue metadata is a snapshot; keep the toggle authoritative and
                     // update every already-loaded view without refetching the library.
-                    favoriteOverrides[trackId] = target
                     if (knownTrack != null) {
                         mutableLibrary.value = mutableLibrary.value.withTrackFavorite(knownTrack, target)
                     }
+                    container.noteListenerStateChanged()
                     update()
                 }
                 .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
@@ -1120,12 +1156,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     /** Load the server's favourite/rating once per track, outside the 250 ms UI tick. */
     private fun ensureListenerState(trackId: String) {
         if (!listenerStateLoaded.add(trackId)) return
+        val listenerToken = listenerGeneration.snapshot()
         viewModelScope.launch {
             val state = runCatching { activeCatalog.listenerState(trackId) }.getOrNull()
+            if (!listenerGeneration.isCurrent(listenerToken)) return@launch
             if (state != null) {
                 var library = mutableLibrary.value
-                if (!favoriteOverrides.containsKey(trackId)) {
-                    favoriteOverrides[trackId] = state.favorite
+                if (!library.trackFavoriteOverrides.containsKey(trackId)) {
                     library = library.copy(
                         trackFavoriteOverrides = library.trackFavoriteOverrides +
                             (trackId to state.favorite),
@@ -1134,8 +1171,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (!trackRatingOverrides.containsKey(trackId)) {
                     trackRatingOverrides[trackId] = state.rating
                 }
-                if (!dislikedOverrides.containsKey(trackId)) {
-                    dislikedOverrides[trackId] = state.disliked
+                if (!library.trackDislikeOverrides.containsKey(trackId)) {
                     library = library.copy(
                         trackDislikeOverrides = library.trackDislikeOverrides +
                             (trackId to state.disliked),
@@ -1148,7 +1184,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 update()
             } else {
                 kotlinx.coroutines.delay(5_000)
-                listenerStateLoaded.remove(trackId)
+                if (listenerGeneration.isCurrent(listenerToken)) {
+                    listenerStateLoaded.remove(trackId)
+                }
             }
         }
     }
@@ -1319,14 +1357,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dislikeTrack(trackId: String) {
         val track = loadedTrack(trackId) ?: return
+        val listenerToken = listenerGeneration.snapshot()
         viewModelScope.launch {
-            val disliked = dislikedOverrides[trackId]
+            val disliked = mutableLibrary.value.trackDislikeOverrides[trackId]
                 ?: (track.disliked || mutableLibrary.value.listenerIndex.trackDisliked(trackId))
             val target = !disliked
             runCatching { activeCatalog.setTrackDislike(trackId, target) }
                 .onSuccess {
-                    dislikedOverrides[trackId] = target
+                    if (!listenerGeneration.isAccountCurrent(listenerToken)) return@onSuccess
                     mutableLibrary.value = mutableLibrary.value.withTrackDislike(track, target)
+                    container.noteListenerStateChanged()
                     update()
                 }
                 .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
@@ -1335,11 +1375,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pinTrack(trackId: String) {
         val track = mutableState.value.current?.takeIf { it.id == trackId } ?: return
+        val listenerToken = listenerGeneration.snapshot()
         viewModelScope.launch {
             val target = !track.pinned
             runCatching { activeCatalog.setTrackPin(trackId, target) }
                 .onSuccess {
+                    if (!listenerGeneration.isAccountCurrent(listenerToken)) return@onSuccess
                     pinnedOverrides[trackId] = target
+                    container.noteListenerStateChanged()
                     update()
                 }
                 .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }
@@ -1362,11 +1405,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun rateTrack(trackId: String, rating: Int) {
         if (rating !in 0..5) return
+        val listenerToken = listenerGeneration.snapshot()
         viewModelScope.launch {
             runCatching { activeCatalog.setTrackRating(trackId, rating) }
                 .onSuccess {
+                    if (!listenerGeneration.isAccountCurrent(listenerToken)) return@onSuccess
                     trackRatingOverrides[trackId] = rating
                     mutableLibrary.value = mutableLibrary.value.withTrackRating(trackId, rating)
+                    container.noteListenerStateChanged()
                     update()
                 }
                 .onFailure { mutableState.value = mutableState.value.copy(error = libraryError(it)) }

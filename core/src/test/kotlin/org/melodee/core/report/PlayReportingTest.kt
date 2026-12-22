@@ -52,6 +52,18 @@ class PlayReportingTest {
     }
 
     @Test
+    fun `tracker exposes threshold crossing for presence only`() {
+        val tracker = PlaySessionTracker(policy)
+        tracker.start("track-1", durationMs = 200_000, nowMillis = 0)
+        tracker.tick(positionMs = 29_000, isPlaying = true, nowMillis = 29_000)
+        assertFalse(tracker.hasReachedThreshold())
+        tracker.tick(positionMs = 100_000, isPlaying = true, nowMillis = 100_000)
+        assertTrue(tracker.hasReachedThreshold())
+        tracker.cancel()
+        assertFalse(tracker.hasReachedThreshold())
+    }
+
+    @Test
     fun `finish emits nothing below the threshold`() {
         val tracker = PlaySessionTracker(policy)
         tracker.start("track-1", durationMs = 200_000, nowMillis = 0)

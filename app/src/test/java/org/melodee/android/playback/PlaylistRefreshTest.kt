@@ -103,6 +103,41 @@ class PlaylistRefreshTest {
     }
 
     @Test
+    fun `home-only refresh cannot erase the count-bearing library chain`() {
+        val counted = playlist("dynamic-1").copy(resultCount = 25)
+        val state = LibraryUiState(
+            playlists = CursorPageState(items = listOf(counted), nextCursor = "playlist-cursor"),
+            home = HomeFeed(playlists = listOf(counted)),
+        )
+
+        val updated = state.withRefreshedHomePlaylists(listOf(playlist("fresh")))
+
+        assertEquals(listOf("dynamic-1"), updated.playlists.items.map { it.id })
+        assertEquals(25, updated.playlists.items.single().resultCount)
+        assertEquals("playlist-cursor", updated.playlists.nextCursor)
+        assertEquals(listOf("fresh"), updated.home.playlists.map { it.id })
+    }
+
+    @Test
+    fun `a listener-state change removes stale list counts instead of relabelling them`() {
+        val counted = playlist("dynamic-1").copy(resultCount = 25, hasMoreMatches = true)
+        val static = playlist("static-1").copy(kind = "static", resultCount = null)
+        val state = LibraryUiState(
+            playlists = CursorPageState(items = listOf(counted, static)),
+            home = HomeFeed(playlists = listOf(counted)),
+            selectedPlaylist = counted,
+        )
+
+        val invalidated = state.invalidateDynamicPlaylistCounts()
+
+        assertNull(invalidated.playlists.items.first().resultCount)
+        assertFalse(invalidated.playlists.items.first().hasMoreMatches)
+        assertNull(invalidated.selectedPlaylist?.resultCount)
+        assertNull(invalidated.home.playlists.single().resultCount)
+        assertEquals("static", invalidated.playlists.items.last().kind)
+    }
+
+    @Test
     fun `playback reuses only the matching open playlist evaluation`() {
         val track = track("track-1")
         val open = LibraryUiState(

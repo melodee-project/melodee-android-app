@@ -36,6 +36,7 @@ class PlayReporter(
     private val api: MelodeeApi,
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
+    private val onQualifiedPlay: () -> Unit = {},
 ) {
     /**
      * Record a locally qualified play. The row is durable before any request is made.
@@ -99,8 +100,9 @@ class PlayReporter(
                 occurredAtMillis = row.occurredAtMillis,
             )
             try {
-                session.authorized { origin, token -> api.reportPlay(origin, token, request) }
+                val response = session.authorized { origin, token -> api.reportPlay(origin, token, request) }
                 ignoreFailureSuspend { dao.delete(row.eventId) }
+                if (response.qualification == "qualified") onQualifiedPlay()
                 acknowledged++
             } catch (cancelled: CancellationException) {
                 throw cancelled

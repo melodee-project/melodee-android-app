@@ -20,7 +20,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.melodee.android.catalog.LiveMediaItems
 import org.melodee.android.live.auth.LiveLoginResult
+import org.melodee.android.model.QueueContext
+import org.melodee.android.model.ShuffleMixState
+import org.melodee.android.model.ShuffleSource
 import org.melodee.android.testing.MockMelodeeServer
 import org.melodee.android.playback.PlaybackService
 
@@ -35,6 +39,7 @@ class LivePlaybackSmokeTest {
         runBlocking { app.container.session.logout() }
         val login = runBlocking { app.container.session.signIn(server.url, onPrompt = {}) }
         assertTrue("device sign-in failed: $login", login is LiveLoginResult.Success)
+        app.container.refreshServerInfo()
     }
 
     @After fun tearDown() {
@@ -60,6 +65,9 @@ class LivePlaybackSmokeTest {
                 assertEquals(2, tracks.value!!.size)
                 assertTrue(tracks.value!!.all { it.mediaMetadata.isPlayable == true })
 
+                awaitCondition("Server capabilities did not advertise explicit presence") {
+                    app.container.serverInfo.value.nativePlaybackPresence
+                }
                 onMain {
                     browser.setMediaItems(tracks.value!!.toList(), 0, 0)
                     browser.prepare()
@@ -71,6 +79,71 @@ class LivePlaybackSmokeTest {
                 assertNull(onMain { browser.playerError })
                 assertEquals("Solar Wind", onMain { browser.mediaMetadata.title.toString() })
                 assertEquals(2, onMain { browser.mediaItemCount })
+                awaitCondition("Playback did not report explicit presence") {
+                    synchronized(server.requests) {
+                        server.requests.contains("PUT /api/v1/playback/presence")
+                    }
+                }
+            } finally {
+                onMain { browser.pause(); browser.release() }
+            }
+        }
+    }
+
+    @Test fun shuffleMixQueueRefillsFromTheService() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitCondition("Fixture server did not advertise paged Shuffle Mix") {
+                app.container.serverInfo.value.seededRandomPaging &&
+                    app.container.serverInfo.value.mixFilters
+            }
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val connection = onMain {
+                MediaBrowser.Builder(
+                    context,
+                    SessionToken(context, ComponentName(context, PlaybackService::class.java)),
+                ).buildAsync()
+            }
+            val browser = connection.get(15, TimeUnit.SECONDS)
+            try {
+                val albums = onMain {
+                    browser.getChildren("live:albums", 1, 20, null)
+                }.get(10, TimeUnit.SECONDS)
+                val tracks = onMain {
+                    browser.getChildren(albums.value!!.first().mediaId, 1, 20, null)
+                }.get(10, TimeUnit.SECONDS)
+                val mix = ShuffleMixState(
+                    source = ShuffleSource.EVERYTHING,
+                    minRating = 4,
+                    seed = "fixture-seed",
+                    nextCursor = "fixture-next-page",
+                )
+                val initial = LiveMediaItems.withShuffleMix(
+                    LiveMediaItems.withQueueContext(
+                        tracks.value!!.first(),
+                        QueueContext.RADIO,
+                        "shuffle",
+                    ),
+                    mix,
+                )
+
+                onMain {
+                    browser.setMediaItems(listOf(initial), 0, 0)
+                    browser.prepare()
+                    browser.play()
+                }
+
+                awaitCondition("The service did not refill the Shuffle Mix queue") {
+                    onMain { browser.mediaItemCount >= 2 }
+                }
+                awaitCondition("The service did not request the next mix page") {
+                    synchronized(server.requests) {
+                        server.requests.contains("GET /api/v1/tracks/random")
+                    }
+                }
+                assertEquals(
+                    "Aurora",
+                    onMain { browser.getMediaItemAt(1).mediaMetadata.title.toString() },
+                )
             } finally {
                 onMain { browser.pause(); browser.release() }
             }

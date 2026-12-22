@@ -111,6 +111,18 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 The new interactive-only profile writes, public-profile browsing and the administrative API
 surface are not part of the Android client's signed-in listening experience.
 
+### 4.2.4 Playback and listener-state correctness (2026-12-22)
+
+| ID | Area | Required outcome |
+|---|---|---|
+| P-33 | Continuous Shuffle Mix | A Shuffle Mix continues beyond its first 100 Tracks while the eligible server source has more pages. The playback service requests the next page as 90% of the effective queue is consumed and keeps the same source, seed and cursor. The queue only ends when the source is exhausted or the listener stops it; a stale page never appends to a new queue or account. |
+| P-34 | Playlist counts | Dynamic playlist list counts come from the playlist-list response without a per-row evaluation request. Unknown stays nonnumeric, a confirmed zero is “No matches”, and a count known to be stale after a listener-state change is removed until the next Playlists refresh. |
+| P-35 | Listener override isolation | Local favorite, dislike, rating and pin state is scoped to the account and load that produced it. A reload or account switch clears stale overrides, and an in-flight result cannot leak across accounts or reapply obsolete listener state. |
+| P-36 | Playback visibility | A capable server reflects the current Track and its scrobble-threshold state in Admin Now Playing even for cached or prefetched playback, and clears the row on completion, skip or stop. The Android client reports the threshold milestone through presence and records exactly one terminal qualified play; it never creates a second play at the threshold. |
+
+The new interactive-only profile writes, public-profile browsing and the administrative API
+surface are not part of the Android client's signed-in listening experience.
+
 ### 4.3 Later, separately qualified capabilities
 
 Lyrics, advanced recommendations, equalizer, ReplayGain, crossfade, casting, multiple simultaneous server profiles and server-synchronized queues require independent capability and UX decisions. Gapless album playback is a core acceptance goal; crossfade is a separate behavior and must not be substituted for it. Native Android Automotive OS distribution and templated car media UI are separate scope decisions.

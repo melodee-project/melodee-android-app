@@ -228,6 +228,87 @@ class MelodeeApiTest {
         assertNull(page.nextCursor)
     }
 
+    @Test fun `additive playback and list capabilities are explicit flags`() = runTest {
+        server.enqueue(json("""
+            {"apiVersion":"v1","serverVersion":"1.17.0","maxPageSize":100,
+             "playlistListCounts":true,"seededRandomPaging":true,
+             "nativePlaybackPresence":true}
+        """))
+        val capabilities = api.capabilities(origin, "token")
+        assertTrue(capabilities.playlistListCounts)
+        assertTrue(capabilities.seededRandomPaging)
+        assertTrue(capabilities.nativePlaybackPresence)
+    }
+
+    @Test fun `seeded random paging sends the cursor and keeps its page cursor`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"track-2","title":"Second page","durationMs":198000}],
+             "nextCursor":"cursor-2"}
+        """))
+        val page = api.randomTracks(
+            origin,
+            "token",
+            limit = 100,
+            seed = "mix-seed",
+            cursor = "cursor-1",
+            favoriteOnly = true,
+        )
+        val request = server.takeRequest()
+        assertTrue(request.path!!.contains("seed=mix-seed"))
+        assertTrue(request.path!!.contains("cursor=cursor-1"))
+        assertTrue(request.path!!.contains("favoriteOnly=true"))
+        assertEquals("cursor-2", page.nextCursor)
+    }
+
+    @Test fun `playlist list counts are opt-in and parsed as optional fields`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"playlist-1","kind":"dynamic","revision":4,"entryCount":0,
+              "resultCount":25,"hasMoreMatches":true}],"nextCursor":null}
+        """))
+        val page = api.playlists(
+            origin,
+            "token",
+            25,
+            includeDynamicCounts = true,
+        )
+        val request = server.takeRequest()
+        assertTrue(request.path!!.contains("includeDynamicCounts=true"))
+        assertEquals(25, page.items.single().resultCount)
+        assertEquals(true, page.items.single().hasMoreMatches)
+    }
+
+    @Test fun `playback presence is a body-carrying put and a guarded delete`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.putPlaybackPresence(
+            origin,
+            "token",
+            PlaybackPresenceRequestDto(
+                trackId = "track-1",
+                playbackId = "playback-1",
+                positionMs = 42_000,
+                playedMs = 31_000,
+                state = "playing",
+            ),
+        )
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/v1/playback/presence", put.path)
+        val body = put.body.readUtf8()
+        assertTrue(body.contains("\"trackId\":\"track-1\""))
+        assertTrue(body.contains("\"playbackId\":\"playback-1\""))
+        assertTrue(body.contains("\"positionMs\":42000"))
+        assertTrue(body.contains("\"playedMs\":31000"))
+        assertTrue(body.contains("\"state\":\"playing\""))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.deletePlaybackPresence(origin, "token", "track-1", "playback-1")
+        val delete = server.takeRequest()
+        assertEquals("DELETE", delete.method)
+        assertTrue(delete.path!!.startsWith("/api/v1/playback/presence?"))
+        assertTrue(delete.path!!.contains("trackId=track-1"))
+        assertTrue(delete.path!!.contains("playbackId=playback-1"))
+    }
+
     @Test fun `track voice filters are server query parameters, never client scans`() = runTest {
         server.enqueue(json("""
             {"items":[{"id":"track-1","title":"Rosalinda's Eyes","durationMs":210000,
@@ -556,43 +637,6 @@ class MelodeeApiTest {
         request = server.takeRequest()
         assertEquals("/api/v1/favorites/artists?limit=25", request.path)
         assertEquals("artist-1", favorites.items.single().id)
-    }
-
-    @Test fun `playlist evaluation count is created with a bounded page and cancelled`() = runTest {
-        server.enqueue(json("""
-            {"evaluationId":"evaluation-1","resultCount":25,"hasMoreMatches":true,
-             "evaluatedAtMillis":1,"expiresAtMillis":2,"mode":"explicit",
-             "appliedPolicy":{"order":"random","maxTracks":25},
-             "knownDurationMillis":0,"unknownDurationCount":0,"items":[]}
-        """, 201))
-        server.enqueue(MockResponse().setResponseCode(204))
-
-        val page = api.createPlaylistEvaluation(
-            origin = origin,
-            accessToken = "token",
-            playlistId = "playlist-1",
-            revision = 7,
-            idempotencyKey = "count-key",
-            pageSize = 1,
-        )
-        val create = server.takeRequest()
-        assertEquals("POST", create.method)
-        assertEquals("/api/v1/playlists/playlist-1/evaluations", create.path)
-        assertEquals("Bearer token", create.getHeader("Authorization"))
-        assertEquals("count-key", create.getHeader("Idempotency-Key"))
-        val body = create.body.readUtf8()
-        assertTrue(body.contains("\"revision\":7"))
-        assertTrue(body.contains("\"mode\":\"explicit\""))
-        assertTrue(body.contains("\"pageSize\":1"))
-        assertEquals(25, page.resultCount)
-        assertTrue(page.hasMoreMatches)
-        assertEquals("evaluation-1", page.evaluationId)
-
-        api.deletePlaylistEvaluation(origin, "token", page.evaluationId)
-        val delete = server.takeRequest()
-        assertEquals("DELETE", delete.method)
-        assertEquals("/api/v1/playlist-evaluations/evaluation-1", delete.path)
-        assertEquals("Bearer token", delete.getHeader("Authorization"))
     }
 
     @Test fun `origin policy rejects cleartext remote and credential-bearing origins`() {

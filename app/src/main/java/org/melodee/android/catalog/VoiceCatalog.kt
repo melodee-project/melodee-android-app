@@ -48,6 +48,7 @@ interface VoiceCatalog {
     suspend fun playlists(
         cursor: String? = null,
         limit: Int = MusicCatalog.DEFAULT_LIMIT,
+        includeDynamicCounts: Boolean = false,
     ): Page<Playlist>
 
     suspend fun playlistTracks(id: String): List<Track>

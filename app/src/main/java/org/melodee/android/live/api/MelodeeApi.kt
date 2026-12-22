@@ -366,6 +366,8 @@ class MelodeeApi(
         excludeDisliked: Boolean = true,
         excludeDislikedReleases: Boolean = true,
         excludeDislikedArtists: Boolean = true,
+        seed: String? = null,
+        cursor: String? = null,
     ): ListDto<TrackDto> = jsonResponse(
         authorizedGet(origin, accessToken, "api/v1/tracks/random") {
             addQueryParameter("limit", limit.toString())
@@ -378,6 +380,8 @@ class MelodeeApi(
             addQueryParameter("excludeDisliked", excludeDisliked.toString())
             addQueryParameter("excludeDislikedReleases", excludeDislikedReleases.toString())
             addQueryParameter("excludeDislikedArtists", excludeDislikedArtists.toString())
+            if (!seed.isNullOrBlank()) addQueryParameter("seed", seed)
+            if (!cursor.isNullOrBlank()) addQueryParameter("cursor", cursor)
         },
         ListDto.serializer(TrackDto.serializer()),
     )
@@ -777,10 +781,12 @@ class MelodeeApi(
         accessToken: String,
         limit: Int,
         cursor: String? = null,
+        includeDynamicCounts: Boolean = false,
     ): ListDto<PlaylistDto> = jsonResponse(
         authorizedGet(origin, accessToken, "api/v1/playlists") {
             addQueryParameter("limit", limit.toString())
             cursor?.let { addQueryParameter("cursor", it) }
+            if (includeDynamicCounts) addQueryParameter("includeDynamicCounts", "true")
         },
         ListDto.serializer(PlaylistDto.serializer()),
     )
@@ -798,54 +804,6 @@ class MelodeeApi(
         },
         PlaylistDetailDto.serializer(),
     )
-
-    /**
-     * Begin a short-lived bounded evaluation and read its result count.
-     *
-     * The caller cancels the returned evaluation id when it is done so the account
-     * does not accumulate live evaluation sessions.
-     */
-    suspend fun createPlaylistEvaluation(
-        origin: ServerOrigin,
-        accessToken: String,
-        playlistId: String,
-        revision: Long,
-        idempotencyKey: String,
-        pageSize: Int = 1,
-    ): PlaylistEvaluationPageDto {
-        val body = json.encodeToString(
-            PlaylistEvaluationCreateDto(
-                revision = revision,
-                mode = "explicit",
-                pageSize = pageSize.coerceIn(1, 100),
-            ),
-        )
-        return jsonResponse(
-            authorized(
-                origin,
-                accessToken,
-                origin.api("api/v1/playlists/${playlistId.encoded()}/evaluations"),
-            )
-                .header("Idempotency-Key", idempotencyKey)
-                .post(body.toRequestBody(jsonMediaType)).build(),
-            PlaylistEvaluationPageDto.serializer(),
-        )
-    }
-
-    /** Release one short-lived evaluation session created for a count read. */
-    suspend fun deletePlaylistEvaluation(
-        origin: ServerOrigin,
-        accessToken: String,
-        evaluationId: String,
-    ) {
-        executeNoContent(
-            authorized(
-                origin,
-                accessToken,
-                origin.api("api/v1/playlist-evaluations/${evaluationId.encoded()}"),
-            ).delete().build(),
-        )
-    }
 
     /** Create or append playlist entries idempotently (native contract 1.6.0). */
     suspend fun importPlaylist(
@@ -927,6 +885,37 @@ class MelodeeApi(
                 .post(body.toRequestBody(jsonMediaType)).build(),
             PlayResponseDto.serializer(),
         )
+    }
+
+    /**
+     * Explicit native presence. This is an observation used for Now Playing and
+     * scrobble-threshold display; it is not posted through the durable play outbox
+     * and cannot create a listening event.
+     */
+    suspend fun putPlaybackPresence(
+        origin: ServerOrigin,
+        accessToken: String,
+        presence: PlaybackPresenceRequestDto,
+    ) {
+        executeNoContent(
+            authorized(origin, accessToken, origin.api("api/v1/playback/presence"))
+                .put(json.encodeToString(presence).toRequestBody(jsonMediaType))
+                .build(),
+        )
+    }
+
+    /** Clear one occurrence; a late operation for it is ignored by the server. */
+    suspend fun deletePlaybackPresence(
+        origin: ServerOrigin,
+        accessToken: String,
+        trackId: String,
+        playbackId: String,
+    ) {
+        val url = origin.api("api/v1/playback/presence").newBuilder()
+            .addQueryParameter("trackId", trackId)
+            .addQueryParameter("playbackId", playbackId)
+            .build()
+        executeNoContent(authorized(origin, accessToken, url).delete().build())
     }
 
     // -- Media transport ----------------------------------------------------

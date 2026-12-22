@@ -10,6 +10,8 @@ import org.melodee.android.catalog.LiveMediaItems
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.QueueContext
+import org.melodee.android.model.ShuffleMixState
+import org.melodee.android.model.ShuffleSource
 import org.melodee.android.model.Track
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -62,6 +64,20 @@ class QueueContextMediaItemTest {
         val selection = queueContextSelection(listOf(carried))
         assertEquals(QueueContext.PLAYLIST, selection.context)
         assertEquals("playlist-9", selection.contextId)
+    }
+
+    @Test
+    fun `shuffle mix continuation survives metadata resolution`() {
+        val mix = ShuffleMixState(ShuffleSource.FAVORITES, 4, "mix-seed", "next-page")
+        val source = LiveMediaItems.withShuffleMix(
+            LiveMediaItems.withQueueContext(playableItem(), QueueContext.RADIO, "shuffle"),
+            mix,
+        )
+
+        val carried = LiveMediaItems.carryQueueContext(source, LiveMediaItems.mediaItem(track(), identity()))
+
+        assertEquals(QueueContext.RADIO, queueContextSelection(listOf(carried)).context)
+        assertEquals(mix, LiveMediaItems.shuffleMixState(carried))
     }
 
     @Test

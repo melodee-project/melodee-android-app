@@ -1,6 +1,14 @@
 # Verification records
 
 **Current evidence (2026-12-22):**
+[playback-correctness-2026-12-22.md](playback-correctness-2026-12-22.md) — listener-state
+isolation, list-level playlist counts, service-owned Shuffle Mix continuation and explicit
+playback presence against the unreleased additive contract candidate; clean JDK 21
+unit/lint/build gates, 30 passing USB instrumentation tests on a Samsung SM-S901U1
+(Android 16) against the deterministic fixture server, and remaining live-server/vehicle
+limits. Authoritative narrative is [VALIDATION.md](../../VALIDATION.md) §32.
+
+**Prior evidence (2026-12-22):**
 [api-1.17-and-dependencies-2026-12-22.md](api-1.17-and-dependencies-2026-12-22.md) — Melodee
 API 1.17.0 refresh, consumer catalog additions, latest dependency update, clean JDK 21
 build/test/lint gates and remaining live/device/vehicle qualifications. The authoritative

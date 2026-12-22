@@ -8,6 +8,8 @@ import org.melodee.android.R
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.QueueContext
+import org.melodee.android.model.ShuffleMixState
+import org.melodee.android.model.ShuffleSource
 import org.melodee.android.model.Track
 
 /**
@@ -36,6 +38,10 @@ object LiveMediaItems {
     private const val KEY_PINNED = "melodee.pinned"
     private const val KEY_QUEUE_CONTEXT = "melodee.queueContext"
     private const val KEY_QUEUE_CONTEXT_ID = "melodee.queueContextId"
+    private const val KEY_MIX_SOURCE = "melodee.shuffleMix.source"
+    private const val KEY_MIX_MIN_RATING = "melodee.shuffleMix.minRating"
+    private const val KEY_MIX_SEED = "melodee.shuffleMix.seed"
+    private const val KEY_MIX_NEXT_CURSOR = "melodee.shuffleMix.nextCursor"
 
     fun mediaItem(track: Track, identity: StreamIdentity): MediaItem = MediaItem.Builder()
         .setMediaId(MEDIA_ID_PREFIX + track.id)
@@ -100,10 +106,44 @@ object LiveMediaItems {
     fun queueContextId(item: MediaItem): String? =
         item.mediaMetadata.extras?.getString(KEY_QUEUE_CONTEXT_ID)?.takeIf { it.isNotBlank() }
 
+    /** Carries a paged Shuffle Mix continuation with the initial queue through IPC. */
+    fun withShuffleMix(item: MediaItem, mix: ShuffleMixState): MediaItem {
+        val extras = Bundle(item.mediaMetadata.extras ?: Bundle()).apply {
+            putString(KEY_MIX_SOURCE, mix.source.name)
+            putInt(KEY_MIX_MIN_RATING, mix.minRating)
+            putString(KEY_MIX_SEED, mix.seed)
+            if (mix.nextCursor.isNullOrBlank()) {
+                remove(KEY_MIX_NEXT_CURSOR)
+            } else {
+                putString(KEY_MIX_NEXT_CURSOR, mix.nextCursor)
+            }
+        }
+        return item.buildUpon()
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build())
+            .build()
+    }
+
+    fun shuffleMixState(item: MediaItem): ShuffleMixState? {
+        val extras = item.mediaMetadata.extras ?: return null
+        val source = extras.getString(KEY_MIX_SOURCE)?.let {
+            runCatching { ShuffleSource.valueOf(it) }.getOrNull()
+        } ?: return null
+        val seed = extras.getString(KEY_MIX_SEED)?.takeIf { it.isNotBlank() } ?: return null
+        val minRating = extras.getInt(KEY_MIX_MIN_RATING, 0).takeIf { it in 1..5 } ?: return null
+        return ShuffleMixState(
+            source = source,
+            minRating = minRating,
+            seed = seed,
+            nextCursor = extras.getString(KEY_MIX_NEXT_CURSOR)?.takeIf { it.isNotBlank() },
+        )
+    }
+
     /** Re-applies a source item's queue context when resolution rebuilds its metadata. */
     fun carryQueueContext(from: MediaItem, to: MediaItem): MediaItem {
-        val context = queueContext(from) ?: return to
-        return withQueueContext(to, context, queueContextId(from))
+        var result = to
+        queueContext(from)?.let { result = withQueueContext(result, it, queueContextId(from)) }
+        shuffleMixState(from)?.let { result = withShuffleMix(result, it) }
+        return result
     }
 
     /** Rebuild metadata from a controller-owned item without any network access. */

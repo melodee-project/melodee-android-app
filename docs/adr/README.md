@@ -21,6 +21,7 @@ ADRs record decisions, their rationale and consequences. **Accepted** records re
 | [0015](0015-listener-index-display-context-and-mix.md) | Listener index, track display context, configurable shuffle mix and self avatar | Accepted for local implementation (`6ddf418`); 1.9.0 server deployment pending |
 | [0016](0016-phone-voice-playback.md) | Phone voice playback, App Actions and assistant boundaries | Accepted for local implementation; Assistant NLU/Gemini/vehicle qualification pending |
 | [0017](0017-api-1-17-catalog-adoption.md) | Melodee API 1.17.0 adoption and catalog enhancements | Accepted for local implementation; live 1.17.0/device qualification pending |
+| [0018](0018-paged-mix-presence-and-list-counts.md) | List-level listener counts, paged Shuffle Mix and explicit playback presence | Accepted for local implementation; additive server capabilities and live/device qualification pending |
 
 ## Template
 

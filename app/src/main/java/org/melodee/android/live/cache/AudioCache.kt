@@ -33,6 +33,7 @@ class AudioCache(
     private val session: LiveSessionManager,
     private val api: MelodeeApi,
     private val allowInsecureLoopback: Boolean,
+    supportsExplicitPresence: () -> Boolean = { false },
     maxBytes: Long = DEFAULT_MAX_BYTES,
     private val validators: StreamValidators = StreamValidators(),
 ) {
@@ -56,6 +57,7 @@ class AudioCache(
         allowInsecureLoopback = allowInsecureLoopback,
         validators = validators,
         onAssetChanged = { identity -> cache.removeResource(identity.cacheKey()) },
+        explicitPresence = supportsExplicitPresence,
     )
 
     private val cacheKeyFactory = CacheKeyFactory { dataSpec ->

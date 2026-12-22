@@ -37,26 +37,27 @@
 
 ## Status
 
-- **API contract:** Native Melodee API v1, vendored at the released additive **OpenAPI 1.17.0** artifact (Melodee tag `v1.17.0`, commit `4e6ed95`); the previous client target was the local 1.9.0 worktree artifact (`d64a6fb`), with audited 1.6.0 (`3929300`) and 1.3.0 (`9495ab1`) baselines retained in the contract history.
-- **Verified:** Deterministic fixture tests, JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack and live-account phone playback/play-reporting (Galaxy S22, 2026-12-13), Android Auto projection via DHU 2.0 (Android Auto 18.1), and direct `MEDIA_PLAY_FROM_SEARCH` phone voice dispatch on the attached Galaxy S22. The additive 1.17.0 search totals, catalog sort, Release metadata and primary-artwork handling are unit/MockWebServer tested.
-- **Not yet qualified:** Authorised production deployment, live-server qualification of the new 1.17.0 catalog additions, physical vehicle road testing, multi-hour soak/dead-zone endurance, Google Play Store publication, actual Assistant NLU routing, Gemini phone playback (known unsupported) and vehicle voice. See [VALIDATION.md](VALIDATION.md) for exact evidence.
-- **Release:** `2026.12.2` signed sideload APK, published from tag `v2026.12.2`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases). The API 1.17.0 and dependency refresh is in the unreleased working tree.
+- **API contract:** Native Melodee API v1. The last released baseline is the **OpenAPI 1.17.0** artifact (tag `v1.17.0`, commit `4e6ed95`). The unreleased tree also carries an additive candidate from a local server worktree (272 paths / 334 operations / 454 schemas; `info.version` still 1.17.0) that the client consumes only through the `playlistListCounts`, `seededRandomPaging` and `nativePlaybackPresence` capabilities. The previous client target was the local 1.9.0 worktree artifact (`d64a6fb`), with audited 1.6.0 (`3929300`) and 1.3.0 (`9495ab1`) baselines retained in the contract history.
+- **Verified:** Deterministic fixture tests, JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack and live-account phone playback/play-reporting (Galaxy S22, 2026-12-13), Android Auto projection via DHU 2.0 (Android Auto 18.1), and direct `MEDIA_PLAY_FROM_SEARCH` phone voice dispatch on the attached Galaxy S22. The additive 1.17.0 catalog additions and the unreleased paged-mix, list-count and presence flows are unit/MockWebServer tested, and the 30-test instrumentation suite passed over USB on a Samsung SM-S901U1 (Galaxy S22), Android 16.
+- **Not yet qualified:** Authorised production deployment, live-server qualification of the 1.17.0 catalog additions and the unreleased paged-mix/list-count/presence capabilities, the 1,200-Track live library, physical vehicle road testing, multi-hour soak/dead-zone endurance, Google Play Store publication, actual Assistant NLU routing, Gemini phone playback (known unsupported) and vehicle voice. See [VALIDATION.md](VALIDATION.md) for exact evidence.
+- **Release:** `2026.12.2` signed sideload APK, published from tag `v2026.12.2`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases). The API 1.17.0/dependency refresh and this follow-up are in the unreleased working tree; the additive server contract candidate is not published.
 
 ## Features
 
 ### Listening & browsing
 - **Phone navigation:** Clean dark Material 3 UI with **Home**, **Search**, **Library**, and **Settings** (no separate Car tab).
-- **Home dashboard:** Featured album, **Shuffle mix** (`GET /api/v1/tracks/random`), **At a glance** server catalog / 30-day listening / library totals with explicit no-cache refresh, playlists, and recently played tracks.
+- **Home dashboard:** Featured album, **Shuffle mix** (`GET /api/v1/tracks/random`), **At a glance** server catalog / 30-day listening / library totals with explicit no-cache refresh, playlists, and recently played tracks. On capable servers the mix continues beyond its first page through service-owned 90% refills until the eligible source is exhausted.
 - **Catalog & discovery:** Opaque cursor-paged Artists, Releases, Tracks, Playlists, Favorites, and per-type debounced Search with superseded-request cancellation. Search section headers show complete server match totals when the server publishes them.
 - **Server-aware sorting:** Library → Albums offers Title, Artist, Year and Recently added, and Artists offers Name and Recently added, on servers version 1.15.0 or newer. The historical order remains the default and changing sort starts a new cursor chain.
 - **Rich detail views:** Artist Detail with **Related artists** (`GET /api/v1/artists/{artist_id}/relationships`, graceful 404 fallback on pre-1.6.0 servers), Release Detail with server-provided track count and runtime (partial runtimes marked with `+`), and Playlist Detail preserving entry order and duplicate tracks. Release rows and their detail tracks with `hasPrimaryArtwork=false` use the bundled placeholder without an unnecessary artwork request.
-- **Listener state:** Track, Artist, and Release favorites (hearts), 1–5 star ratings, dislikes, and pins from embedded detail state, with instant in-place updates.
+- **Listener state:** Track, Artist, and Release favorites (hearts), 1–5 star ratings, dislikes, and pins from embedded detail state, with instant in-place updates. Account and reload generations prevent stale listener overrides after a refresh or account switch.
+- **Truthful dynamic counts:** Library playlist rows request list-level counts on capable servers instead of opening evaluation sessions; unknown counts stay nonnumeric, confirmed zero is “No matches”, and stale values are cleared after listener changes.
 
 ### Playback, caching & reporting
 - **Single player authority:** One service-owned Media3 `ExoPlayer` and `MediaLibrarySession` shared across phone, notification, and Android Auto.
 - **Direct authenticated streaming:** Per-connection bearer resolution on `GET /api/v1/tracks/{id}/stream`, `Range`/`If-Range` ETag validation, `416` asset-change handling, `401` single-flight recovery, and content-addressed cache keys.
 - **Context-aware prefetch:** Targets remaining album tracks in playback order (including shuffled traversal order) and uses a bounded rolling window for large playlists, bounded by a shared temporary disk cache.
-- **Durable queue & play reporting:** Account-scoped Room queue/position/shuffle restoration and an idempotent play outbox (`POST /api/v1/plays`) with single-flight flushing and exponential backoff.
+- **Durable queue & play reporting:** Account-scoped Room queue/position/shuffle restoration and an idempotent play outbox (`POST /api/v1/plays`) with single-flight flushing and exponential backoff. On capable servers the service also reports explicit occurrence presence so Admin Now Playing follows cached/prefetched playback and shows the scrobble threshold without creating a second play.
 
 ### Authentication & security
 - **Browser device authorization:** Public client `melodee-android` with least-privilege scopes; the app never collects your password or sees browser cookies.
@@ -176,7 +177,7 @@ app/                  Android app: Compose UI, Media3 service, Room/DataStore, l
 core/                 Pure-Kotlin auth coordinator, cursor pager, prefetch planner & stream policy
 gradle/               Gradle 9.9.4 wrapper and pinned version catalog (libs.versions.toml)
 docs/adr/             Architecture Decision Records (ADR-0001 through ADR-0017)
-docs/api/             Vendored OpenAPI 1.17.0 spec, contract summary, migration matrix & fixtures
+docs/api/             Vendored OpenAPI 1.17.0 baseline plus unreleased candidate spec, contract summary, migration matrix & fixtures
 docs/design/          Design system tokens and screen UX specifications
 design/               Official branding assets and reference notes
 scripts/              Read-only server smoke script and test audio fixture generator
@@ -187,7 +188,7 @@ scripts/              Read-only server smoke script and test audio fixture gener
 - [PlaybackService.kt](app/src/main/java/org/melodee/android/playback/PlaybackService.kt) — sole `ExoPlayer`/`MediaLibrarySession` owner, Android Auto browse/search, play sampling, and queue restoration.
 - [PlayerViewModel.kt](app/src/main/java/org/melodee/android/playback/PlayerViewModel.kt) — `MediaController` state, cursor-paged library, search, detail screens, and stats refresh.
 - [LiveMusicCatalog.kt](app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt) — authenticated catalog, bounded LRU caches, and Android Auto cursor→page bridge.
-- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (OpenAPI 1.17.0).
+- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (1.17.0 baseline plus capability-gated unreleased additions).
 - [LiveSessionManager.kt](app/src/main/java/org/melodee/android/live/auth/LiveSessionManager.kt) & [KeystoreSessionStore.kt](app/src/main/java/org/melodee/android/live/auth/KeystoreSessionStore.kt) — device-authorization flow and encrypted atomic credential store.
 - [MelodeeStreamDataSource.kt](app/src/main/java/org/melodee/android/live/cache/MelodeeStreamDataSource.kt) & [AudioCache.kt](app/src/main/java/org/melodee/android/live/cache/AudioCache.kt) — per-connection credentialed streaming, `401`/`416` handling, and shared bounded cache.
 - [SessionCoordinator.kt](core/src/main/kotlin/org/melodee/core/auth/SessionCoordinator.kt) & [PrefetchPlanner.kt](core/src/main/kotlin/org/melodee/core/cache/PrefetchPlanner.kt) — Android-independent `:core` policy modules.
@@ -244,7 +245,7 @@ Exact pinned versions live in [gradle/libs.versions.toml](gradle/libs.versions.t
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) — Phased implementation status
 - [VALIDATION.md](VALIDATION.md) — Executed verification commands and evidence
 - [docs/RELEASING.md](docs/RELEASING.md) — Signed sideload release and verification guide
-- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.17.0 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
+- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.17.0 baseline and unreleased candidate provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
 - [docs/adr/README.md](docs/adr/README.md) — Architecture Decision Records
 - [docs/design/DESIGN-SYSTEM.md](docs/design/DESIGN-SYSTEM.md) & [docs/design/UX-SPEC.md](docs/design/UX-SPEC.md) — Visual design tokens and UX behavior
 - [AGENTS.md](AGENTS.md) — Repository engineering and collaboration rules

@@ -49,7 +49,6 @@ import org.melodee.android.model.playlistSubtitle
 import org.melodee.android.playback.LibraryUiState
 import org.melodee.android.playback.PlaybackUiState
 import org.melodee.android.playback.PlayerViewModel
-import org.melodee.android.playback.playlistCountFor
 import org.melodee.core.paging.CursorPageState
 
 private fun <T> CursorPageState<T>.hasMore(): Boolean = nextCursor != null && !endReached
@@ -105,7 +104,7 @@ fun HomeScreen(
                     )
                 }
                 IconButton(
-                    onClick = vm::refreshPlaylists,
+                    onClick = { vm.refreshHomePlaylists() },
                     enabled = library.signedIn && !library.playlists.loading,
                 ) {
                     Icon(
@@ -695,7 +694,7 @@ fun LibraryScreen(
     LaunchedEffect(selected) {
         if (library.signedIn && !library.loading) {
             when (selected) {
-                "Playlists" -> vm.refreshPlaylists()
+                "Playlists" -> vm.refreshPlaylists(includeDynamicCounts = true)
                 "Favorites" -> vm.refreshFavorites()
             }
         }
@@ -715,7 +714,11 @@ fun LibraryScreen(
                 action = {
                     IconButton(
                         onClick = {
-                            if (selected == "Playlists") vm.refreshPlaylists() else vm.refresh()
+                            if (selected == "Playlists") {
+                                vm.refreshPlaylists(includeDynamicCounts = true)
+                            } else {
+                                vm.refresh()
+                            }
                         },
                         enabled = !library.loading && !activeTabLoading,
                     ) {
@@ -882,14 +885,12 @@ fun LibraryScreen(
                 if (playlists.items.isEmpty() && !playlists.loading) {
                     item { EmptyPanel("No playlists yet", "Create a playlist on your Melodee server to see it here.") }
                 }
-                playlists.error?.let { item { ErrorPanel(it, vm::refreshPlaylists) } }
+                playlists.error?.let {
+                    item { ErrorPanel(it) { vm.refreshPlaylists(includeDynamicCounts = true) } }
+                }
                 items(playlists.items, key = { it.id }) { playlist ->
                     SettingRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist.title,
-                        playlistSubtitle(
-                            playlist,
-                            preferDescription = false,
-                            count = library.playlistCountFor(playlist),
-                        ),
+                        playlistSubtitle(playlist, preferDescription = false),
                         { onPlaylist(playlist.id) },
                         trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
                 }

@@ -131,7 +131,9 @@ private fun AddToPlaylistDialog(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(owned.isEmpty()) {
-        if (owned.isEmpty() && !library.playlists.loading) vm.refreshPlaylists()
+        if (owned.isEmpty() && !library.playlists.loading) {
+            vm.refreshPlaylists(includeDynamicCounts = true)
+        }
     }
 
     AlertDialog(
