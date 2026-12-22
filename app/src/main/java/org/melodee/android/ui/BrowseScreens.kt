@@ -32,7 +32,11 @@ import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
+import org.melodee.android.live.auth.supportsCatalogSort
 import org.melodee.android.model.Album
+import org.melodee.android.model.AlbumSort
+import org.melodee.android.model.ArtistSort
+import org.melodee.android.model.albumRuntimeLabel
 import org.melodee.android.model.CatalogStats
 import org.melodee.android.model.ListeningStats
 import org.melodee.android.model.Playlist
@@ -45,6 +49,7 @@ import org.melodee.android.model.playlistSubtitle
 import org.melodee.android.playback.LibraryUiState
 import org.melodee.android.playback.PlaybackUiState
 import org.melodee.android.playback.PlayerViewModel
+import org.melodee.android.playback.playlistCountFor
 import org.melodee.core.paging.CursorPageState
 
 private fun <T> CursorPageState<T>.hasMore(): Boolean = nextCursor != null && !endReached
@@ -428,6 +433,10 @@ private fun StatsUnavailable(message: String) {
 private fun formatStatCount(value: Long): String =
     NumberFormat.getIntegerInstance(Locale.getDefault()).format(value)
 
+/** A complete server total; null means the server did not publish one. */
+private fun searchTotalLabel(value: Long?): String? =
+    value?.let { "${formatStatCount(it)} total" }
+
 private fun formatStatHours(milliseconds: Long): String =
     NumberFormat.getNumberInstance(Locale.getDefault()).apply {
         minimumFractionDigits = 1
@@ -577,7 +586,7 @@ fun SearchScreen(
             }
             else -> {
                 if (results.tracks.isNotEmpty()) {
-                    item { SectionHeader("Songs") }
+                    item { SectionHeader("Songs", meta = searchTotalLabel(results.counts?.tracks)) }
                     items(results.tracks, key = { it.id }) { track ->
                         TrackRow(track, {
                             vm.play(results.tracks, results.tracks.indexOf(track))
@@ -585,7 +594,7 @@ fun SearchScreen(
                     }
                 }
                 if (results.albums.isNotEmpty()) {
-                    item { SectionHeader("Albums") }
+                    item { SectionHeader("Albums", meta = searchTotalLabel(results.counts?.albums)) }
                     items(results.albums, key = { it.id }) { album ->
                         AlbumRow(
                             album,
@@ -596,7 +605,7 @@ fun SearchScreen(
                     }
                 }
                 if (results.artists.isNotEmpty()) {
-                    item { SectionHeader("Artists") }
+                    item { SectionHeader("Artists", meta = searchTotalLabel(results.counts?.artists)) }
                     items(results.artists, key = { it.id }) { artist ->
                         SettingRow(
                             icon = Icons.Rounded.Person,
@@ -762,6 +771,32 @@ fun LibraryScreen(
                 }
             }
         }
+        if (library.serverInfo.supportsCatalogSort && (selected == "Albums" || selected == "Artists")) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (selected == "Albums") {
+                        AlbumSort.entries.forEach { option ->
+                            FilterChip(
+                                selected = library.albumSort == option,
+                                onClick = { vm.setAlbumSort(option) },
+                                label = { Text(option.label) },
+                            )
+                        }
+                    } else {
+                        ArtistSort.entries.forEach { option ->
+                            FilterChip(
+                                selected = library.artistSort == option,
+                                onClick = { vm.setArtistSort(option) },
+                                label = { Text(option.label) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
         when (selected) {
             "Albums" -> {
                 val albums = library.albums
@@ -850,7 +885,11 @@ fun LibraryScreen(
                 playlists.error?.let { item { ErrorPanel(it, vm::refreshPlaylists) } }
                 items(playlists.items, key = { it.id }) { playlist ->
                     SettingRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist.title,
-                        playlistSubtitle(playlist, preferDescription = false),
+                        playlistSubtitle(
+                            playlist,
+                            preferDescription = false,
+                            count = library.playlistCountFor(playlist),
+                        ),
                         { onPlaylist(playlist.id) },
                         trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) })
                 }
@@ -987,6 +1026,7 @@ fun CollectionScreen(
                 else -> listOfNotNull(
                     album?.originalYear?.takeIf { it > 0 }?.toString(),
                     countLabel(songCount, "song"),
+                    album?.let(::albumRuntimeLabel),
                 ).joinToString(" · ")
             }
             item {

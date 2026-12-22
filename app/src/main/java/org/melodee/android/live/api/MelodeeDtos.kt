@@ -195,6 +195,18 @@ data class ServerCapabilitiesDto(
     val communityRatings: Boolean = false,
     val favoritesReleases: Boolean = false,
     val accountAvatar: Boolean = false,
+    /** Present when the server supports bounded dynamic-playlist evaluations. */
+    val dynamicPlaylists: DynamicPlaylistCapabilitiesDto? = null,
+)
+
+@Serializable
+data class DynamicPlaylistCapabilitiesDto(
+    val definitionSchemaVersion: String = "",
+    val snapshotSchemaVersion: String = "",
+    val supportedOrders: List<String> = emptyList(),
+    @Serializable(with = FlexibleIntSerializer::class) val maxTracks: Int = 100,
+    @Serializable(with = FlexibleIntSerializer::class) val maxPageSize: Int = 100,
+    @Serializable(with = FlexibleIntSerializer::class) val evaluationTtlSeconds: Int = 60,
 )
 
 // ---------------------------------------------------------------------------
@@ -268,6 +280,8 @@ data class ReleaseDto(
     @Serializable(with = FlexibleIntSerializer::class) val originalYear: Int = 0,
     @Serializable(with = FlexibleLongSerializer::class) val revision: Long = 0,
     val mainArtist: ArtistDto = ArtistDto(),
+    /** Whether the Release has a current primary artwork (1.15.0). */
+    val hasPrimaryArtwork: Boolean? = null,
 )
 
 @Serializable
@@ -312,6 +326,12 @@ data class ReleaseDetailDto(
     val mainArtist: ArtistDto = ArtistDto(),
     val tracks: List<MembershipDto> = emptyList(),
     val listenerState: ListenerStateDto? = null,
+    /** Whether the Release has a current primary artwork (1.15.0). */
+    val hasPrimaryArtwork: Boolean? = null,
+    /** Complete membership count and runtime metadata (1.11.0+). */
+    @Serializable(with = FlexibleLongSerializer::class) val trackCount: Long = 0,
+    val runtimeMs: Long? = null,
+    @Serializable(with = FlexibleLongSerializer::class) val runtimeKnownTrackCount: Long = 0,
 )
 
 @Serializable
@@ -372,6 +392,8 @@ data class SearchResponseDto(
     val releases: List<ReleaseDto> = emptyList(),
     val tracks: List<TrackDto> = emptyList(),
     val nextCursors: SearchCursorsDto = SearchCursorsDto(),
+    /** Complete match totals per type (1.16.0); absent on older servers. */
+    val counts: SearchCountsDto? = null,
 )
 
 @Serializable
@@ -379,6 +401,13 @@ data class SearchCursorsDto(
     val artists: String? = null,
     val releases: String? = null,
     val tracks: String? = null,
+)
+
+@Serializable
+data class SearchCountsDto(
+    val artists: Long? = null,
+    val releases: Long? = null,
+    val tracks: Long? = null,
 )
 
 /** Read-only MQL execution against canonical Tracks (contract 1.6.0). */
@@ -785,4 +814,20 @@ data class PlaylistDetailDto(
     val artworkUrl: String? = null,
     val entries: List<PlaylistEntryDto> = emptyList(),
     val evaluated: EvaluatedDto? = null,
+)
+
+/** `POST /api/v1/playlists/{id}/evaluations` request for a short-lived count read. */
+@Serializable
+data class PlaylistEvaluationCreateDto(
+    @Serializable(with = FlexibleLongSerializer::class) val revision: Long,
+    val mode: String = "explicit",
+    @Serializable(with = FlexibleIntSerializer::class) val pageSize: Int = 1,
+)
+
+/** Only the fields needed to read and cancel a bounded result count. */
+@Serializable
+data class PlaylistEvaluationPageDto(
+    val evaluationId: String = "",
+    @Serializable(with = FlexibleIntSerializer::class) val resultCount: Int = 0,
+    val hasMoreMatches: Boolean = false,
 )

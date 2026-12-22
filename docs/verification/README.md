@@ -1,11 +1,16 @@
 # Verification records
 
-**Current evidence (2026-12-13):**
+**Current evidence (2026-12-22):**
+[api-1.17-and-dependencies-2026-12-22.md](api-1.17-and-dependencies-2026-12-22.md) — Melodee
+API 1.17.0 refresh, consumer catalog additions, latest dependency update, clean JDK 21
+build/test/lint gates and remaining live/device/vehicle qualifications. The authoritative
+status narrative is [VALIDATION.md](../../VALIDATION.md) §31.
+
+**Prior evidence (2026-12-13):**
 [listener-ux-2026-12-13.md](listener-ux-2026-12-13.md) — listener/UX review, quality gates,
-phone checks and the local 1.9.0 server prechecks. The authoritative status narrative is
-[VALIDATION.md](../../VALIDATION.md) §27. Phone voice direct-intent and cold-start evidence
-is [VALIDATION.md](../../VALIDATION.md) §29; Assistant NLU, Gemini and vehicle voice were
-not exercised.
+phone checks and the local 1.9.0 server prechecks. Phone voice direct-intent and cold-start
+evidence is [VALIDATION.md](../../VALIDATION.md) §29; Assistant NLU, Gemini and vehicle
+voice were not exercised.
 
 **Historical baseline captures (2026-11-26):**
 
@@ -17,5 +22,5 @@ not exercised.
 | `production-smoke.txt` | Early production-origin smoke record from 2026-11-26; it is not a current deployment qualification. |
 
 These JSON/text captures are kept for history. They do not describe the current
-`6ddf418` branch, the additive 1.9.0 contract, the 2026-12-13 phone review or the current
-27-test instrumentation suite.
+2026-12-22 worktree, the 1.17.0 server contract, the 2026-12-13 phone review or the
+current instrumentation suite.

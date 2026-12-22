@@ -142,11 +142,22 @@ fun NowPlayingScreen(vm: PlayerViewModel, state: PlaybackUiState, onBack: () -> 
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Slider(value = scrubPosition ?: state.positionMs.toFloat(),
+            val sliderState = remember(track.id, state.durationMs) {
+                SliderState(
+                    value = scrubPosition ?: state.positionMs.toFloat(),
+                    trackRange = 0f..state.durationMs.toFloat().coerceAtLeast(1f),
+                )
+            }
+            sliderState.value = scrubPosition ?: state.positionMs.toFloat()
+            Slider(
+                state = sliderState,
                 onValueChange = { scrubPosition = it },
-                valueRange = 0f..state.durationMs.toFloat().coerceAtLeast(1f),
-                onValueChangeFinished = { scrubPosition?.let { vm.seek(it.toLong()) }; scrubPosition = null },
-                modifier = Modifier.fillMaxWidth())
+                onValueChangeFinished = {
+                    scrubPosition?.let { vm.seek(it.toLong()) }
+                    scrubPosition = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                 Text(formatTime(scrubPosition?.toLong() ?: state.positionMs), color = Muted, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.weight(1f))

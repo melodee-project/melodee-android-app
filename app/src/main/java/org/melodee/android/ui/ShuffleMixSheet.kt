@@ -28,7 +28,7 @@ fun ShuffleMixDialog(
     onStart: (ShuffleMix) -> Unit,
 ) {
     var source by remember { mutableStateOf(current.source) }
-    var minRating by remember { mutableStateOf(current.minRating) }
+    var minRating by remember { mutableIntStateOf(current.minRating) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

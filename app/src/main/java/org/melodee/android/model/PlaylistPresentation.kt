@@ -33,13 +33,20 @@ fun homePlaylists(playlists: List<Playlist>, limit: Int = 2): List<Playlist> {
  *
  * Dynamic playlists prefer a non-blank server description where a description-based
  * subtitle is useful (Home and Auto) and otherwise fall back to "Dynamic playlist",
- * never to a `0 songs` label. Static playlists keep their honest loaded entry count.
+ * never to a `0 songs` label. When the bounded evaluated [count] for the same
+ * playlist revision is known, it replaces that fallback with the real `N songs` /
+ * `N+ songs` count. Static playlists keep their honest loaded entry count.
  *
  * Library rows pass [preferDescription] = false so the server description does not
  * displace the stable dynamic/static affordance in a compact list.
  */
-fun playlistSubtitle(playlist: Playlist, preferDescription: Boolean = true): String {
+fun playlistSubtitle(
+    playlist: Playlist,
+    preferDescription: Boolean = true,
+    count: PlaylistCount? = null,
+): String {
     if (playlist.isDynamicPlaylist()) {
+        count?.takeIf { it.revision == playlist.revision }?.let { return playlistCountLabel(it) }
         val description = playlist.description?.trim().orEmpty()
         return if (preferDescription && description.isNotEmpty()) description else "Dynamic playlist"
     }
@@ -47,4 +54,10 @@ fun playlistSubtitle(playlist: Playlist, preferDescription: Boolean = true): Str
         1 -> "1 song"
         else -> "${playlist.entryCount} songs"
     }
+}
+
+/** Bounded count label for a dynamic playlist; `N+` when matches exceed the cap. */
+fun playlistCountLabel(count: PlaylistCount): String {
+    val number = if (count.hasMoreMatches) "${count.count}+" else count.count.toString()
+    return if (count.count == 1 && !count.hasMoreMatches) "$number song" else "$number songs"
 }

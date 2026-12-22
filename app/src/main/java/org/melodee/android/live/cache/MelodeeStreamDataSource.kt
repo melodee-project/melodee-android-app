@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
+import org.melodee.android.ignoreFailure
 import org.melodee.android.live.api.MelodeeApi
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.auth.LiveSessionManager
@@ -130,7 +131,7 @@ class MelodeeStreamDataSource(
                         }
                         val available = recovered as? AccessResult.Available
                             ?: throw IOException("Sign in to stream this track", error)
-                        runCatching { upstream.close() }
+                        ignoreFailure { upstream.close() }
                         bearer = available.accessToken
                         plan = StreamRequestPolicy.plan(
                             bearer = bearer,

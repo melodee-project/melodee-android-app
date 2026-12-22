@@ -115,10 +115,35 @@ class MelodeeApiTest {
         assertTrue(path.contains("limit=25"))
         assertTrue(path.contains("cursor=cursor-1"))
         assertFalse(path.contains("page="))
+        assertFalse(path.contains("sort="))
         assertEquals("Bearer token", request.getHeader("Authorization"))
         assertEquals(1, page.items.size)
         assertEquals("Aurora", page.items.first().mainArtist.name)
         assertEquals("cursor-2", page.nextCursor)
+    }
+
+    @Test fun `artist and release lists forward additive sort parameters`() = runTest {
+        server.enqueue(json("""
+            {"items":[{"id":"artist-1","name":"Aurora"}],"nextCursor":null}
+        """))
+        api.artists(origin, "token", 25, sort = "created", direction = "desc")
+        var path = server.takeRequest().path!!
+        assertTrue(path.contains("sort=created"))
+        assertTrue(path.contains("direction=desc"))
+
+        server.enqueue(json("""
+            {"items":[{"id":"release-1","title":"Northern Lights","kind":"real",
+              "classification":"studio","originalYear":2021,"revision":3,
+              "mainArtist":{"id":"artist-1","name":"Aurora"},"hasPrimaryArtwork":false,
+              "createdAtMillis":1,"updatedAtMillis":2}],"nextCursor":null}
+        """))
+        val releases = api.releases(
+            origin, "token", 25, sort = "originalYear", direction = "desc",
+        )
+        path = server.takeRequest().path!!
+        assertTrue(path.contains("sort=originalYear"))
+        assertTrue(path.contains("direction=desc"))
+        assertEquals(false, releases.items.single().hasPrimaryArtwork)
     }
 
     @Test fun `release detail keeps membership order and disc positions`() = runTest {
@@ -126,6 +151,7 @@ class MelodeeApiTest {
             {"id":"release-1","title":"Album","kind":"real","classification":"studio","originalYear":1999,
              "revision":2,"mainArtist":{"id":"artist-1","name":"Artist"},
              "listenerState":{"favorite":true,"rating":3,"disliked":false,"pinned":true},
+             "hasPrimaryArtwork":true,"trackCount":2,"runtimeMs":540000,"runtimeKnownTrackCount":2,
              "tracks":[
                {"id":"m-1","discNumber":1,"position":1,"isAddition":false,"track":{"id":"t-1","title":"One"}},
                {"id":"m-2","discNumber":1,"position":2,"isAddition":false,"displayTitle":"Two (edit)","track":{"id":"t-2","title":"Two"}}]}
@@ -138,6 +164,10 @@ class MelodeeApiTest {
         assertEquals(3, detail.listenerState?.rating)
         assertTrue(detail.listenerState?.favorite == true)
         assertTrue(detail.listenerState?.pinned == true)
+        assertEquals(2L, detail.trackCount)
+        assertEquals(540_000L, detail.runtimeMs)
+        assertEquals(2L, detail.runtimeKnownTrackCount)
+        assertEquals(true, detail.hasPrimaryArtwork)
     }
 
     @Test fun `artist detail parses embedded listener state`() = runTest {
@@ -226,8 +256,9 @@ class MelodeeApiTest {
 
     @Test fun `search is a get with q type limit and cursor`() = runTest {
         server.enqueue(json("""
-            {"artists":[{"id":"artist-1","name":"Dune"}],"releases":[],"tracks":[]
-             ,"nextCursors":{"artists":"artist-cursor"}}
+            {"artists":[{"id":"artist-1","name":"Dune"}],"releases":[],"tracks":[],
+             "nextCursors":{"artists":"artist-cursor"},
+             "counts":{"artists":7,"releases":8,"tracks":9}}
         """))
         val result = api.search(origin, "token", "Dune", type = "artists", limit = 10, cursor = "c0")
         val path = server.takeRequest().path!!
@@ -239,6 +270,9 @@ class MelodeeApiTest {
         assertEquals(1, result.artists.size)
         assertEquals("artist-cursor", result.nextCursors.artists)
         assertNull(result.nextCursors.tracks)
+        assertEquals(7L, result.counts?.artists)
+        assertEquals(8L, result.counts?.releases)
+        assertEquals(9L, result.counts?.tracks)
     }
 
     @Test fun `track detail parses the preferred immutable asset`() = runTest {
@@ -522,6 +556,43 @@ class MelodeeApiTest {
         request = server.takeRequest()
         assertEquals("/api/v1/favorites/artists?limit=25", request.path)
         assertEquals("artist-1", favorites.items.single().id)
+    }
+
+    @Test fun `playlist evaluation count is created with a bounded page and cancelled`() = runTest {
+        server.enqueue(json("""
+            {"evaluationId":"evaluation-1","resultCount":25,"hasMoreMatches":true,
+             "evaluatedAtMillis":1,"expiresAtMillis":2,"mode":"explicit",
+             "appliedPolicy":{"order":"random","maxTracks":25},
+             "knownDurationMillis":0,"unknownDurationCount":0,"items":[]}
+        """, 201))
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val page = api.createPlaylistEvaluation(
+            origin = origin,
+            accessToken = "token",
+            playlistId = "playlist-1",
+            revision = 7,
+            idempotencyKey = "count-key",
+            pageSize = 1,
+        )
+        val create = server.takeRequest()
+        assertEquals("POST", create.method)
+        assertEquals("/api/v1/playlists/playlist-1/evaluations", create.path)
+        assertEquals("Bearer token", create.getHeader("Authorization"))
+        assertEquals("count-key", create.getHeader("Idempotency-Key"))
+        val body = create.body.readUtf8()
+        assertTrue(body.contains("\"revision\":7"))
+        assertTrue(body.contains("\"mode\":\"explicit\""))
+        assertTrue(body.contains("\"pageSize\":1"))
+        assertEquals(25, page.resultCount)
+        assertTrue(page.hasMoreMatches)
+        assertEquals("evaluation-1", page.evaluationId)
+
+        api.deletePlaylistEvaluation(origin, "token", page.evaluationId)
+        val delete = server.takeRequest()
+        assertEquals("DELETE", delete.method)
+        assertEquals("/api/v1/playlist-evaluations/evaluation-1", delete.path)
+        assertEquals("Bearer token", delete.getHeader("Authorization"))
     }
 
     @Test fun `origin policy rejects cleartext remote and credential-bearing origins`() {

@@ -9,6 +9,19 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 
 ## [Unreleased]
 
+### Added
+- Vendored the released Melodee API **1.17.0** contract (tag `v1.17.0`, commit `4e6ed95`): 267 paths, 328 operations and 444 schemas, additive over the previous 1.9.0 worktree target.
+- Search section headers now show complete server match totals when the server publishes `Search.counts`; absent totals stay unknown.
+- Library → Albums and Artists now offer server-aware sorting (Title, Artist, Year, Recently added; Name and Recently added) when the connected server is version 1.15.0 or newer. The default remains the historical order and a sort change starts a new cursor chain.
+- Release detail now shows server-provided complete track count and runtime, marking a runtime known for only some tracks as a lower bound. Release rows honor `hasPrimaryArtwork=false` with the bundled placeholder instead of an unnecessary artwork request.
+- Added [ADR-0017](docs/adr/0017-api-1-17-catalog-adoption.md) recording the 1.17.0 adoption and the deliberate exclusion of admin, interactive-profile-write and public-profile surfaces.
+
+### Changed
+- Updated the pinned dependency set to the latest stable versions: Gradle 9.9.4, Kotlin 2.5.0, KSP 2.3.16, Compose BOM 2026.12.00, Activity 1.13.1, Lifecycle 2.11.1, Navigation Compose 2.10.2, core-ktx 1.20.0, Media3 1.11.2, OkHttp 5.5.1 and Coil 3.7.0, with AGP 9.5.3 retained as the latest stable plugin. Compile SDK is 37.1 and target SDK is 37; minimum SDK remains 29.
+
+### Fixed
+- Removed the compiler/tooling warnings surfaced by the refresh: migrated the deprecated Compose clipboard/Slider APIs and auto-mirrored icon, switched the instrumentation Compose rule to the `junit4.v2` API, replaced the deprecated asset `srcDir` DSL, removed an empty `super.onCleared()` call, replaced side-effecting `runCatching` calls with explicit best-effort helpers, reduced Android Auto vector intrinsics below the lint threshold, and explicitly declared the two prebuilt native libraries as keep-debug-symbols so AGP no longer reports a failed strip pass.
+
 ## [2026.12.2] - 2026-12-13
 
 ### Added
@@ -84,7 +97,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Direct authenticated streaming (`GET /api/v1/tracks/{id}/stream`) with per-connection credentials, `Range`/`If-Range` validation, shared bounded `AudioCache`, and context-aware `PrefetchPlanner`.
 - Durable idempotent play outbox (`POST /api/v1/plays`), bounded Coil artwork caches, and account-scoped Room queue snapshots.
 
-[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.1...HEAD
+[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.2...HEAD
+[2026.12.2]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.1...v2026.12.2
 [2026.12.1]: https://github.com/melodee-project/melodee-android-app/compare/v1.0.0...v2026.12.1
 [1.0.0]: https://github.com/melodee-project/melodee-android-app/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/melodee-project/melodee-android-app/releases/tag/v0.1.0

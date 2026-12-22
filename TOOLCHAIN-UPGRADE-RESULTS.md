@@ -1,5 +1,9 @@
 # Melodee Android — Toolchain Upgrade Results
 
+> **Current baseline (2026-12-22):** see the dated addendum at the end of this file and
+> the 2026-12-22 addendum in [ADR-0010](docs/adr/0010-modern-build-toolchain.md). The
+> 2026-11-26 version matrix and recommendation below are historical.
+
 **Date:** 2026-11-26
 **Branch:** `chore/upgrade-android-toolchain`
 **Starting commit:** `e82217a7e38595e7a2edc996455d613873a60b86` (`main`)
@@ -234,3 +238,44 @@ No claim of Android Auto compatibility or real-car qualification is made from co
 Adopt AGP 9.5.3, Gradle 9.6.1, Kotlin 2.4.21, KSP 2.3.14, built-in Kotlin and JDK 21 as the official Melodee development baseline. The migration removes the legacy Kotlin Android plugin and AGP 8 compatibility mechanisms, keeps the pinned runtime dependencies stable, preserves the application identity, playback architecture and Android Auto declarations, and passes debug/release builds, unit tests, lint and real phone-emulator instrumentation from a clean no-cache build.
 
 This recommendation covers **development toolchain readiness**, not full production qualification. Android Auto DHU/vehicle testing, runtime validation of the signed release artifact and broader device/API coverage remain required before a production release claim.
+
+## Addendum — 2026-12-22 dependency refresh
+
+The version recommendation in the original 2026-11-26 sections is historical. The
+2026-12-22 refresh moved every pinned dependency to the latest stable release available
+that day while retaining AGP 9.5.3 (still the latest stable plugin) and JDK 21:
+
+| Component | Before refresh | 2026-12-22 |
+|---|---|---|
+| Gradle | 9.6.1 | **9.9.4** (official distribution and wrapper JAR checksums verified) |
+| AGP | 9.5.3 | 9.5.3 (latest stable; 9.6 remains a preview) |
+| Kotlin / Compose compiler plugin | 2.4.21 | **2.5.0** |
+| KSP | 2.3.14 | **2.3.16** |
+| Compose BOM | 2026.06.01 | **2026.12.00** (Compose UI 1.13.1, Material 3 1.5.0) |
+| Activity Compose | 1.13.0 | **1.13.1** |
+| Lifecycle | 2.10.0 | **2.11.1** |
+| Navigation Compose | 2.9.8 | **2.10.2** |
+| core-ktx | 1.18.0 | **1.20.0** |
+| Media3 | 1.11.1 | **1.11.2** |
+| OkHttp / MockWebServer | 5.4.0 | **5.5.1** |
+| Coil | 3.5.0 | **3.7.0** |
+| Room / DataStore / Coroutines / serialization / Robolectric / JUnit / AndroidX Test | current | already latest stable (unchanged) |
+| compile / target / minimum API | 36 / 36 / 29 | **37.1 (compileSdk 37 + compileSdkMinor 1) / 37 / 29** |
+
+The compileSdk 37.1 move was required by the latest Compose and Coil AAR metadata
+(Compose UI 1.13.1 and Coil 3.7.0), not an unrelated SDK experiment. Platform 37.1 is
+installed locally and CI/release workflows install `platforms;android-37.1`.
+
+The refresh also removed compiler/tooling warnings by replacing side-effecting
+`runCatching` uses with explicit best-effort helpers, migrating the deprecated Compose
+clipboard/Slider APIs and auto-mirrored icon, switching the instrumentation Compose rule
+to `junit4.v2`, replacing the deprecated asset `srcDir` DSL, removing the empty
+`super.onCleared()` call, reducing Android Auto vector intrinsics below the lint raster
+threshold, and declaring the two prebuilt native libraries as keep-debug-symbols so AGP
+no longer emits its failed-strip packaging note.
+
+Exact commands, test counts and lint/release-gate results are in
+[VALIDATION.md](VALIDATION.md) §31 and
+[docs/verification/api-1.17-and-dependencies-2026-12-22.md](docs/verification/api-1.17-and-dependencies-2026-12-22.md).
+These are local build qualifications only; no live 1.17.0 server, device, DHU or vehicle
+qualification is claimed.

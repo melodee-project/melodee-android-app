@@ -158,6 +158,82 @@ class LiveMusicCatalogTest {
         assertFalse(page.items.first { it.id == "playlist-static" }.isDynamicPlaylist())
     }
 
+    @Test fun `search maps complete server match totals`() = runTest {
+        server.enqueue(
+            json(
+                """
+                {"artists":[],"releases":[],"tracks":[],
+                 "nextCursors":{"artists":"next-artist"},
+                 "counts":{"artists":4,"releases":5,"tracks":6}}
+                """,
+            ),
+        )
+
+        val results = catalog.searchDomain("northern", "artists", 25, null)
+
+        val request = server.takeRequest()
+        assertTrue(request.path!!.startsWith("/api/v1/search?"))
+        assertTrue(request.path!!.contains("type=artists"))
+        assertEquals(4L, results.counts?.artists)
+        assertEquals(5L, results.counts?.albums)
+        assertEquals(6L, results.counts?.tracks)
+        assertEquals("next-artist", results.nextArtistCursor)
+    }
+
+    @Test fun `dynamic playlist count reads one bounded evaluation and cancels it`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(201).addHeader("Content-Type", "application/json")
+                .setBody(
+                    """{"evaluationId":"evaluation-1","resultCount":25,"hasMoreMatches":true,""" +
+                        """"evaluatedAtMillis":1,"expiresAtMillis":2,"mode":"explicit",""" +
+                        """"appliedPolicy":{"order":"random","maxTracks":25},""" +
+                        """"knownDurationMillis":0,"unknownDurationCount":0,"items":[]}""",
+                ),
+        )
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val count = catalog.dynamicPlaylistCount("playlist-dynamic", revision = 7)
+
+        assertEquals(7L, count?.revision)
+        assertEquals(25, count?.count)
+        assertTrue(count?.hasMoreMatches == true)
+        val create = server.takeRequest()
+        assertEquals("POST", create.method)
+        assertEquals("/api/v1/playlists/playlist-dynamic/evaluations", create.path)
+        assertTrue(create.getHeader("Idempotency-Key")!!.isNotBlank())
+        val body = create.body.readUtf8()
+        assertTrue(body.contains("\"revision\":7"))
+        assertTrue(body.contains("\"pageSize\":1"))
+        val cancel = server.takeRequest()
+        assertEquals("DELETE", cancel.method)
+        assertEquals("/api/v1/playlist-evaluations/evaluation-1", cancel.path)
+    }
+
+    @Test fun `dynamic playlist count falls back to bounded detail pages when a policy is required`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(409).addHeader("Content-Type", "application/json")
+                .setBody("""{"error":{"code":"result_policy_required","message":"save a policy"}}"""),
+        )
+        server.enqueue(json("""
+            {"id":"playlist-dynamic","kind":"dynamic","evaluated":{
+              "items":[{"id":"track-1","title":"First"},{"id":"track-2","title":"Second"}],
+              "nextCursor":"next"}}
+        """))
+        server.enqueue(json("""
+            {"id":"playlist-dynamic","kind":"dynamic","evaluated":{
+              "items":[{"id":"track-3","title":"Third"}],"nextCursor":null}}
+        """))
+
+        val count = catalog.dynamicPlaylistCount("playlist-dynamic", revision = 3)
+
+        assertEquals(3, count?.count)
+        assertEquals(false, count?.hasMoreMatches)
+        assertEquals("/api/v1/playlists/playlist-dynamic/evaluations", server.takeRequest().path)
+        assertEquals("/api/v1/playlists/playlist-dynamic?limit=100", server.takeRequest().path)
+        val second = server.takeRequest()
+        assertEquals("/api/v1/playlists/playlist-dynamic?limit=100&cursor=next", second.path)
+    }
+
     @Test fun `dynamic playlist tracks re-evaluate on every call while static tracks stay cached`() = runTest {
         // Two dynamic evaluations: the second open must issue its own server read and
         // use the newly evaluated membership, not the first cached list.

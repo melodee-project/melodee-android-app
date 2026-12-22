@@ -1,12 +1,12 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-13 • **App:** 2026.12.2 (released; targets API 1.9.0)
+**Date:** 2026-12-22 • **App:** 2026.12.2 (released); the unreleased tree targets API 1.17.0
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
 
-An authenticated native Android client for Melodee, targeting the **vendored additive 1.9.0**
-native v1 contract (prior 1.6.0/1.3.0 baselines). It has a branded Compose UI, a service-owned Media3 player, a
+An authenticated native Android client for Melodee, targeting the **released additive 1.17.0**
+native v1 contract (prior 1.9.0 worktree, 1.6.0 and 1.3.0 baselines). It has a branded Compose UI, a service-owned Media3 player, a
 cursor-paged live catalog, a Keystore-backed credential record, direct authenticated
 byte streaming and Android-independent policy foundations. Authentication is mandatory:
 there is no offline catalog, demo library or user-managed download.
@@ -15,7 +15,7 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, dynamic-playlist bounded counts, tab-root navigation, compact Now Playing with the rating on the action line and artwork yielding height on a 360 × 780 dp phone; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized 1.9.0 server deployment for avatar/community live acceptance |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, dynamic-playlist bounded counts, complete search totals, server-aware Album/Artist sorting, Release count/runtime and primary-artwork awareness, tab-root navigation, compact Now Playing with the rating on the action line and artwork yielding height on a 360 × 780 dp phone; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized live qualification of the 1.17.0 catalog additions plus the earlier 1.9.0 avatar/community deployment |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05) and against the user's 1.8.0 account (2026-12-13 listener/UX run); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
 | Voice | Headless `MEDIA_PLAY_FROM_SEARCH` dispatch, classic Assistant `PLAY_MEDIA` App Actions, server-filtered title/artist/album resolution and named-assistant controller policy | Direct device intents verified; Assistant NLU indexing, Gemini phone routing (known unsupported) and vehicle voice remain |
@@ -24,7 +24,7 @@ there is no offline catalog, demo library or user-managed download.
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
 | Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification | Live completed/qualified play observed; delayed outbox flush across a reboot observed |
 | Artwork | Bounded Coil memory/disk caches, ETag/304/no-store handling, release-cover preference, self-avatar revisioning, credential scoped to same-origin artwork | Live artist/release/release-cover loads observed; repeat-open produced no artwork request; self-avatar end-to-end awaits a 1.9.0 deployment with a custom avatar row |
-| Docs | Migration matrix, 1.9.0 contract provenance, condensed contract, baseline fixtures, ADRs, validation and a listener/UX verification record | Keep the current contract, quality-gate evidence and 1.9.0 deployment caveat aligned after every phase |
+| Docs | Migration matrix, 1.17.0 contract provenance, condensed contract, baseline fixtures, ADRs, validation and a listener/UX verification record | Keep the current contract, quality-gate evidence and 1.17.0 deployment caveat aligned after every phase |
 
 This is the current implementation boundary; [VALIDATION.md](VALIDATION.md) is
 authoritative for checks actually executed. A feature's presence here is not evidence
@@ -32,8 +32,9 @@ that it was verified on a live server, a head unit or a vehicle.
 
 ### Current build baseline
 
-Gradle 9.6.1 (official wrapper and checksum), Android Gradle Plugin 9.5.3 with built-in
-Kotlin, Kotlin 2.4.21, KSP 2.3.14, JDK 21, compile/target SDK 36 and minimum SDK 29. See
+Gradle 9.9.4 (official wrapper and checksum), Android Gradle Plugin 9.5.3 with built-in
+Kotlin, Kotlin 2.5.0, KSP 2.3.16, JDK 21, compileSdk 37.1 (`compileSdk 37` plus
+`compileSdkMinor 1`), targetSdk 37 and minimum SDK 29. See
 [ADR-0010](docs/adr/0010-modern-build-toolchain.md).
 
 ### Continuous integration
@@ -59,12 +60,13 @@ the GitHub Release. The v0.1.0 artifact and install evidence are in
 | Item | Value |
 |---|---|
 | Upstream repository | `/home/steven/src/melodee-project/melodee` |
-| Current source | clean worktree `melodee-api-1.9`, branch `feat/android-context-and-mix-clean` at `d64a6fb` (base `263c110`); **local, not published** |
-| Contract | OpenAPI 3.1.0, `info.version` **1.9.0**, 236 paths, 289 operations, 363 schemas |
-| Contract sha256 | `59eb0a56a43aa5d8dc7a7edcd8b638aa0908e9efa7bcae7ca125e2b36fb4ba45` |
-| Vendored copy | [docs/api/openapi-v1.json](docs/api/openapi-v1.json) (byte-identical, 812,205 bytes) |
-| Prior audited baseline | `1.6.0` at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (222 paths / 275 operations / 331 schemas, sha256 `6990fd53…`), additive over `1.3.0` at `9495ab1a218eccb4416b7417503bf3099a3b9edd` (212 / 257 / 304, sha256 `b8813675…`). |
-| 1.9.0 nature | Additive over 1.6.0: track/recent/playlist context fields, random dislike/rating filters, favorites/releases, self avatar, portable release identity, capability flags. No path, operation or schema removals. |
+| Current source | Melodee tag `v1.17.0` at `4e6ed95737350e189bb847d1cafde475988019e4` |
+| Contract | OpenAPI 3.1.0, `info.version` **1.17.0**, 267 paths, 328 operations, 444 schemas |
+| Contract sha256 | `62b9fa6e141eb48f19d6a8a4fe965560a818d994f2c974c25568057bd1247362` |
+| Vendored copy | [docs/api/openapi-v1.json](docs/api/openapi-v1.json) (byte-identical, 1,001,077 bytes) |
+| Previous client target | Local 1.9.0 worktree artifact at `d64a6fb` (236 / 289 / 363, sha256 `59eb0a56…`) |
+| Prior audited baselines | `1.6.0` at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (222 paths / 275 operations / 331 schemas, sha256 `6990fd53…`), additive over `1.3.0` at `9495ab1a218eccb4416b7417503bf3099a3b9edd` (212 / 257 / 304, sha256 `b8813675…`). |
+| 1.17.0 nature | Additive over 1.9.0: complete search counts, Artist/Release sort, Release count/runtime and primary-artwork flags, public profiles, profile settings/avatar writes and administrative artwork/merge/ingest/identity operations. 31 new paths, 39 operations and 81 schemas; no removals. |
 
 Per-request mapping, credential/scope, pagination, caching, error behaviour, status and
 test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
@@ -74,9 +76,9 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 | Phase | Status | Evidence / remaining work |
 |---|---|---|
 | 0 Baseline | Complete | Repository revisions and pre-change validation recorded in [VALIDATION.md](VALIDATION.md). |
-| 1 Contract | Current vendored 1.9.0 artifact (prior 1.3.0/1.6.0 audit baselines) | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests at the audited baselines; the additive 1.9.0 work is backed by server prechecks and Android tests. Historical discrepancies remain recorded in [docs/api/README.md](docs/api/README.md). |
+| 1 Contract | Current vendored 1.17.0 release artifact (prior 1.9.0 worktree and 1.3.0/1.6.0 audit baselines) | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests at the audited baselines; the additive 1.9.0/1.17.0 work is backed by Android tests and the recorded server evidence. Historical discrepancies remain recorded in [docs/api/README.md](docs/api/README.md). |
 | 2 Auth and networking | Device authorization implemented; live grant exercised; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. A real device grant was completed on the local dev stack (2026-12-05). Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Every deployment must register the client id.** |
-| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Library/Home targeted playlist refresh appears without a process restart, dynamic playlists show a dynamic label rather than `0 songs`, and dynamic membership is re-evaluated on each open. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks carry server-provided display context on 1.9.0; on older servers a bounded detail fallback fills only returned facts and is merged by Track id. The 1.6.0 additions load `/artists/{id}/relationships` (404 is empty) and the 1.9.0 shuffle mix uses configurable sources/filters. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. |
+| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Library/Home targeted playlist refresh appears without a process restart, dynamic playlists show a dynamic label rather than `0 songs`, and dynamic membership is re-evaluated on each open. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks carry server-provided display context on 1.9.0; on older servers a bounded detail fallback fills only returned facts and is merged by Track id. The 1.6.0 additions load `/artists/{id}/relationships` (404 is empty) and the 1.9.0 shuffle mix uses configurable sources/filters. The 1.17.0 additions show complete search totals, version-gated Album/Artist sorting, Release count/runtime and primary-artwork awareness. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. |
 | 4 Playback and streams | Implemented; live playback verified on a physical phone | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. A live 400 caused by sending `asset=preferred` was found and fixed; codec matrix and endurance remain unqualified. |
 | 5 Prefetch | Planner + executor implemented | Shared cache and data source, hard byte ceiling, current-first, bounded forward window, no backward backfill. Real throughput/disk measurements remain. |
 | 6 Android Auto | Live hierarchy and cursor bridge implemented; DHU verified on Pixel 9 Pro XL | Same service/session; page-number bridging without whole-library fetch. A real Auto 18.1 install on a Pixel 9 Pro XL projected to DHU 2.0 and was browsed, searched and played. An Auto queue-expansion race was found and fixed; physical-vehicle qualification remains. |
@@ -225,11 +227,22 @@ follows:
   Home exposes the same targeted playlist refresh, and its "Your playlists" row reads
   `home.playlists`, so it stays in sync. Show-more results are ignored when their playlist
   generation was superseded.
-- `playlistSubtitle(playlist)` is the shared label rule. Dynamic playlists prefer a
-  non-blank server description on Home tiles/Auto and otherwise say `Dynamic playlist`;
-  the compact Library row always says `Dynamic playlist`. Static playlists keep the
-  honest `countLabel(entryCount, "song")` text. The Home tile eyebrow reads
-  `DYNAMIC PLAYLIST` when applicable.
+- `playlistSubtitle(playlist, preferDescription, count)` is the shared label rule.
+  Dynamic playlists prefer a non-blank server description on Home tiles/Auto and otherwise
+  say `Dynamic playlist`; the compact Library row says `Dynamic playlist` when no evaluated
+  count is available. Static playlists keep the honest `countLabel(entryCount, "song")` text.
+  The Home tile eyebrow reads `DYNAMIC PLAYLIST` when applicable.
+- **Dynamic song counts in Library → Playlists:** when the server publishes the
+  `dynamicPlaylists` capability, `PlayerViewModel` serially requests one short-lived
+  bounded evaluation per dynamic playlist revision (`POST /playlists/{id}/evaluations`
+  with `mode = "explicit"`, `pageSize = 1`, an idempotency key, then
+  `DELETE /playlist-evaluations/{evaluationId}` in a non-cancellable cleanup). The
+  `resultCount` and `hasMoreMatches` are stored in `LibraryUiState.playlistCounts` keyed
+  by playlist id and revision, so the row shows `N songs` / `N+ songs` and the result is
+  reused across tab switches and Show-more loads. A `409 result_policy_required` answer
+  falls back to bounded detail evaluation pages (at most 10 × 100, then `N+`); a
+  `404/405` or a server without the capability keeps the non-numeric `Dynamic playlist`
+  label. Never the false stored `0 songs`.
 - `LiveMusicCatalog.playlistTracks(id)` never serves or pins a dynamic playlist's
   evaluated tracks in the in-memory cache, so a subsequent open performs a fresh server
   evaluation (including random ordering). Static/concert playlists remain cached.
@@ -239,6 +252,33 @@ follows:
 Verification for the playlist-refresh work is in [VALIDATION.md](VALIDATION.md) §26 and was
 MockWebServer/JVM evidence only at the time; the 2026-12-13 live phone run in §27 now also
 exercises the playlist strip, dynamic labels and tab-root navigation on a live 1.8.0 server.
+
+### 6.5 API 1.17.0 catalog additions (2026-12-22)
+
+The released 1.17.0 contract is additive over 1.9.0. The Android client adopts these
+consumer-facing additions, with older-server fallbacks retained:
+
+- **Complete search totals** — `Search.counts` maps to complete song/album/artist totals.
+  Section headers show them only when present; a missing count stays unknown and a loaded
+  page is never presented as a total.
+- **Catalog sorting** — Library → Albums offers Title, Artist, Year and Recently added;
+  Artists offers Name and Recently added. Because the contract has no sort capability flag,
+  controls appear only when `serverVersion` is at least 1.15.0. The historical order remains
+  the default; changing sort resets the pager generation and cursor chain, and a superseded
+  continuation is rejected before a network request.
+- **Release metadata** — `trackCount`, `runtimeMs` and `runtimeKnownTrackCount` map into
+  `Album`; Release detail shows the server count and runtime, marks a partial runtime `+`
+  and omits an absent runtime.
+- **Primary-artwork awareness** — a false `hasPrimaryArtwork` uses the bundled placeholder
+  for the Release and its detail track rows without an owner-artwork request. A true or
+  absent value keeps the existing same-origin owner-artwork path and server fallback.
+- **Deliberate exclusions** — public-profile browsing, interactive-only profile
+  settings/avatar writes (the device credential lacks recent authentication), the
+  administrative artwork/merge/ingest/identity surface and a `maxArtworkBytes` UI. See
+  [ADR-0017](docs/adr/0017-api-1-17-catalog-adoption.md).
+
+Unit/MockWebServer evidence for these additions is in [VALIDATION.md](VALIDATION.md) §31.
+They have not been exercised against a live 1.17.0 server, a phone or a vehicle.
 
 ## 7. Phase 4 — Streaming and recovery
 

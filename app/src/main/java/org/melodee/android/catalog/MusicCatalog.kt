@@ -62,11 +62,21 @@ interface MusicCatalog : VoiceCatalog {
 
     suspend fun home(): HomeFeed
 
-    suspend fun albums(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Album>
+    suspend fun albums(
+        cursor: String? = null,
+        limit: Int = DEFAULT_LIMIT,
+        sort: String? = null,
+        direction: String? = null,
+    ): Page<Album>
     suspend fun album(id: String): Album?
     override suspend fun albumTracks(id: String): List<Track>
 
-    suspend fun artists(cursor: String? = null, limit: Int = DEFAULT_LIMIT): Page<Artist>
+    suspend fun artists(
+        cursor: String? = null,
+        limit: Int = DEFAULT_LIMIT,
+        sort: String? = null,
+        direction: String? = null,
+    ): Page<Artist>
     suspend fun artist(id: String): Artist?
     override suspend fun artistReleases(id: String, cursor: String?, limit: Int): Page<Album>
 
@@ -92,6 +102,17 @@ interface MusicCatalog : VoiceCatalog {
         limit: Int = MAX_LIMIT,
     ): org.melodee.android.model.PlaylistTracksPage =
         org.melodee.android.model.PlaylistTracksPage(playlistTracks(id), false)
+
+    /**
+     * Bounded evaluated result count for one dynamic playlist revision.
+     *
+     * Returns null when the server does not expose the evaluation surface; callers
+     * then keep the non-numeric dynamic label instead of inventing a count.
+     */
+    suspend fun dynamicPlaylistCount(
+        playlistId: String,
+        revision: Long,
+    ): org.melodee.android.model.PlaylistCount? = null
 
     suspend fun tracks(cursor: String? = null, limit: Int = DEFAULT_LIMIT, query: String? = null): Page<Track>
 

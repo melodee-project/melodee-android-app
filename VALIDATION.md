@@ -1418,3 +1418,97 @@ release rather than inventing a popularity ranking.
 | `adb` legacy `MediaControllerCompat.playFromSearch` path | **NOT RUN** — the Media3 controller path above goes through the same `onSetMediaItems` resolver; a legacy-controller instrumentation pass remains |
 | DHU/vehicle voice and a physical vehicle | **NOT RUN** — prior DHU browse/play evidence is unchanged; voice is not vehicle-qualified |
 | Automated instrumentation for the voice Activity | **NOT RUN** — the direct attached-device intents are the current evidence; a test would need an isolated signed-in fixture session |
+
+## 30. Library playlist song counts, including dynamic playlists — 2026-12-22
+
+Library → Playlists now shows each playlist's song count. Dynamic playlists, whose
+stored `entryCount` is always zero, read a bounded evaluated count instead of a
+placeholder label.
+
+### 30.1 Implementation evidence
+
+| Check | Result |
+|---|---|
+| Capability | `ServerCapabilitiesDto.dynamicPlaylists` is parsed and mapped through `ServerPolicySnapshot`/`ServerInfo`; counts are requested only when the server publishes it. |
+| API | `POST /api/v1/playlists/{id}/evaluations` sends `{revision, mode:"explicit", pageSize:1}` with an idempotency key; `DELETE /api/v1/playlist-evaluations/{evaluationId}` releases the session in `NonCancellable` cleanup. |
+| Count loading | `PlayerViewModel` serializes count reads one at a time, keys results by playlist id + revision, reuses them across tab switches and Show-more loads, clears them on account/library reload, and ignores failures so the non-numeric label remains. |
+| Fallback | `409 result_policy_required` counts bounded detail evaluation pages (max 10 × 100) and marks excess matches as `N+`; `404`/`405` or a missing capability returns no count. |
+| Rendering | `playlistSubtitle(..., count = library.playlistCountFor(playlist))` shows `N songs` / `N+ songs` only for a matching playlist revision; static `entryCount` behavior and the never-`0 songs` rule are preserved. |
+
+### 30.2 Automated checks
+
+`./gradlew :app:testDebugUnitTest --tests 'org.melodee.android.ui.PlaylistPresentationTest' --tests 'org.melodee.android.live.api.MelodeeApiTest' --tests 'org.melodee.android.catalog.LiveMusicCatalogTest' --tests 'org.melodee.android.live.auth.LiveSessionManagerTest' --console=plain`
+
+**PASS** — `BUILD SUCCESSFUL`. New cases cover the bounded count label and revision
+guard (`PlaylistPresentationTest`), the create/cancel request shape
+(`MelodeeApiTest`), the evaluation plus legacy fallback and cancellation
+(`LiveMusicCatalogTest`), and capability gating (`LiveSessionManagerTest`).
+
+### 30.3 Not run / limits
+
+| Check | Status |
+|---|---|
+| Live server evaluation counts shown in Library → Playlists | **NOT RUN** — no live 1.9+/1.17 server or attached device was exercised in this change; evidence is JVM/MockWebServer only |
+| Instrumentation UI assertion for the Library playlist row count | **NOT RUN** — the fixture server does not yet expose a dynamic playlist or evaluation route |
+| Older server without the `dynamicPlaylists` capability | Behaviour is unit-tested as the non-numeric label fallback; no older live server was contacted |
+
+## 31. Melodee API 1.17.0 refresh, dependency update and clean gates — 2026-12-22
+
+The client moved from the local 1.9.0 worktree contract to the released **1.17.0** tag
+(`v1.17.0` at `4e6ed95737350e189bb847d1cafde475988019e4`) and refreshed every pinned
+dependency to its latest stable release available that day. Detailed provenance, the
+dependency matrix and the feature mapping are in
+[docs/verification/api-1.17-and-dependencies-2026-12-22.md](docs/verification/api-1.17-and-dependencies-2026-12-22.md).
+
+### 31.1 Contract and client evidence
+
+| Check | Result |
+|---|---|
+| Contract | OpenAPI 3.1.0, `info.version` **1.17.0**, 267 paths / 328 operations / 444 schemas; byte size 1,001,077; SHA-256 `62b9fa6e141eb48f19d6a8a4fe965560a818d994f2c974c25568057bd1247362` |
+| Delta | 31 new paths, 39 new operations, 81 new schemas over the 1.9.0 target; **0 removed** paths/operations/schemas |
+| Adopted features | Complete `Search.counts`; optional Artist/Release sort (server-version-gated at 1.15.0); Release `trackCount`/`runtimeMs`/`runtimeKnownTrackCount`; `hasPrimaryArtwork` placeholder short-circuit |
+| Deliberate exclusions | Admin artwork/merge/ingest/identity/storage operations; interactive-only profile settings and avatar writes; public-profile browsing; `maxArtworkBytes` UI. See [ADR-0017](docs/adr/0017-api-1-17-catalog-adoption.md) |
+| Sort safety | `CursorPager` now rejects a superseded continuation generation before fetching; sort changes begin a new generation |
+| Fallbacks | Absent search counts remain unknown; absent release runtime is omitted; partial runtime is marked `+`; old servers keep historical order and owner-artwork fallback |
+
+### 31.2 Dependency/build refresh
+
+| Item | Result |
+|---|---|
+| Gradle | **9.9.4**, official distribution and wrapper JAR checksums verified (wrapper JAR SHA-256 `621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8`) |
+| Toolchain | AGP **9.5.3** (latest stable), Kotlin **2.5.0**, KSP **2.3.16**, JDK **21** |
+| SDK | compileSdk **37.1** (`compileSdk 37` + `compileSdkMinor 1`), targetSdk **37**, minSdk **29**; Platform 37.1 installed locally and in both workflows |
+| Libraries | Compose BOM **2026.12.00** (Compose UI 1.13.1, Material 3 1.5.0), Activity 1.13.1, Lifecycle 2.11.1, Navigation 2.10.2, core-ktx 1.20.0, Media3 1.11.2, OkHttp/MockWebServer 5.5.1, Coil 3.7.0; Room, DataStore, Coroutines, serialization, Robolectric, JUnit and AndroidX Test already latest stable |
+| Warning cleanup | Compose clipboard/Slider/auto-mirrored icon migrations; instrumentation Compose rule migrated to `junit4.v2`; asset `srcDir` DSL replacement; empty `super.onCleared()` removal; explicit best-effort helpers replacing side-effecting `runCatching`; Auto vector intrinsics at 200dp; explicit keep-debug-symbols for the two prebuilt native libraries |
+
+### 31.3 Automated gates
+
+Executed with `JAVA_HOME=/usr/lib/jvm/java-21-temurin-jdk`:
+
+```text
+./gradlew clean :core:test :app:testDebugUnitTest :app:lintDebug \
+  :app:assembleDebug :app:assembleRelease --warning-mode=all --console=plain
+BUILD SUCCESSFUL in 1m 54s
+117 actionable tasks: 71 executed, 44 from cache, 2 up-to-date
+```
+
+| Gate | Result |
+|---|---|
+| `:core:test` | **PASS** — 67 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:testDebugUnitTest` | **PASS** — 179 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:lintDebug` | **PASS** — 0 errors and 0 warnings (`app/build/reports/lint-results-debug.xml`) |
+| `:app:assembleDebug` / `:app:assembleRelease` | **PASS** — release R8 and `lintVitalRelease` completed |
+| `:app:assembleDebugAndroidTest` | **PASS** — instrumentation APK compiled warning-free after the Compose test rule migration; 58 tasks in 2s |
+| Post-test-change `:app:lintDebug` | **PASS** — rerun after the instrumentation source change, 7s, still 0 errors / 0 warnings |
+| Compiler/Gradle deprecation warnings | None reported with `--warning-mode=all`; AGP's failed-strip packaging note is gone |
+| Official wrapper | Regenerated with Gradle 9.9.4 itself; the wrapper JAR matches the official checksum and the clean gate above ran with it |
+
+### 31.4 Not run / limits
+
+| Check | Status |
+|---|---|
+| Live 1.17.0 server qualification | **NOT RUN** — no live 1.17.0 deployment was available; evidence is committed-contract plus JVM/MockWebServer only |
+| Phone/emulator instrumentation | **NOT RUN** — the debug instrumentation APK compiles but `connectedDebugAndroidTest` was not executed; the optional workflow remains `workflow_dispatch` |
+| Android Auto DHU and physical vehicle | **NOT RUN** — prior DHU evidence is unchanged; no vehicle was available |
+| Signed release installation | **NOT RUN** — local release APK is unsigned without signing environment variables |
+| Server cargo/prechecks at the 1.17.0 tag | **NOT RE-RUN** — the tag's committed contract and recorded release evidence were used as the reference; the Android client was not newly qualified against a running server |

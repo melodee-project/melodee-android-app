@@ -1,6 +1,7 @@
 package org.melodee.android.playback
 
 import org.melodee.android.model.Playlist
+import org.melodee.android.model.PlaylistCount
 import org.melodee.android.model.Track
 import org.melodee.core.paging.CursorPageState
 
@@ -75,6 +76,10 @@ internal fun LibraryUiState.withRefreshedPlaylists(
  */
 internal fun LibraryUiState.playlistTracksForPlayback(id: String): List<Track>? =
     selectedPlaylistTracks.takeIf { selectedPlaylist?.id == id && it.isNotEmpty() }
+
+/** A dynamic count only applies to the playlist revision that was evaluated. */
+internal fun LibraryUiState.playlistCountFor(playlist: Playlist): PlaylistCount? =
+    playlistCounts[playlist.id]?.takeIf { it.revision == playlist.revision }
 
 /**
  * Mark a failed targeted refresh without discarding the last good playlist page or

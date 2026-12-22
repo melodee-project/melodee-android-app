@@ -6,6 +6,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.melodee.android.data.PendingPlayDao
+import org.melodee.android.ignoreFailureSuspend
 import org.melodee.android.data.PendingPlayEntity
 import org.melodee.android.live.api.ApiException
 import org.melodee.android.live.api.MelodeeApi
@@ -57,7 +58,7 @@ class PlayReporter(
     /** Background flush; never throws into the caller. */
     fun enqueueAndFlush(account: AccountScope, play: PendingPlay) {
         scope.launch {
-            runCatching { enqueue(account, play) }
+            ignoreFailureSuspend { enqueue(account, play) }
             flush()
         }
     }
@@ -83,7 +84,7 @@ class PlayReporter(
         for (row in pending) {
             if (row.attempts >= MAX_ATTEMPTS) {
                 // Give up honestly rather than retrying forever; the play is lost.
-                runCatching { dao.delete(row.eventId) }
+                ignoreFailureSuspend { dao.delete(row.eventId) }
                 continue
             }
             if (row.attempts > 0) {
@@ -99,7 +100,7 @@ class PlayReporter(
             )
             try {
                 session.authorized { origin, token -> api.reportPlay(origin, token, request) }
-                runCatching { dao.delete(row.eventId) }
+                ignoreFailureSuspend { dao.delete(row.eventId) }
                 acknowledged++
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -109,9 +110,9 @@ class PlayReporter(
                 return acknowledged
             } catch (error: ApiException) {
                 if (error.statusCode == 401 || error.statusCode == 403) return acknowledged
-                runCatching { dao.markAttempt(row.eventId, now()) }
+                ignoreFailureSuspend { dao.markAttempt(row.eventId, now()) }
             } catch (_: Exception) {
-                runCatching { dao.markAttempt(row.eventId, now()) }
+                ignoreFailureSuspend { dao.markAttempt(row.eventId, now()) }
                 return acknowledged
             }
         }

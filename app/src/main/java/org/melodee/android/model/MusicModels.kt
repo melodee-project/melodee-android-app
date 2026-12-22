@@ -64,6 +64,12 @@ data class Album(
     val rating: Int = 0,
     val disliked: Boolean = false,
     val pinned: Boolean = false,
+    /** Complete Release detail runtime; null when the server cannot report it. */
+    val runtimeMs: Long? = null,
+    /** How many Tracks contributed to [runtimeMs]; used to mark a partial runtime. */
+    val runtimeKnownTrackCount: Int = 0,
+    /** Null means the connected server predates the primary-artwork flag. */
+    val hasPrimaryArtwork: Boolean? = null,
 )
 
 data class Artist(
@@ -133,6 +139,18 @@ data class SearchResults(
     val nextTrackCursor: String? = null,
     val nextAlbumCursor: String? = null,
     val nextArtistCursor: String? = null,
+    /** Complete server match totals; null on servers that predate this field. */
+    val counts: SearchCounts? = null,
+)
+
+/**
+ * Complete search match totals regardless of the current result page. A null
+ * component means the server did not publish that total, never a zero result.
+ */
+data class SearchCounts(
+    val tracks: Long? = null,
+    val albums: Long? = null,
+    val artists: Long? = null,
 )
 
 data class HomeFeed(
@@ -150,6 +168,19 @@ data class HomeFeed(
 data class PlaylistTracksPage(
     val tracks: List<Track>,
     val hasMore: Boolean = false,
+)
+
+/**
+ * A bounded evaluated result count for one dynamic playlist revision.
+ *
+ * Dynamic playlists have no stored entries; this count comes from a short-lived
+ * server evaluation. [hasMoreMatches] means more tracks match the saved query than
+ * the server's result policy returned, so the count must be presented as `N+`.
+ */
+data class PlaylistCount(
+    val revision: Long,
+    val count: Int,
+    val hasMoreMatches: Boolean = false,
 )
 
 /** One cursor page. `nextCursor == null` means the server reported completion. */

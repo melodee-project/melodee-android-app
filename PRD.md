@@ -65,7 +65,7 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 | P-03 | Search | Search artists, albums, tracks and playlists with cancellation, empty and unavailable states. |
 | P-04 | Library | Browse artists, albums ("releases"), songs ("tracks"), liked songs and playlists with sensible sorting and server cursor pagination. |
 | P-05 | Details | Album, artist and playlist pages support playback and queue actions. |
-| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the current native contract (1.6.0 baseline plus additive 1.9.0 fields). |
+| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the current native contract (1.17.0 baseline, with 1.9.0 listener fields and older-server fallbacks retained). |
 | P-07 | Background | Phone, lock screen, system media controls and Android Auto operate one playback session. |
 | P-08 | Album caching | Prefetch upcoming album content in playback order without delaying first audio. |
 | P-09 | Queue caching | Protect a rolling window; recompute immediately after skip, shuffle or edits. |
@@ -98,6 +98,18 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 |---|---|---|
 | P-27 | Phone voice | On an assistant that supports App Actions, “play Rosalinda’s Eyes by Billy Joel on Melodee” starts that song in its album queue on the one service-owned session; title-only, album, artist, bounded playlist and randomized favorites requests resolve deterministically. |
 | P-28 | Voice boundaries | No-match requests leave the current queue intact and never play an external URI. Only named assistant packages receive player commands, and they receive no library-browse commands. Classic Assistant App Actions is supported; Gemini phone routing and AppFunctions are explicitly outside this release. |
+
+### 4.2.3 API 1.17.0 catalog additions (2026-12-22)
+
+| ID | Area | Required outcome |
+|---|---|---|
+| P-29 | Search totals | Search section headers show complete server match totals when the server publishes them. A missing total is unknown and never zero; loaded-page counts are never presented as totals. |
+| P-30 | Catalog sorting | Library → Albums and Artists offer server sort choices only when the connected server supports them. The historical order remains the default, and changing sort starts a new cursor chain without mixing orderings. |
+| P-31 | Release detail metadata | Release detail shows server-provided track count and runtime when available, marks a partial runtime as a lower bound, and omits an absent runtime rather than inventing one. |
+| P-32 | Release artwork awareness | Release rows and their detail tracks honor a server `hasPrimaryArtwork=false` by showing the bundled placeholder without an unnecessary artwork request; older servers keep the existing fallback. |
+
+The new interactive-only profile writes, public-profile browsing and the administrative API
+surface are not part of the Android client's signed-in listening experience.
 
 ### 4.3 Later, separately qualified capabilities
 

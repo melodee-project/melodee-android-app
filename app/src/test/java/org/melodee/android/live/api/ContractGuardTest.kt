@@ -120,7 +120,9 @@ class ContractGuardTest {
     }
 
     private fun projectRoot(): File {
-        var directory: File? = File(System.getProperty("user.dir")).absoluteFile
+        val workingDirectory = System.getProperty("user.dir")
+            ?: error("Could not locate the project root")
+        var directory: File? = File(workingDirectory).absoluteFile
         while (directory != null) {
             if (File(directory, "settings.gradle.kts").exists()) return directory
             directory = directory.parentFile

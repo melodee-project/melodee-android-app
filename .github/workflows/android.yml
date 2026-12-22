@@ -28,7 +28,7 @@ jobs:
         with:
           packages: platform-tools
       - name: Install pinned Android SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - name: Verify and assemble
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
@@ -60,7 +60,7 @@ jobs:
         with:
           packages: platform-tools
       - name: Install pinned Android SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - name: Enable KVM
         run: |
@@ -69,7 +69,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
+          api-level: 37
           arch: x86_64
           target: google_apis
           profile: pixel_6

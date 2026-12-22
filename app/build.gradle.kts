@@ -21,11 +21,12 @@ if (releaseKeystore != null && !releaseKeystore.exists()) {
 
 android {
     namespace = "org.melodee.android"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 1
     defaultConfig {
         applicationId = "org.melodee.android"
         minSdk = 29
-        targetSdk = 36
+        targetSdk = 37
         versionCode = melodeeVersionCode ?: 20261202
         versionName = melodeeVersionName ?: "2026.12.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -55,9 +56,19 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        jniLibs {
+            // These prebuilt libraries ship without usable debug symbols. Declaring
+            // the exception keeps AGP from attempting and reporting a failed strip.
+            keepDebugSymbols += setOf(
+                "**/libandroidx.graphics.path.so",
+                "**/libdatastore_shared_counter.so",
+            )
+        }
+    }
     testOptions { unitTests.isIncludeAndroidResources = true }
-    sourceSets { getByName("androidTest").assets.srcDir("$projectDir/schemas") }
+    sourceSets { getByName("androidTest").assets.directories += "$projectDir/schemas" }
     lint { abortOnError = true }
 }
 

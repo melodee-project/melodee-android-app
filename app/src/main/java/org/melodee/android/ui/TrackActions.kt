@@ -34,9 +34,8 @@ fun TrackActionsDialog(
     onDismiss: () -> Unit,
 ) {
     var showPlaylists by remember(track.id) { mutableStateOf(false) }
-    val current = library.currentTrack(track)
-    val favorite = current.favorite || library.listenerIndex.trackFavorite(track.id)
-    val disliked = current.disliked || library.listenerIndex.trackDisliked(track.id)
+    val favorite = library.favoriteState(track)
+    val disliked = library.dislikedState(track)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -233,7 +232,7 @@ private fun AddToPlaylistDialog(
 }
 
 /** The freshest loaded copy of a track, so a heart toggle updates in place. */
-private fun LibraryUiState.currentTrack(track: Track): Track =
+internal fun LibraryUiState.currentTrack(track: Track): Track =
     sequenceOf(
         favorites.items,
         tracks.items,
@@ -242,3 +241,18 @@ private fun LibraryUiState.currentTrack(track: Track): Track =
         selectedAlbumTracks,
         selectedPlaylistTracks,
     ).flatten().firstOrNull { it.id == track.id } ?: track
+
+/**
+ * Authoritative Favorite state for the track-action surface.
+ *
+ * A successful toggle outranks every row snapshot: unfavoriting from the Favorites
+ * page removes the row, so looking only at loaded rows would fall back to the stale
+ * copy the dialog opened with and keep showing "Favorited".
+ */
+internal fun LibraryUiState.favoriteState(track: Track): Boolean =
+    trackFavoriteOverrides[track.id]
+        ?: (currentTrack(track).favorite || listenerIndex.trackFavorite(track.id))
+
+internal fun LibraryUiState.dislikedState(track: Track): Boolean =
+    trackDislikeOverrides[track.id]
+        ?: (currentTrack(track).disliked || listenerIndex.trackDisliked(track.id))

@@ -1,5 +1,6 @@
 package org.melodee.android.ui
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,18 +11,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.melodee.android.ignoreFailure
 import org.melodee.android.live.auth.DeviceLoginPrompt
 import org.melodee.android.live.auth.LiveLoginResult
 import org.melodee.android.playback.PlayerViewModel
@@ -37,7 +42,8 @@ import org.melodee.android.playback.PlayerViewModel
 @Composable
 fun ConnectionScreen(vm: PlayerViewModel, onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var origin by rememberSaveable { mutableStateOf("") }
     var prefillAttempted by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -131,15 +137,30 @@ fun ConnectionScreen(vm: PlayerViewModel, onBack: (() -> Unit)? = null) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = {
-                            clipboard.setText(AnnotatedString(issued.userCode))
-                            notice = "Code copied."
+                            scope.launch {
+                                try {
+                                    clipboard.setClipEntry(
+                                        ClipEntry(
+                                            ClipData.newPlainText(
+                                                "Melodee device code",
+                                                issued.userCode,
+                                            ),
+                                        ),
+                                    )
+                                    notice = "Code copied."
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    notice = "Couldn't copy the code."
+                                }
+                            }
                         }) {
                             Icon(Icons.Rounded.ContentCopy, null)
                             Spacer(Modifier.width(8.dp))
                             Text("Copy")
                         }
                         Button(onClick = { openInBrowser(context, approvalUri(issued)) }) {
-                            Icon(Icons.Rounded.OpenInNew, null)
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null)
                             Spacer(Modifier.width(8.dp))
                             Text("Open approval page")
                         }
@@ -182,7 +203,7 @@ internal fun approvalUri(prompt: DeviceLoginPrompt): String {
 }
 
 private fun openInBrowser(context: Context, url: String) {
-    runCatching {
+    ignoreFailure {
         context.startActivity(
             Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )

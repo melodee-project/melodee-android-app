@@ -33,7 +33,7 @@ jobs:
         with:
           packages: platform-tools
       - name: Install pinned Android SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Resolve version
@@ -107,7 +107,7 @@ jobs:
           "${BUILD_TOOLS}/aapt2" dump badging "${APK}" > "${BADGING}"
           grep -q "^package: name='org.melodee.android' versionCode='${{ steps.version.outputs.code }}' versionName='${VERSION_NAME}'" "${BADGING}"
           grep -q "minSdkVersion:'29'" "${BADGING}"
-          grep -q "targetSdkVersion:'36'" "${BADGING}"
+          grep -q "targetSdkVersion:'37'" "${BADGING}"
           if grep -q "application-debuggable" "${BADGING}"; then
             echo "::error::Signing release unexpectedly produced a debuggable APK"
             exit 1
@@ -132,7 +132,7 @@ jobs:
           See the README for server prerequisites.
 
           - **Version:** ${VERSION_NAME} (versionCode ${{ steps.version.outputs.code }})
-          - **Minimum Android:** 10 (API 29), target API 36
+          - **Minimum Android:** 10 (API 29), target API 37
           - **SHA-256:** \`${SHA256}\`
           - **Signing certificate SHA-256:** \`${CERT_SHA256}\`
 

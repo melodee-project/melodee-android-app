@@ -1,18 +1,18 @@
 # Melodee native API — vendored contract reference
 
 This directory vendors the Melodee **native v1** OpenAPI document and records the
-provenance of the contract the Android client targets. The current artifact is the local
-additive **1.9.0** contract; it is not a published or audited upstream release. The 1.6.0
-and 1.3.0 sections below are historical audit provenance.
+provenance of the contract the Android client targets. The current artifact is the
+committed **1.17.0** release contract from tag `v1.17.0`. The prior local 1.9.0 worktree
+artifact and the 1.6.0 / 1.3.0 audit baselines are retained below as history.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `openapi-v1.json` | Byte-identical copy of the vendored 1.9.0 artifact `melodee/api/openapi/v1/openapi.json`. |
+| `openapi-v1.json` | Byte-identical copy of the tagged 1.17.0 artifact `melodee/api/openapi/v1/openapi.json`. |
 | `MIGRATION-MATRIX.md` | Every Android request: old assumption, current Rust replacement, credential/scope, pagination/caching/error behaviour, status and test evidence. |
-| `CONTRACT.md` | Condensed implementation contract: transport rules, envelopes, auth lifecycle, streaming, artwork and the additive 1.9.0 listener/UX fields. |
-| `fixtures/` | Sanitised request/response captures from the 1.6.0 baseline; the 1.9.0 additive fields/endpoints are documented in CONTRACT §8.1, not yet captured as fixtures. |
+| `CONTRACT.md` | Condensed implementation contract: transport rules, envelopes, auth lifecycle, streaming, artwork and the additive 1.17.0 catalog fields. |
+| `fixtures/` | Sanitised request/response captures from the 1.6.0 baseline; later additive fields are documented in CONTRACT and covered by unit tests rather than captured as fixtures. |
 | `README.md` | This provenance and usage record. |
 
 ## Provenance
@@ -21,19 +21,44 @@ and 1.3.0 sections below are historical audit provenance.
 |---|---|
 | Source repository | `melodee-project/melodee` (single consolidated repository) |
 | Source path | `api/openapi/v1/openapi.json` |
-| Source branch | `feat/android-context-and-mix-clean` at `d64a6fb` (clean worktree `melodee-api-1.9`, base `263c110`) |
-| Prior audited baseline | `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (tag `v1.6.0` / `api-v1.6.0`) |
-| Capture origin | The local additive 1.9.0 worktree artifact, **not** a published release or a running production server |
+| Source ref | Tag `v1.17.0` at `4e6ed95737350e189bb847d1cafde475988019e4`; the contract file is also identical to server `origin/main` at `9f15bbd` (SHA-256 confirmed). The separate dirty server worktree's unreleased changes were not vendored. |
+| Previous vendored artifact | Local 1.9.0 worktree artifact at `d64a6fb`, documented below |
+| Prior audited baselines | `1.6.0` at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`; `1.3.0` at `9495ab1a218eccb4416b7417503bf3099a3b9edd` |
+| Capture origin | The committed server tag `v1.17.0`, not a running production server. The server's docs describe the 1.17.0 image as published/pinned and the API as not production-qualified. |
 | OpenAPI version | **3.1.0** |
-| Contract `info.version` | **1.9.0** |
-| Paths / operations / schemas | 236 / 289 / 363 |
-| Vendored file SHA-256 | `59eb0a56a43aa5d8dc7a7edcd8b638aa0908e9efa7bcae7ca125e2b36fb4ba45` |
-| Vendored file size | 812,205 bytes |
-| Publication status | `not-published` |
+| Contract `info.version` | **1.17.0** |
+| Paths / operations / schemas | 267 / 328 / 444 |
+| Vendored file SHA-256 | `62b9fa6e141eb48f19d6a8a4fe965560a818d994f2c974c25568057bd1247362` |
+| Vendored file size | 1,001,077 bytes |
+| Publication status | Released server tag; the server docs state that the OpenAPI artifact is not published as a separate package |
 | Production qualification | `not-qualified` |
 
-The copy is byte-for-byte identical to the local 1.9.0 artifact. The Android project
-does not add, remove or rewrite any operation.
+The copy is byte-for-byte identical to the 1.17.0 tag artifact. The Android project
+does not add, remove or rewrite any operation. Refresh a future copy from a committed
+server ref rather than a dirty worktree.
+
+## Contract refresh — 1.17.0 (2026-12-22)
+
+The 1.17.0 release is additive at the wire level over the 1.9.0 client baseline: 267 / 328 /
+444 versus 236 / 289 / 363, with no paths, operations or schemas removed. The delta adds 31
+paths, 39 operations and 81 schemas across catalog context, public profiles, artwork
+management, release merge, ingest diagnostics, identity metadata and storage administration.
+The Android client adopts the consumer-facing additions it can use with its device
+credential and current navigation:
+
+- complete search match totals (`Search.counts`);
+- optional `sort`/`direction` on `GET /artists` and `GET /releases`;
+- Release-detail `trackCount`, `runtimeMs` and `runtimeKnownTrackCount`;
+- optional `hasPrimaryArtwork` on Release summaries and details.
+
+The client deliberately leaves the administrative operations, interactive-only profile
+settings/avatar writes (the device credential lacks recent authentication), and public
+profile browsing unimplemented. Those decisions are recorded in
+[ADR-0017](../adr/0017-api-1-17-catalog-adoption.md). The older servers' missing fields
+keep their fallback behavior; the optional catalog sort is offered only when the
+connected server version is 1.15.0 or newer because this addition has no capability flag.
+Search totals and sort controls are unit/MockWebServer qualified only; no live 1.17.0
+deployment, device or vehicle qualification is claimed.
 
 ## Contract refresh — 1.9.0 (2026-12-13)
 

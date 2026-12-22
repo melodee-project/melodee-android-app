@@ -100,10 +100,11 @@ internal fun ReleaseDto.toAlbum(origin: ServerOrigin, trackIds: List<String> = e
     originalYear = originalYear,
     kind = kind,
     classification = classification,
-    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, id)),
+    artwork = releaseArtwork(origin, id, hasPrimaryArtwork),
     trackCount = trackIds.size,
     trackIds = trackIds,
     revision = revision,
+    hasPrimaryArtwork = hasPrimaryArtwork,
 )
 
 internal fun ReleaseDetailDto.toAlbum(origin: ServerOrigin): Album = Album(
@@ -114,15 +115,34 @@ internal fun ReleaseDetailDto.toAlbum(origin: ServerOrigin): Album = Album(
     originalYear = originalYear,
     kind = kind,
     classification = classification,
-    artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, id)),
-    trackCount = tracks.size,
+    artwork = releaseArtwork(origin, id, hasPrimaryArtwork),
+    trackCount = trackCount.takeIf { it > 0L }?.toInt() ?: tracks.size,
     trackIds = tracks.map { it.track.id },
     revision = revision,
     favorite = listenerState?.favorite ?: false,
     rating = listenerState?.rating ?: 0,
     disliked = listenerState?.disliked ?: false,
     pinned = listenerState?.pinned ?: false,
+    runtimeMs = runtimeMs,
+    runtimeKnownTrackCount = runtimeKnownTrackCount.toInt(),
+    hasPrimaryArtwork = hasPrimaryArtwork,
 )
+
+/**
+ * The 1.15.0 summary flag lets the client skip an owner-artwork request when the
+ * server says the Release has no primary image. A null flag is an older server and
+ * keeps the existing owner-artwork request with its server placeholder fallback.
+ */
+private fun releaseArtwork(
+    origin: ServerOrigin,
+    releaseId: String,
+    hasPrimaryArtwork: Boolean?,
+): Artwork =
+    if (hasPrimaryArtwork == false) {
+        Artwork.Local(R.drawable.art_placeholder)
+    } else {
+        artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, releaseId))
+    }
 
 /**
  * Album membership order is the server's disc/position order; it is preserved
@@ -143,7 +163,11 @@ internal fun MembershipDto.toTrack(origin: ServerOrigin, release: ReleaseDetailD
         durationMs = 0,
         trackNumber = position,
         discNumber = discNumber,
-        artwork = artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, release.id)),
+        artwork = if (release.hasPrimaryArtwork == false) {
+            Artwork.Local(R.drawable.art_placeholder)
+        } else {
+            artworkOrPlaceholder(ownerArtwork(origin, ARTWORK_OWNER_RELEASE, release.id))
+        },
     )
 }
 

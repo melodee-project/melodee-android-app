@@ -107,9 +107,22 @@ fun PageHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = 
 }
 
 @Composable
-fun SectionHeader(title: String, actionLabel: String? = null, action: () -> Unit = {}) {
+fun SectionHeader(
+    title: String,
+    actionLabel: String? = null,
+    action: () -> Unit = {},
+    meta: String? = null,
+) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        meta?.let {
+            Text(
+                it,
+                color = Muted,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+        }
         if (actionLabel != null) TextButton(onClick = action) { Text(actionLabel, color = Accent) }
     }
 }

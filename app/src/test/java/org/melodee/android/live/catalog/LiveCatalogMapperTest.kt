@@ -5,12 +5,17 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.melodee.android.live.api.ArtistRelationshipDto
+import org.melodee.android.live.api.ArtistDto
 import org.melodee.android.live.api.ListenerStateDto
+import org.melodee.android.live.api.MembershipDto
 import org.melodee.android.live.api.OriginPolicy
+import org.melodee.android.live.api.ReleaseDetailDto
+import org.melodee.android.live.api.ReleaseDto
 import org.melodee.android.live.api.TrackCreditDto
 import org.melodee.android.live.api.TrackDetailDto
 import org.melodee.android.live.api.TrackDto
 import org.melodee.android.live.api.TrackMembershipDto
+import org.melodee.android.live.api.TrackRefDto
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Track
 
@@ -204,6 +209,56 @@ class LiveCatalogMapperTest {
         assertEquals("Northern Lights", summary.albumTitle)
         assertEquals(2024, summary.releaseYear)
         assertTrue((summary.artwork as Artwork.Remote).url.endsWith("/api/v1/artworks/release/release-1"))
+    }
+
+    @Test fun `release detail maps server count runtime and primary artwork state`() {
+        val album = ReleaseDetailDto(
+            id = "release-1",
+            title = "Northern Lights",
+            mainArtist = ArtistDto(id = "artist-1", name = "Aurora"),
+            trackCount = 12,
+            runtimeMs = 4_500_000,
+            runtimeKnownTrackCount = 10,
+            hasPrimaryArtwork = false,
+        ).toAlbum(origin)
+
+        assertEquals(12, album.trackCount)
+        assertEquals(4_500_000L, album.runtimeMs)
+        assertEquals(10, album.runtimeKnownTrackCount)
+        assertEquals(false, album.hasPrimaryArtwork)
+        assertEquals(Artwork.Local(org.melodee.android.R.drawable.art_placeholder), album.artwork)
+    }
+
+    @Test fun `release summary without primary artwork uses the local placeholder`() {
+        val album = ReleaseDto(
+            id = "release-1",
+            title = "Northern Lights",
+            mainArtist = ArtistDto(id = "artist-1", name = "Aurora"),
+            hasPrimaryArtwork = false,
+        ).toAlbum(origin)
+
+        assertEquals(false, album.hasPrimaryArtwork)
+        assertEquals(Artwork.Local(org.melodee.android.R.drawable.art_placeholder), album.artwork)
+    }
+
+    @Test fun `release detail rows with no primary artwork use the local placeholder`() {
+        val detail = ReleaseDetailDto(
+            id = "release-1",
+            title = "Northern Lights",
+            mainArtist = ArtistDto(id = "artist-1", name = "Aurora"),
+            hasPrimaryArtwork = false,
+            tracks = listOf(
+                MembershipDto(
+                    id = "membership-1",
+                    position = 1,
+                    track = TrackRefDto("track-1", "Solar Wind"),
+                ),
+            ),
+        )
+
+        val track = detail.toTracks(origin).single()
+
+        assertEquals(Artwork.Local(org.melodee.android.R.drawable.art_placeholder), track.artwork)
     }
 
     @Test fun `track detail membership supplies release year and release cover`() {

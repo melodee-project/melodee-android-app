@@ -225,6 +225,40 @@ class LiveSessionManagerTest {
         assertEquals("Bearer device-token", request.getHeader("Authorization"))
     }
 
+    @Test fun `dynamic playlist capability is exposed only when the server publishes it`() = runTest {
+        seedDeviceCredential()
+        server.enqueue(
+            MockResponse().setResponseCode(200).addHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {"apiVersion":"v1","serverVersion":"1.9.0","authentication":["bearer"],
+                     "maxPageSize":100,"rangeStreaming":true,"streamValidator":"sha256",
+                     "playPolicyRevision":1,"playMinimumPlayedMs":30000,
+                     "playMinimumFractionBasisPoints":5000,
+                     "dynamicPlaylists":{"definitionSchemaVersion":"melodee-dynamic-playlist/1",
+                       "snapshotSchemaVersion":"melodee-playlist-snapshot/1",
+                       "supportedOrders":["random"],"maxTracks":100,"maxPageSize":100,
+                       "evaluationTtlSeconds":60}}
+                    """,
+                ),
+        )
+        val manager = manager(this)
+        assertTrue(manager.refreshServerPolicy().getOrThrow().dynamicPlaylists)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).addHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {"apiVersion":"v1","serverVersion":"1.6.0","authentication":["bearer"],
+                     "maxPageSize":100,"rangeStreaming":true,"streamValidator":"sha256",
+                     "playPolicyRevision":1,"playMinimumPlayedMs":30000,
+                     "playMinimumFractionBasisPoints":5000}
+                    """,
+                ),
+        )
+        assertFalse(manager.refreshServerPolicy().getOrThrow().dynamicPlaylists)
+    }
+
     @Test fun `logout revokes the automation credential and clears local state`() = runTest {
         seedDeviceCredential()
         server.enqueue(MockResponse().setResponseCode(204))

@@ -71,6 +71,7 @@ class CursorPager<T>(
     }
 
     private suspend fun load(generation: Long, cursor: String?): LoadResult<T> {
+        if (!isCurrent(generation)) return LoadResult.Stale(generation)
         if (loading) return LoadResult.Ignored
         loading = true
         val page = try {

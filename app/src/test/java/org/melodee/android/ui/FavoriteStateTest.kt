@@ -49,6 +49,19 @@ class FavoriteStateTest {
     }
 
     @Test
+    fun `favorites-only track toggles back on after an unfavorite`() {
+        val target = track(favorite = true)
+        val state = LibraryUiState(favorites = CursorPageState(items = listOf(target)))
+
+        val unliked = state.withTrackFavorite(target, false)
+        val reliked = unliked.withTrackFavorite(target, true)
+
+        assertFalse(unliked.favoriteState(target))
+        assertTrue(reliked.favoriteState(target))
+        assertEquals(listOf("track-1"), reliked.favorites.items.map { it.id })
+    }
+
+    @Test
     fun `unfavorite updates every loaded view in place and preserves detail selections`() {
         val target = track(favorite = true)
         val other = track(id = "track-2")
@@ -67,6 +80,10 @@ class FavoriteStateTest {
         val updated = state.withTrackFavorite(target, false)
 
         assertEquals(listOf("track-2"), updated.favorites.items.map { it.id })
+        assertEquals(false, updated.trackFavoriteOverrides["track-1"])
+        // The dialog opens with the pre-toggle row snapshot; after unfavoriting from
+        // Favorites the row is gone, so that snapshot must not resurrect "Favorited".
+        assertFalse(updated.favoriteState(target))
         assertFalse(updated.tracks.items.single().favorite)
         assertFalse(updated.selectedAlbumTracks.single().favorite)
         assertFalse(updated.selectedPlaylistTracks.single().favorite)
@@ -92,6 +109,7 @@ class FavoriteStateTest {
         val updated = state.withTrackFavorite(target, true)
 
         assertEquals(listOf("track-1"), updated.favorites.items.map { it.id })
+        assertTrue(updated.favoriteState(target))
         assertTrue(updated.favorites.items.single().favorite)
         assertTrue(updated.selectedAlbumTracks.single().favorite)
         assertTrue(updated.selectedPlaylistTracks.single().favorite)

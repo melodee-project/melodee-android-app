@@ -5,10 +5,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.melodee.android.BuildConfig
 import org.melodee.android.R
 import org.melodee.android.live.api.ApiException
@@ -47,6 +49,8 @@ import org.melodee.android.model.HomeFeed
 import org.melodee.android.model.ListenerIndex
 import org.melodee.android.model.Page
 import org.melodee.android.model.Playlist
+import org.melodee.android.model.PlaylistCount
+import org.melodee.android.model.SearchCounts
 import org.melodee.android.model.SearchResults
 import org.melodee.android.model.StatsSnapshot
 import org.melodee.android.model.Track
@@ -491,10 +495,22 @@ class LiveMusicCatalog(
         return HomeFeed(albums, recentTracks, playlists)
     }
 
-    override suspend fun albums(cursor: String?, limit: Int): Page<Album> {
+    override suspend fun albums(
+        cursor: String?,
+        limit: Int,
+        sort: String?,
+        direction: String?,
+    ): Page<Album> {
         val ctx = context()
         val page = session.authorized { _, token ->
-            api.releases(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+            api.releases(
+                ctx.origin,
+                token,
+                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                cursor,
+                sort,
+                direction,
+            )
         }
         return page.mapPage { dto: ReleaseDto ->
             dto.toAlbum(ctx.origin).also { rememberAlbum(it) }
@@ -512,7 +528,10 @@ class LiveMusicCatalog(
         tracks.forEach(::rememberTrack)
         synchronized(this) {
             albumTracks[id] = tracks
-            albumsById[id] = album.copy(trackIds = tracks.map(Track::id), trackCount = tracks.size)
+            albumsById[id] = album.copy(
+                trackIds = tracks.map(Track::id),
+                trackCount = album.trackCount.takeIf { it > 0 } ?: tracks.size,
+            )
         }
         return synchronized(this) { albumsById[id] }
     }
@@ -527,15 +546,30 @@ class LiveMusicCatalog(
         tracks.forEach(::rememberTrack)
         synchronized(this) {
             albumTracks[id] = tracks
-            albumsById[id] = album.copy(trackIds = tracks.map(Track::id), trackCount = tracks.size)
+            albumsById[id] = album.copy(
+                trackIds = tracks.map(Track::id),
+                trackCount = album.trackCount.takeIf { it > 0 } ?: tracks.size,
+            )
         }
         return tracks
     }
 
-    override suspend fun artists(cursor: String?, limit: Int): Page<Artist> {
+    override suspend fun artists(
+        cursor: String?,
+        limit: Int,
+        sort: String?,
+        direction: String?,
+    ): Page<Artist> {
         val ctx = context()
         val page = session.authorized { _, token ->
-            api.artists(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+            api.artists(
+                ctx.origin,
+                token,
+                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                cursor,
+                sort,
+                direction,
+            )
         }
         return page.mapPage { dto: ArtistDto -> dto.toArtist(ctx.origin).also(::rememberArtist) }
     }
@@ -708,6 +742,80 @@ class LiveMusicCatalog(
         )
     }
 
+    /**
+     * Read a bounded dynamic-playlist result count through a short-lived evaluation.
+     *
+     * The server caps evaluation sessions per account, so one count is created,
+     * read with `pageSize = 1`, and cancelled immediately. A server that requires an
+     * explicit saved result policy answers `409 result_policy_required`; that older
+     * shape falls back to counting bounded detail evaluation pages instead.
+     */
+    override suspend fun dynamicPlaylistCount(playlistId: String, revision: Long): PlaylistCount? {
+        val ctx = context()
+        val evaluation = try {
+            session.authorized { _, token ->
+                api.createPlaylistEvaluation(
+                    origin = ctx.origin,
+                    accessToken = token,
+                    playlistId = playlistId,
+                    revision = revision,
+                    idempotencyKey = java.util.UUID.randomUUID().toString(),
+                    pageSize = 1,
+                )
+            }
+        } catch (error: ApiException) {
+            if (error.statusCode == 409 && error.code == "result_policy_required") {
+                return legacyDynamicPlaylistCount(ctx, playlistId, revision)
+            }
+            if (error.statusCode == 404 || error.statusCode == 405) return null
+            throw error
+        }
+        return try {
+            PlaylistCount(
+                revision = revision,
+                count = evaluation.resultCount,
+                hasMoreMatches = evaluation.hasMoreMatches,
+            )
+        } finally {
+            if (evaluation.evaluationId.isNotBlank()) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        session.authorized { _, token ->
+                            api.deletePlaylistEvaluation(ctx.origin, token, evaluation.evaluationId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun legacyDynamicPlaylistCount(
+        ctx: Ctx,
+        playlistId: String,
+        revision: Long,
+    ): PlaylistCount {
+        var cursor: String? = null
+        var counted = 0
+        repeat(LEGACY_DYNAMIC_COUNT_MAX_PAGES) {
+            val detail = session.authorized { _, token ->
+                api.playlist(
+                    ctx.origin,
+                    token,
+                    playlistId,
+                    limit = LEGACY_DYNAMIC_COUNT_PAGE_SIZE,
+                    cursor = cursor,
+                )
+            }
+            val evaluated = detail.evaluated
+            counted += evaluated?.items?.size ?: 0
+            cursor = evaluated?.nextCursor
+            if (cursor.isNullOrBlank()) {
+                return PlaylistCount(revision = revision, count = counted)
+            }
+        }
+        return PlaylistCount(revision = revision, count = counted, hasMoreMatches = true)
+    }
+
     override suspend fun tracks(cursor: String?, limit: Int, query: String?): Page<Track> {
         val ctx = context()
         val page = session.authorized { _, token ->
@@ -835,6 +943,13 @@ class LiveMusicCatalog(
             nextTrackCursor = response.nextCursors.tracks,
             nextAlbumCursor = response.nextCursors.releases,
             nextArtistCursor = response.nextCursors.artists,
+            counts = response.counts?.let { counts ->
+                SearchCounts(
+                    tracks = counts.tracks,
+                    albums = counts.releases,
+                    artists = counts.artists,
+                )
+            },
         )
     }
 
@@ -1214,5 +1329,7 @@ class LiveMusicCatalog(
         const val PLAYLIST_PREFIX = "live:playlist:"
         private const val MAX_PAGE_FETCHES_PER_REQUEST = 20
         private const val USER_STATE_CACHE_MILLIS = 30_000L
+        private const val LEGACY_DYNAMIC_COUNT_PAGE_SIZE = 100
+        private const val LEGACY_DYNAMIC_COUNT_MAX_PAGES = 10
     }
 }

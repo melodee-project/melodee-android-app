@@ -66,7 +66,7 @@ private object VoicePlayDispatcher {
         val future = MediaController.Builder(app, token).buildAsync()
         pending?.let { previous ->
             pending = null
-            runCatching { MediaController.releaseFuture(previous) }
+            ignoreFailure { MediaController.releaseFuture(previous) }
         }
         pending = future
         future.addListener({
@@ -101,6 +101,6 @@ private object VoicePlayDispatcher {
 
     private fun release(future: ListenableFuture<MediaController>) {
         if (pending === future) pending = null
-        runCatching { MediaController.releaseFuture(future) }
+        ignoreFailure { MediaController.releaseFuture(future) }
     }
 }

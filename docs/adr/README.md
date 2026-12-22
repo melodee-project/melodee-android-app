@@ -13,13 +13,14 @@ ADRs record decisions, their rationale and consequences. **Accepted** records re
 | [0007](0007-build-and-compatibility.md) | Pinned build baseline and SDK support | Superseded by [0010](0010-modern-build-toolchain.md); SDK floor retained |
 | [0008](0008-demo-and-live-boundaries.md) | Honest runnable demo and explicit live integration boundary | Superseded by [0013](0013-authenticated-only-startup.md) |
 | [0009](0009-rotation-ambiguity.md) | Treat uncertain refresh rotation explicitly | Accepted client behavior; server recovery decision open |
-| [0010](0010-modern-build-toolchain.md) | Modern AGP 9.5.3 / Gradle 9.6.1 toolchain and built-in Kotlin | Accepted — current build baseline |
+| [0010](0010-modern-build-toolchain.md) | Modern AGP 9.5.3 / Gradle 9.9.4 toolchain and built-in Kotlin | Accepted — current build baseline; 2026-12-22 dependency refresh |
 | [0011](0011-live-native-api-integration.md) | Live native API, secure sessions and bounded streaming cache | Superseded by [0014](0014-native-api-v1-device-authorization.md) for endpoints, credential model, pagination and streaming |
 | [0012](0012-google-sign-in-plan.md) | Google sign-in plan and temporary placeholder | Proposed; server Google auth disabled |
 | [0013](0013-authenticated-only-startup.md) | Authenticated-only startup and no in-app demo catalog | Accepted — current product behavior |
 | [0014](0014-native-api-v1-device-authorization.md) | Native API v1 migration and the Android device-authorization credential model | Accepted for local implementation; live/vehicle qualification pending |
 | [0015](0015-listener-index-display-context-and-mix.md) | Listener index, track display context, configurable shuffle mix and self avatar | Accepted for local implementation (`6ddf418`); 1.9.0 server deployment pending |
 | [0016](0016-phone-voice-playback.md) | Phone voice playback, App Actions and assistant boundaries | Accepted for local implementation; Assistant NLU/Gemini/vehicle qualification pending |
+| [0017](0017-api-1-17-catalog-adoption.md) | Melodee API 1.17.0 adoption and catalog enhancements | Accepted for local implementation; live 1.17.0/device qualification pending |
 
 ## Template
 

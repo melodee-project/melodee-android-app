@@ -69,6 +69,7 @@ data class ServerPolicySnapshot(
     val communityRatings: Boolean = false,
     val favoritesReleases: Boolean = false,
     val accountAvatar: Boolean = false,
+    val dynamicPlaylists: Boolean = false,
 )
 
 /**
@@ -86,6 +87,7 @@ data class ServerInfo(
     val communityRatings: Boolean = false,
     val favoritesReleases: Boolean = false,
     val accountAvatar: Boolean = false,
+    val dynamicPlaylists: Boolean = false,
 )
 
 class NotSignedInException : Exception("Sign in to a Melodee server")
@@ -334,6 +336,7 @@ class LiveSessionManager(
             communityRatings = capabilities.communityRatings,
             favoritesReleases = capabilities.favoritesReleases,
             accountAvatar = capabilities.accountAvatar,
+            dynamicPlaylists = capabilities.dynamicPlaylists != null,
         )
     }
 

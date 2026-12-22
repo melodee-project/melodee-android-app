@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.Playlist
+import org.melodee.android.model.PlaylistCount
 import org.melodee.android.model.addablePlaylists
 import org.melodee.android.model.homePlaylists
 import org.melodee.android.model.isDynamicPlaylist
@@ -34,6 +35,45 @@ class PlaylistPresentationTest {
         val dynamic = playlist(kind = "dynamic", entryCount = 0, description = "   ")
 
         assertEquals("Dynamic playlist", playlistSubtitle(dynamic))
+    }
+
+    @Test
+    fun `dynamic playlists show the bounded evaluated count for their revision`() {
+        val dynamic = playlist(kind = "dynamic", entryCount = 0, revision = 4)
+
+        assertEquals(
+            "25 songs",
+            playlistSubtitle(
+                dynamic,
+                preferDescription = false,
+                count = PlaylistCount(revision = 4, count = 25),
+            ),
+        )
+        assertEquals(
+            "25+ songs",
+            playlistSubtitle(
+                dynamic,
+                preferDescription = false,
+                count = PlaylistCount(revision = 4, count = 25, hasMoreMatches = true),
+            ),
+        )
+        assertEquals(
+            "1 song",
+            playlistSubtitle(
+                dynamic,
+                preferDescription = false,
+                count = PlaylistCount(revision = 4, count = 1),
+            ),
+        )
+        // A count from an older revision must not label the current definition.
+        assertEquals(
+            "Dynamic playlist",
+            playlistSubtitle(
+                dynamic,
+                preferDescription = false,
+                count = PlaylistCount(revision = 3, count = 25),
+            ),
+        )
     }
 
     @Test
@@ -92,6 +132,7 @@ class PlaylistPresentationTest {
         entryCount: Int = 1,
         description: String? = null,
         owned: Boolean = true,
+        revision: Long = 1,
     ): Playlist = Playlist(
         id = id,
         title = "A playlist",
@@ -101,6 +142,6 @@ class PlaylistPresentationTest {
         kind = kind,
         visibility = if (owned) "private" else "public",
         owned = owned,
-        revision = 1,
+        revision = revision,
     )
 }

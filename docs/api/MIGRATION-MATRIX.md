@@ -1,23 +1,26 @@
 # Android → native Melodee API v1 migration matrix
 
-- **Current target:** the additive **1.9.0** artifact from the clean coordinated worktree
-  `melodee-api-1.9`, branch `feat/android-context-and-mix-clean` at `d64a6fb` (base
-  `263c110`). It is **local and not published**.
-- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.9.0**,
-  sha256 `59eb0a56a43aa5d8dc7a7edcd8b638aa0908e9efa7bcae7ca125e2b36fb4ba45`, 236 paths, 289 operations, 363 schemas.
-- **Vendored copy:** [`openapi-v1.json`](openapi-v1.json) — byte-identical to that artifact.
+- **Current target:** the released **1.17.0** contract from Melodee tag `v1.17.0` at
+  `4e6ed95737350e189bb847d1cafde475988019e4`.
+- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.17.0**,
+  sha256 `62b9fa6e141eb48f19d6a8a4fe965560a818d994f2c974c25568057bd1247362`, 267 paths, 328 operations, 444 schemas.
+- **Vendored copy:** [`openapi-v1.json`](openapi-v1.json) — byte-identical to that tagged artifact.
+- **Previous client target:** the local coordinated **1.9.0** worktree artifact at `d64a6fb`
+  (`melodee-api-1.9`, base `263c110`, 236 / 289 / 363, sha256
+  `59eb0a56a43aa5d8dc7a7edcd8b638aa0908e9efa7bcae7ca125e2b36fb4ba45`).
 - **Prior audited baselines:** **1.6.0** at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`
   (222 / 275 / 331, sha256 `6990fd53…`) and **1.3.0** at
   `9495ab1a218eccb4416b7417503bf3099a3b9edd` (212 / 257 / 304, sha256 `b8813675…`).
 - **Method:** the 1.3.0/1.6.0 rows below were verified against the route table
   (`api/src/http/api/mod.rs`), handlers, DTO structs, middleware scope enforcement and integration
-  tests at those baselines. The additive 1.9.0 client work is recorded in §7 and backed by the
-  server prechecks and Android tests listed there.
-- **Contract refresh:** 1.9.0 is additive over 1.6.0: nullable track/recent/playlist display
-  context, extended random-mix filters, favorite releases, self avatar plus `avatarRevision`,
-  portable release identity and five capability flags; 0 removals. The 1.6.0 baseline added
-  artist relationships and tracks/random; 1.3.0 added embedded listener state and per-entity
-  dislike/pin resources.
+  tests at those baselines. The additive 1.9.0 and 1.17.0 client work is recorded in §7/§8 and
+  backed by the Android tests listed there where service-side integration was not re-run.
+- **Contract refresh:** 1.17.0 is additive over 1.9.0 at the wire level: 31 new paths, 39 new
+  operations and 81 new schemas, with no path, operation or schema removed. Client-relevant
+  additions are complete search counts, optional Artist/Release sort, Release count/runtime and
+  `hasPrimaryArtwork`; most other additions are administrative, public-profile or interactive-only
+  operations and are not part of this client. The 1.6.0 baseline added artist relationships and
+  tracks/random; 1.3.0 added embedded listener state and per-entity dislike/pin resources.
 
 Status legend: **Migrated** = implemented in runtime code with test evidence;
 **Removed** = the server publishes no equivalent, so the control was deleted rather than faked;
@@ -41,14 +44,14 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 | Feature and source | Old request | Current Rust replacement | Scope | Pagination / errors | Status | Evidence |
 |---|---|---|---|---|---|---|
 | Home — `catalog/LiveMusicCatalog.home` | `GET /user/last-played`, `/albums`, `/playlists` page/pageSize | `GET /api/v1/releases?limit=8`, `GET /api/v1/playlists?limit=8`, `GET /api/v1/history/recent?limit=8` | `catalog.read`, `listener.read` | Bounded first pages only; no eager catalog download. Recent tracks stay title-level because the endpoint returns summaries, so no per-row N+1 hydration. The UI shows an API duration when present and never invents an artist/release for a bare summary. | Migrated | `LiveMusicCatalogTest` |
-| Albums list — `LiveMusicCatalog.albums` | `GET /api/v1/albums?page&pageSize&orderBy&orderDirection` | `GET /api/v1/releases?limit&cursor` | `catalog.read` | `{items,nextCursor}`; cursor is the last public id; page numbers no longer exist. Server orders by internal id (insertion order), which the UI labels honestly as "Albums", not "recently added". | Migrated | `MelodeeApiTest.releases use an opaque cursor…` |
-| Album detail and track order — `LiveMusicCatalog.album` / `albumTracks` | `GET /albums/{id}` + `GET /albums/{id}/songs?page` | `GET /api/v1/releases/{id}` | `catalog.read` | One request returns the complete ordered membership list (`discNumber`, `position`, `displayTitle`, `isAddition`); order is preserved, duplicates are legal, identity is the membership id. | Migrated | `MelodeeApiTest.release detail keeps membership order…`, `LiveMusicCatalogTest…` |
-| Artists list — `LiveMusicCatalog.artists` | `GET /artists?page` | `GET /api/v1/artists?limit&cursor` | `catalog.read` | `ArtistDto` is only `{id,name}`; the list cannot show counts and the UI does not invent them. | Migrated | `MelodeeApiTest`, `LiveCatalogMapper` |
+| Albums list — `LiveMusicCatalog.albums` | `GET /api/v1/albums?page&pageSize&orderBy&orderDirection` | `GET /api/v1/releases?limit&cursor&sort&direction` | `catalog.read` | `{items,nextCursor}`; page numbers no longer exist. Historical order is the default. On 1.15.0+ the Library offers Title, Artist, Year and Recently added; changing sort starts a new cursor generation, and a stale continuation is rejected before fetch. `hasPrimaryArtwork=false` uses the local placeholder and skips an owner-artwork request. | Migrated (additive 1.15.0) | `MelodeeApiTest.releases use an opaque cursor…`, `MelodeeApiTest.artist and release lists forward additive sort parameters`, `ServerInfoFeaturesTest`, `LiveCatalogMapperTest` |
+| Album detail and track order — `LiveMusicCatalog.album` / `albumTracks` | `GET /albums/{id}` + `GET /albums/{id}/songs?page` | `GET /api/v1/releases/{id}` | `catalog.read` | One request returns the complete ordered membership list (`discNumber`, `position`, `displayTitle`, `isAddition`); order is preserved, duplicates are legal, identity is the membership id. 1.11.0+ supplies complete `trackCount`, `runtimeMs`, `runtimeKnownTrackCount` and `hasPrimaryArtwork`; the client shows the count/runtime, marks a partial runtime as a lower bound, and omits an absent runtime. | Migrated | `MelodeeApiTest.release detail keeps membership order…`, `LiveCatalogMapperTest`, `AlbumPresentationTest` |
+| Artists list — `LiveMusicCatalog.artists` | `GET /artists?page` | `GET /api/v1/artists?limit&cursor&sort&direction` | `catalog.read` | `ArtistDto` remains `{id,name}` plus additive timestamps; the list cannot show counts and the UI does not invent them. On 1.15.0+ the Library offers Name and Recently added, with the same cursor-generation reset as Albums. | Migrated (additive 1.15.0) | `MelodeeApiTest`, `LiveCatalogMapper`, `ServerInfoFeaturesTest` |
 | Artist detail — `LiveMusicCatalog.artist` / `artistReleases` | `GET /artists/{id}` + `/albums` + `/songs` | `GET /api/v1/artists/{id}?limit&cursor` | `catalog.read` | Self-contained detail with a bounded nested release page (`releases.nextCursor`), alias list and real `releaseCount`/`trackCreditCount`. There is no artist-tracks endpoint; the client browses releases instead of fetching every release to build a track list. | Migrated (artist track list removed) | `MelodeeApiTest` |
 | Artist relationships — `LiveMusicCatalog.artistRelationships`, `PlayerViewModel.selectArtist` | none | `GET /api/v1/artists/{id}/relationships` (contract 1.6.0, ADR-0063) | `catalog.read` | Returns verified factual relationships only. The client keeps the navigable related artist, label and dates; a `404` is an empty list so pre-1.6.0 servers keep the artist screen intact. | Migrated (additive 1.6.0) | `MelodeeApiTest.artist relationships…`, `LiveMusicCatalogTest`, `LiveCatalogMapperTest` |
 | Songs list — `LiveMusicCatalog.tracks` | `GET /songs?page&pageSize&q` | `GET /api/v1/tracks?limit&cursor&q&sort&direction` | `catalog.read` | `TrackDto` is `{id,title,durationMs?,favorite}` plus additive 1.9.0 nullable `artistId`, `artistName`, `releaseId`, `releaseTitle`, `releaseYear`; sort enum `title\|artist\|release\|year`, direction `asc\|desc`; cursor is opaque base64url JSON bound to the filter/sort fingerprint. On a 1.6.0/1.8.0 server without context the client uses a bounded detail fallback and never fabricates fields. | Migrated | `MelodeeApiTest`, `LiveMusicCatalogTest`, `LiveCatalogMapperTest` |
 | Song detail — `LiveMusicCatalog.fetchTrackDetail` | `GET /songs/{id}` with `streamUrl` | `GET /api/v1/tracks/{id}` | `catalog.read` | Returns editorial revision, `preferredAsset {id,format,digest,playable,streamUrl}`, genres, credits, bounded memberships. | Migrated | `MelodeeApiTest.track detail parses the preferred immutable asset` |
-| Search — `LiveMusicCatalog.searchDomain`, `PlayerViewModel.search` | `POST /api/v1/search` grouped body with `artistPage/albumPage/songPage` | `GET /api/v1/search?q&type=all\|artists\|releases\|tracks&limit&cursor` | `catalog.read` | Per-type continuation cursors in `nextCursors`; a cursor is valid only with its matching `type` and query. The UI now debounces 400 ms, requires two characters, skips unchanged trimmed queries, keeps prior results visible and discards superseded generations. A loaded count is never shown as a total. Track results carry the 1.9.0 display context when present. | Migrated | `MelodeeApiTest.search is a get…`, `CursorPagerTest.a superseded generation is discarded`, `SearchPolicyTest` |
+| Search — `LiveMusicCatalog.searchDomain`, `PlayerViewModel.search` | `POST /api/v1/search` grouped body with `artistPage/albumPage/songPage` | `GET /api/v1/search?q&type=all\|artists\|releases\|tracks&limit&cursor` | `catalog.read` | Per-type continuation cursors in `nextCursors`; a cursor is valid only with its matching `type` and query. The UI now debounces 400 ms, requires two characters, skips unchanged trimmed queries, keeps prior results visible and discards superseded generations. 1.16.0 adds complete match totals (`counts`), shown in section headers only when present; a missing total is unknown, and a loaded page is never presented as a total. Track results carry the 1.9.0 display context when present. | Migrated | `MelodeeApiTest.search is a get…`, `LiveMusicCatalogTest.search maps complete server match totals`, `SearchPolicyTest` |
 | Favorites lists — `LiveMusicCatalog.favorites`, `favoriteArtists`, `favoriteReleases` | `GET /user/songs/liked?page` | `GET /api/v1/favorites`, `/favorites/artists`, 1.9.0 `/favorites/releases` with `limit&cursor` | `catalog.read` / `listener.read` | Cursor pages of Track/Artist/Release summaries. The Library card shows true track/release/artist counts; favorite releases fall back to portable ids plus bounded release details on older servers. | Migrated | `LiveMusicCatalogTest.favoritesAndSearch…`, `MixApiTest.favorite releases…` |
 | Favorite a Track — `LiveMusicCatalog.setFavorite` | `POST /songs/starred/{id}/{bool}` | `PUT` / `DELETE /api/v1/tracks/{id}/favorite` | `catalog.favorite.write` | Idempotent set; returns `{trackId,favorite}`; 404 for an unknown/retired track. | Migrated | `MelodeeApiTest.favorite mutations…` |
 | Favorite an album — `PlayerViewModel.favoriteAlbum` | `POST /albums/starred/{id}/{bool}` | `GET` / `PUT` / `DELETE /api/v1/releases/{id}/favorite` | `catalog.favorite.write` | Idempotent; returns `{releaseId,favorite}`. Detail state is embedded in `ReleaseDetail.listenerState`; mutations update the selected release. | Migrated | `MelodeeApiTest.artist and release favorites…`, `LiveMusicCatalogTest.artistAndReleaseListenerStateAndMutations` |
@@ -86,7 +89,7 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 
 | Feature and source | Old request | Current Rust replacement | Credential | Caching | Status | Evidence |
 |---|---|---|---|---|---|---|
-| Album artwork — `live/catalog/LiveCatalogMapper.ownerArtwork` | `/images/{id}/{size}` (anonymous) | `GET /api/v1/artworks/release/{id}` | public; bearer also accepted | Owner route serves the current 500 px variant: `Cache-Control: public, max-age=300`, strong `ETag`, 304 on `If-None-Match`, JPEG placeholder (200) when the owner has no art. Track artwork prefers the release cover; the 1.9.0 track route also falls back to the containing release. | Migrated | `ArtworkAuthInterceptorTest`, `LiveCatalogMapperTest`, live phone §27 |
+| Album artwork — `live/catalog/LiveCatalogMapper.ownerArtwork` | `/images/{id}/{size}` (anonymous) | `GET /api/v1/artworks/release/{id}` | public; bearer also accepted | Owner route serves the current 500 px variant: `Cache-Control: public, max-age=300`, strong `ETag`, 304 on `If-None-Match`, JPEG placeholder (200) when the owner has no art. Track artwork prefers the release cover; the 1.9.0 track route also falls back to the containing release. A 1.15.0 `hasPrimaryArtwork=false` uses the same placeholder for the Release and its detail tracks without the owner request. | Migrated | `ArtworkAuthInterceptorTest`, `LiveCatalogMapperTest`, live phone §27 |
 | Artist / track / playlist artwork | same | `GET /api/v1/artworks/{artist\|track\|playlist}/{id}` | public; private playlist art needs the owner's credential | Private playlist artwork is `private, no-store` and 404 for an anonymous caller, so the shared image client attaches the current credential only to same-origin `/api/v1/artworks/` requests. | Migrated | `ArtworkAuthInterceptorTest` |
 | Immutable variant | `/images/{id}/{size}` | `GET /api/v1/artworks/{artworkId}/{revision}/{size}` (size `100\|250\|500`) | public | `public, max-age=31536000, immutable`; any other size is 404, so the client requests only the owner route's supported variant. | N/A (owner route preferred) | artwork audit report |
 | Image caching — `artwork/ArtworkImageLoader.kt` | default Coil singleton: no disk cache, no credential handling | same origin | — | One process-wide loader with a bounded memory cache (15 %) and a bounded disk cache (256 MiB) isolated from the audio cache. Coil 3's default `CacheStrategy` honours `Cache-Control`, `ETag`/`If-None-Match`, 304 and `no-store`, so fresh art costs no request and stale unchanged art reuses its bytes. | Migrated | `ArtworkAuthInterceptorTest`, `ArtworkCachePolicy` |
@@ -131,7 +134,23 @@ These were removed rather than kept as no-ops, silent successes or legacy calls:
 | Favorite releases | `GET /api/v1/favorites/releases` | Direct page when advertised, otherwise portable ids plus release details. | `MixApiTest`, phone verification |
 | Self avatar | `GET /api/v1/profile/avatar`, `Principal.avatarRevision` | Same-origin authenticated Coil request with revision cache-busting and display-name initial fallback. | `ArtworkAuthInterceptorTest`, server integration test |
 | Add to playlist | `/playlists/import`, `/playlists/{id}/entries` | Owned-playlist picker or create-new; revision conflict refreshes once and retries. | `MixApiTest`, phone verification |
-| Dynamic playlist count | `GET /playlists/{id}` bounded evaluation | Tiles say "Dynamic playlist"; detail shows `N songs`/`N+ songs`/no-match, never `0 songs`. | `PlaylistPresentationTest`, phone verification |
+| Dynamic playlist count | `POST /playlists/{id}/evaluations` bounded count + `DELETE /playlist-evaluations/{id}`; `GET /playlists/{id}` fallback | Library rows show the evaluated `N songs`/`N+ songs` for a matching revision, otherwise "Dynamic playlist"; detail shows `N songs`/`N+ songs`/no-match, never `0 songs`. | `PlaylistPresentationTest`, `LiveMusicCatalogTest`, phone verification |
 | Search flow | — (client-only) | 400 ms debounce, two-character minimum, unchanged-query skip, previous results retained with a small progress bar and a one-character hint. | `SearchPolicyTest`, phone verification |
 | About versions | `/capabilities` | App version, server version and API version with an explicit unavailable/not-connected state. | `LiveSessionManagerTest`, phone verification |
 | Tab root navigation | — | A tab tap pops to the tab root; a destination listener is the single selection source. | `LibraryNavigationTest`, phone verification |
+
+## 8. API 1.17.0 adoption (2026-12-22)
+
+The 1.17.0 tag is additive over 1.9.0; no existing Android request was removed or
+redefined. The adopted consumer-facing additions are:
+
+| Feature | Server surface | Client behaviour | Evidence |
+|---|---|---|---|
+| Search totals | `Search.counts.artists/releases/tracks` | Show complete totals in section headers; omit when absent. Never substitute the loaded page size. | `MelodeeApiTest.search is a get…`, `LiveMusicCatalogTest.search maps complete server match totals` |
+| Catalog sort | `sort`/`direction` on `GET /artists` and `GET /releases` | Version-gated at 1.15.0 because no capability flag exists; default historical order; changing sort restarts the cursor chain. | `MelodeeApiTest.artist and release lists forward additive sort parameters`, `ServerInfoFeaturesTest`, `CursorPagerTest` |
+| Release detail metadata | `trackCount`, `runtimeMs`, `runtimeKnownTrackCount`, `hasPrimaryArtwork` | Show server count/runtime, mark a partial runtime `+`, omit absent runtime, and use the local placeholder when no primary artwork exists. | `LiveCatalogMapperTest`, `AlbumPresentationTest` |
+| Unimplemented by design | Admin artwork/merge/ingest/storage; interactive-only profile settings and avatar writes; public-profile browsing; `maxArtworkBytes` | Not exposed as fake or disabled product controls. The device credential cannot satisfy the interactive recent-auth contract. | [ADR-0017](../adr/0017-api-1-17-catalog-adoption.md) |
+
+The full 1.17.0 contract also adds public profile reads and a broad administrative
+surface. Their omission is a scope decision with the credential model recorded in
+ADR-0014, not a claim that the server lacks them.

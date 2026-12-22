@@ -69,6 +69,21 @@ class CursorPagerTest {
     }
 
     @Test
+    fun `a stale continuation generation does not fetch with a newer sort cursor`() = runTest {
+        val source = Source()
+        val pager = CursorPager<String> { cursor ->
+            source.page(cursor, listOf("a"), "next")
+        }
+        pager.begin(10L)
+        val first = pager.first() as CursorPager.LoadResult.Loaded
+        pager.begin(11L)
+        val stale = pager.more(first.nextCursor, generation = 10L)
+
+        assertTrue(stale is CursorPager.LoadResult.Stale)
+        assertEquals(1, source.calls)
+    }
+
+    @Test
     fun `failure is retryable and does not mark completion`() = runTest {
         var fail = true
         val pager = CursorPager<String> {

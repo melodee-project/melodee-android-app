@@ -53,10 +53,10 @@ class MelodeeContainer(private val app: MelodeeApplication) {
         scope = appScope,
         allowInsecureLoopback = BuildConfig.DEBUG,
         onSessionCleared = {
-            runCatching { audioCache.clearAccountAudio() }
-            runCatching { queueStore.clearAll() }
-            runCatching { app.database.pendingPlayDao().clear() }
-            runCatching { liveCatalog.clearCaches() }
+            ignoreFailure { audioCache.clearAccountAudio() }
+            ignoreFailure { queueStore.clearAll() }
+            ignoreFailure { app.database.pendingPlayDao().clear() }
+            ignoreFailure { liveCatalog.clearCaches() }
             mutableServerInfo.value = org.melodee.android.live.auth.ServerInfo()
             sessionCleared.tryEmit(Unit)
         },
@@ -92,7 +92,7 @@ class MelodeeContainer(private val app: MelodeeApplication) {
             session.authState.collect { state ->
                 if (state == org.melodee.core.auth.AuthenticationState.READY) {
                     refreshServerInfo()
-                    runCatching { playReporter.flush() }
+                    ignoreFailureSuspend { playReporter.flush() }
                 }
             }
         }
@@ -112,6 +112,7 @@ class MelodeeContainer(private val app: MelodeeApplication) {
                     communityRatings = snapshot.communityRatings,
                     favoritesReleases = snapshot.favoritesReleases,
                     accountAvatar = snapshot.accountAvatar,
+                    dynamicPlaylists = snapshot.dynamicPlaylists,
                 )
             }
         }

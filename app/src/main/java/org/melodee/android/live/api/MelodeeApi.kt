@@ -245,10 +245,18 @@ class MelodeeApi(
         accessToken: String,
         limit: Int,
         cursor: String? = null,
+        sort: String? = null,
+        direction: String? = null,
     ): ListDto<ArtistDto> = jsonResponse(
         authorizedGet(origin, accessToken, "api/v1/artists") {
             addQueryParameter("limit", limit.toString())
             cursor?.let { addQueryParameter("cursor", it) }
+            sort?.takeIf(String::isNotBlank)?.let {
+                addQueryParameter("sort", it)
+                direction?.takeIf(String::isNotBlank)?.let { value ->
+                    addQueryParameter("direction", value)
+                }
+            }
         },
         ListDto.serializer(ArtistDto.serializer()),
     )
@@ -287,10 +295,18 @@ class MelodeeApi(
         accessToken: String,
         limit: Int,
         cursor: String? = null,
+        sort: String? = null,
+        direction: String? = null,
     ): ListDto<ReleaseDto> = jsonResponse(
         authorizedGet(origin, accessToken, "api/v1/releases") {
             addQueryParameter("limit", limit.toString())
             cursor?.let { addQueryParameter("cursor", it) }
+            sort?.takeIf(String::isNotBlank)?.let {
+                addQueryParameter("sort", it)
+                direction?.takeIf(String::isNotBlank)?.let { value ->
+                    addQueryParameter("direction", value)
+                }
+            }
         },
         ListDto.serializer(ReleaseDto.serializer()),
     )
@@ -782,6 +798,54 @@ class MelodeeApi(
         },
         PlaylistDetailDto.serializer(),
     )
+
+    /**
+     * Begin a short-lived bounded evaluation and read its result count.
+     *
+     * The caller cancels the returned evaluation id when it is done so the account
+     * does not accumulate live evaluation sessions.
+     */
+    suspend fun createPlaylistEvaluation(
+        origin: ServerOrigin,
+        accessToken: String,
+        playlistId: String,
+        revision: Long,
+        idempotencyKey: String,
+        pageSize: Int = 1,
+    ): PlaylistEvaluationPageDto {
+        val body = json.encodeToString(
+            PlaylistEvaluationCreateDto(
+                revision = revision,
+                mode = "explicit",
+                pageSize = pageSize.coerceIn(1, 100),
+            ),
+        )
+        return jsonResponse(
+            authorized(
+                origin,
+                accessToken,
+                origin.api("api/v1/playlists/${playlistId.encoded()}/evaluations"),
+            )
+                .header("Idempotency-Key", idempotencyKey)
+                .post(body.toRequestBody(jsonMediaType)).build(),
+            PlaylistEvaluationPageDto.serializer(),
+        )
+    }
+
+    /** Release one short-lived evaluation session created for a count read. */
+    suspend fun deletePlaylistEvaluation(
+        origin: ServerOrigin,
+        accessToken: String,
+        evaluationId: String,
+    ) {
+        executeNoContent(
+            authorized(
+                origin,
+                accessToken,
+                origin.api("api/v1/playlist-evaluations/${evaluationId.encoded()}"),
+            ).delete().build(),
+        )
+    }
 
     /** Create or append playlist entries idempotently (native contract 1.6.0). */
     suspend fun importPlaylist(

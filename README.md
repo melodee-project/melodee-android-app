@@ -11,10 +11,10 @@
 <p align="center">
   <a href="https://github.com/melodee-project/melodee-android-app/actions/workflows/android.yml"><img src="https://github.com/melodee-project/melodee-android-app/actions/workflows/android.yml/badge.svg?branch=main" alt="Android CI build"></a>
   <a href="https://github.com/melodee-project/melodee-android-app/releases/latest"><img src="https://img.shields.io/github/v/release/melodee-project/melodee-android-app" alt="Latest release"></a>
-  <a href="app/build.gradle.kts"><img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%E2%80%9336)-3DDC84?logo=android&logoColor=white" alt="Android 10+ (API 29-36)"></a>
-  <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.4"></a>
+  <a href="app/build.gradle.kts"><img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%E2%80%9337)-3DDC84?logo=android&logoColor=white" alt="Android 10+ (API 29-37)"></a>
+  <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Kotlin-2.5-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.5"></a>
   <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3"></a>
-  <a href="docs/api/README.md"><img src="https://img.shields.io/badge/Melodee%20API-v1%20(OpenAPI%201.9.0)-8B5CF6" alt="Melodee API v1 OpenAPI 1.9.0"></a>
+  <a href="docs/api/README.md"><img src="https://img.shields.io/badge/Melodee%20API-v1%20(OpenAPI%201.17.0)-8B5CF6" alt="Melodee API v1 OpenAPI 1.17.0"></a>
 </p>
 
 <p align="center">
@@ -37,18 +37,19 @@
 
 ## Status
 
-- **API contract:** Native Melodee API v1, vendored at the additive **OpenAPI 1.9.0** artifact (`melodee` worktree `melodee-api-1.9`, commit `d64a6fb`, based on `263c110`); prior baselines are 1.6.0 (`3929300`) and 1.3.0 (`9495ab1`).
-- **Verified:** Deterministic fixture tests, JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack and live-account phone playback/play-reporting (Galaxy S22, 2026-12-13), Android Auto projection via DHU 2.0 (Android Auto 18.1), and direct `MEDIA_PLAY_FROM_SEARCH` phone voice dispatch on the attached Galaxy S22.
-- **Not yet qualified:** Authorised production deployment, physical vehicle road testing, multi-hour soak/dead-zone endurance, Google Play Store publication, actual Assistant NLU routing, Gemini phone playback (known unsupported) and vehicle voice. See [VALIDATION.md](VALIDATION.md) for exact evidence.
-- **Release:** `2026.12.2` signed sideload APK, published from tag `v2026.12.2`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases).
+- **API contract:** Native Melodee API v1, vendored at the released additive **OpenAPI 1.17.0** artifact (Melodee tag `v1.17.0`, commit `4e6ed95`); the previous client target was the local 1.9.0 worktree artifact (`d64a6fb`), with audited 1.6.0 (`3929300`) and 1.3.0 (`9495ab1`) baselines retained in the contract history.
+- **Verified:** Deterministic fixture tests, JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack and live-account phone playback/play-reporting (Galaxy S22, 2026-12-13), Android Auto projection via DHU 2.0 (Android Auto 18.1), and direct `MEDIA_PLAY_FROM_SEARCH` phone voice dispatch on the attached Galaxy S22. The additive 1.17.0 search totals, catalog sort, Release metadata and primary-artwork handling are unit/MockWebServer tested.
+- **Not yet qualified:** Authorised production deployment, live-server qualification of the new 1.17.0 catalog additions, physical vehicle road testing, multi-hour soak/dead-zone endurance, Google Play Store publication, actual Assistant NLU routing, Gemini phone playback (known unsupported) and vehicle voice. See [VALIDATION.md](VALIDATION.md) for exact evidence.
+- **Release:** `2026.12.2` signed sideload APK, published from tag `v2026.12.2`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases). The API 1.17.0 and dependency refresh is in the unreleased working tree.
 
 ## Features
 
 ### Listening & browsing
 - **Phone navigation:** Clean dark Material 3 UI with **Home**, **Search**, **Library**, and **Settings** (no separate Car tab).
 - **Home dashboard:** Featured album, **Shuffle mix** (`GET /api/v1/tracks/random`), **At a glance** server catalog / 30-day listening / library totals with explicit no-cache refresh, playlists, and recently played tracks.
-- **Catalog & discovery:** Opaque cursor-paged Artists, Releases, Tracks, Playlists, Favorites, and per-type debounced Search with superseded-request cancellation.
-- **Rich detail views:** Artist Detail with **Related artists** (`GET /api/v1/artists/{artist_id}/relationships`, graceful 404 fallback on pre-1.6.0 servers), Release Detail, and Playlist Detail preserving entry order and duplicate tracks.
+- **Catalog & discovery:** Opaque cursor-paged Artists, Releases, Tracks, Playlists, Favorites, and per-type debounced Search with superseded-request cancellation. Search section headers show complete server match totals when the server publishes them.
+- **Server-aware sorting:** Library → Albums offers Title, Artist, Year and Recently added, and Artists offers Name and Recently added, on servers version 1.15.0 or newer. The historical order remains the default and changing sort starts a new cursor chain.
+- **Rich detail views:** Artist Detail with **Related artists** (`GET /api/v1/artists/{artist_id}/relationships`, graceful 404 fallback on pre-1.6.0 servers), Release Detail with server-provided track count and runtime (partial runtimes marked with `+`), and Playlist Detail preserving entry order and duplicate tracks. Release rows and their detail tracks with `hasPrimaryArtwork=false` use the bundled placeholder without an unnecessary artwork request.
 - **Listener state:** Track, Artist, and Release favorites (hearts), 1–5 star ratings, dislikes, and pins from embedded detail state, with instant in-place updates.
 
 ### Playback, caching & reporting
@@ -173,9 +174,9 @@ flowchart TD
 ```text
 app/                  Android app: Compose UI, Media3 service, Room/DataStore, live API & cache
 core/                 Pure-Kotlin auth coordinator, cursor pager, prefetch planner & stream policy
-gradle/               Gradle 9.6.1 wrapper and pinned version catalog (libs.versions.toml)
-docs/adr/             Architecture Decision Records (ADR-0001 through ADR-0016)
-docs/api/             Vendored OpenAPI 1.9.0 spec, contract summary, migration matrix & fixtures
+gradle/               Gradle 9.9.4 wrapper and pinned version catalog (libs.versions.toml)
+docs/adr/             Architecture Decision Records (ADR-0001 through ADR-0017)
+docs/api/             Vendored OpenAPI 1.17.0 spec, contract summary, migration matrix & fixtures
 docs/design/          Design system tokens and screen UX specifications
 design/               Official branding assets and reference notes
 scripts/              Read-only server smoke script and test audio fixture generator
@@ -186,7 +187,7 @@ scripts/              Read-only server smoke script and test audio fixture gener
 - [PlaybackService.kt](app/src/main/java/org/melodee/android/playback/PlaybackService.kt) — sole `ExoPlayer`/`MediaLibrarySession` owner, Android Auto browse/search, play sampling, and queue restoration.
 - [PlayerViewModel.kt](app/src/main/java/org/melodee/android/playback/PlayerViewModel.kt) — `MediaController` state, cursor-paged library, search, detail screens, and stats refresh.
 - [LiveMusicCatalog.kt](app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt) — authenticated catalog, bounded LRU caches, and Android Auto cursor→page bridge.
-- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (OpenAPI 1.9.0).
+- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (OpenAPI 1.17.0).
 - [LiveSessionManager.kt](app/src/main/java/org/melodee/android/live/auth/LiveSessionManager.kt) & [KeystoreSessionStore.kt](app/src/main/java/org/melodee/android/live/auth/KeystoreSessionStore.kt) — device-authorization flow and encrypted atomic credential store.
 - [MelodeeStreamDataSource.kt](app/src/main/java/org/melodee/android/live/cache/MelodeeStreamDataSource.kt) & [AudioCache.kt](app/src/main/java/org/melodee/android/live/cache/AudioCache.kt) — per-connection credentialed streaming, `401`/`416` handling, and shared bounded cache.
 - [SessionCoordinator.kt](core/src/main/kotlin/org/melodee/core/auth/SessionCoordinator.kt) & [PrefetchPlanner.kt](core/src/main/kotlin/org/melodee/core/cache/PrefetchPlanner.kt) — Android-independent `:core` policy modules.
@@ -200,14 +201,14 @@ scripts/              Read-only server smoke script and test audio fixture gener
 |---|---|
 | Android Studio | **Rabbit 2 (2026.2.2)** or newer (for AGP 9.5) |
 | JDK | **JDK 21** (required to run Gradle; bytecode target 17) |
-| Android SDK | **Platform 36** and **Build Tools 36.0.0** (min API 29) |
-| Gradle | **9.6.1** via checked-in `./gradlew` wrapper |
+| Android SDK | **Platform 37.1** and **Build Tools 36.0.0** (min API 29) |
+| Gradle | **9.9.4** via checked-in `./gradlew` wrapper |
 
 ### Open in Android Studio
 
 1. Open the repository root containing `settings.gradle.kts` (not `app/`).
-2. Configure Gradle to use **JDK 21** and ensure Android SDK Platform 36 is installed.
-3. Select the **app** run configuration and run on an **API 29–36** emulator or device.
+2. Configure Gradle to use **JDK 21** and ensure Android SDK Platform 37.1 is installed.
+3. Select the **app** run configuration and run on an **API 29–37** emulator or device.
 
 ### Command-line build & test
 
@@ -228,10 +229,10 @@ On Windows, use `gradlew.bat` instead of `./gradlew`.
 
 | Layer | Technology |
 |---|---|
-| Language & build | Kotlin 2.4.21, AGP 9.5.3 (built-in Kotlin), Gradle 9.6.1, KSP 2.3.14 ([ADR-0010](docs/adr/0010-modern-build-toolchain.md)) |
-| UI | Jetpack Compose (BOM 2026.06.01), Material 3, Navigation Compose 2.9.8, Coil 3.5.0 |
-| Media | AndroidX Media3 1.11.1 (`ExoPlayer`, `MediaLibrarySession`, `SimpleCache`) |
-| Networking & data | Typed OkHttp 5.4.0, `kotlinx.serialization` 1.13.0, Room 2.8.5, DataStore 1.3.0, Coroutines 1.11.0 |
+| Language & build | Kotlin 2.5.0, AGP 9.5.3 (built-in Kotlin), Gradle 9.9.4, KSP 2.3.16 ([ADR-0010](docs/adr/0010-modern-build-toolchain.md)) |
+| UI | Jetpack Compose (BOM 2026.12.00), Material 3, Navigation Compose 2.10.2, Coil 3.7.0 |
+| Media | AndroidX Media3 1.11.2 (`ExoPlayer`, `MediaLibrarySession`, `SimpleCache`) |
+| Networking & data | Typed OkHttp 5.5.1, `kotlinx.serialization` 1.13.0, Room 2.8.5, DataStore 1.3.0, Coroutines 1.11.0 |
 
 Exact pinned versions live in [gradle/libs.versions.toml](gradle/libs.versions.toml).
 
@@ -243,7 +244,7 @@ Exact pinned versions live in [gradle/libs.versions.toml](gradle/libs.versions.t
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) — Phased implementation status
 - [VALIDATION.md](VALIDATION.md) — Executed verification commands and evidence
 - [docs/RELEASING.md](docs/RELEASING.md) — Signed sideload release and verification guide
-- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.9.0 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
+- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.17.0 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
 - [docs/adr/README.md](docs/adr/README.md) — Architecture Decision Records
 - [docs/design/DESIGN-SYSTEM.md](docs/design/DESIGN-SYSTEM.md) & [docs/design/UX-SPEC.md](docs/design/UX-SPEC.md) — Visual design tokens and UX behavior
 - [AGENTS.md](AGENTS.md) — Repository engineering and collaboration rules

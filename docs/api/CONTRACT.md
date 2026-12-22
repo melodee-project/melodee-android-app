@@ -1,16 +1,16 @@
 # Melodee native API v1 — Android implementation contract
 
-- **Status:** implemented against the vendored additive **1.9.0** contract (local coordinated
-  worktree); **not** a live-server, head-unit or vehicle qualification.
-- **OpenAPI input:** [openapi-v1.json](openapi-v1.json) (1.9.0), provenance in
-  [README.md](README.md). Prior baselines: 1.6.0 and 1.3.0.
+- **Status:** implemented against the released **1.17.0** contract; **not** a live-server,
+  head-unit or vehicle qualification.
+- **OpenAPI input:** [openapi-v1.json](openapi-v1.json) (1.17.0, tag `v1.17.0`), provenance in
+  [README.md](README.md). Prior baselines: the local 1.9.0 worktree artifact, 1.6.0 and 1.3.0.
 - **Per-feature detail:** [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 - **Client entry points:** `app/src/main/java/org/melodee/android/live/api/`,
   `live/auth/`, `live/cache/`, `live/catalog/`, `live/report/`, `artwork/`.
 - **Decision records:** [ADR-0014](../adr/0014-native-api-v1-device-authorization.md)
-  (credential model) and
-  [ADR-0015](../adr/0015-listener-index-display-context-and-mix.md) (listener index,
-  display context, shuffle mix and self avatar).
+  (credential model), [ADR-0015](../adr/0015-listener-index-display-context-and-mix.md)
+  (listener index, display context, shuffle mix and self avatar) and
+  [ADR-0017](../adr/0017-api-1-17-catalog-adoption.md) (API 1.17.0 adoption and scope).
 
 ## 1. Transport and origin rules
 
@@ -226,6 +226,25 @@ The local 1.9.0 worktree adds the following, all optional to the client until th
 These fields are additive; a 1.6.0/1.8.0 server keeps the app's fallback paths, including
 bounded per-track detail context and a display-name avatar initial.
 
+## 8.2 Additive 1.17.0 catalog fields
+
+The released 1.17.0 contract adds the following consumer-facing fields and parameters.
+Each is optional to this client so older deployments keep working:
+
+| Area | Addition | Client rule |
+|---|---|---|
+| Search | `Search.counts` with complete `artists`/`releases`/`tracks` totals | Show totals in section headers only when present. A missing count is unknown, never zero; loaded pages are not totals. |
+| Catalog sorting | `sort`/`direction` on `GET /api/v1/artists` (`artist`, `created`) and `GET /api/v1/releases` (`mainArtist`, `release`, `originalYear`, `created`, `updated`) | Offer the controls only when `serverVersion` is at least 1.15.0 because there is no capability flag. The default remains the historical server order. Changing sort starts a new pager generation and cursor chain; a stale continuation is rejected before fetch. |
+| Release metadata | `ReleaseDetail.trackCount`, `runtimeMs`, `runtimeKnownTrackCount` | Prefer the server count, fall back to the loaded membership count on older servers. Omit an absent runtime; mark a runtime known for fewer Tracks than the release contains as a lower bound (`+`). |
+| Release artwork | Optional `hasPrimaryArtwork` on Release summaries/details | A false value uses the bundled placeholder for the Release and its detail track rows without an owner-artwork request. True or absent keeps the same-origin owner route and its server fallback. |
+| Artwork limit | Optional `maxArtworkBytes` capability | Present in the contract but not consumed in the app; there is no image-upload surface. |
+
+Not adopted by this client: the admin artwork provider/merge/ingest/storage surfaces;
+interactive-only `GET/PATCH /profile/settings` and `POST/DELETE /profile/avatar` (the
+device credential must not satisfy recent authentication); and public-profile browsing
+(`/public/profiles/...`), a separate social product surface. These exclusions do not
+reduce what the client can read for the signed-in account.
+
 ## 9. Unsupported controls
 
 Artist, Release and Track detail responses embed the authenticated caller's
@@ -235,7 +254,9 @@ Removing a rating uses `DELETE` (0 is not a valid stored rating). Removed rather
 faked: username/password and Google sign-in (no usable Android workflow), server-side queue
 (does not exist) and offline metadata mirror (removed in database v3). Playlist mutation is
 now limited to the add-to-playlist path (idempotent import create, revision-guarded entry
-append); edit/reorder/delete are still not implemented.
+append); edit/reorder/delete are still not implemented. Public-profile editing and
+public-profile browsing are additionally outside the current product surface; the client
+does not present them as unavailable controls.
 See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 
 ## 10. Not qualified
@@ -243,9 +264,10 @@ See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 - A live **1.8.0** account/deployment was exercised from the physical phone for the
   listener/UX review (navigation, metadata, artwork fallbacks, favorites, pinned albums,
   playlists, long-press actions, badges, dynamic counts and About). That is not a
-  qualification of the additive **1.9.0** server: the avatar, community-rated shuffle and
-  release/artist dislike filters are implemented and server-tested but require an
-  authorized deployment.
+  qualification of the additive **1.9.0** or **1.17.0** contract. Search totals, catalog
+  sort, release runtime/count and the primary-artwork flag are implemented and
+  unit/MockWebServer tested; a live 1.17.0 deployment still requires authorized
+  qualification.
 - No four-hour live soak, no Android Auto Desktop Head Unit run, no physical vehicle run.
 - No live refresh rotation (the Android credential cannot rotate), no dead-zone endurance,
   no disk-full or large-lossless measurement.

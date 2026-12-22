@@ -6,6 +6,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.melodee.android.ignoreFailure
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.auth.LiveSessionManager
 import org.melodee.android.live.cache.AudioCache
@@ -69,7 +70,7 @@ class Media3TrackDownloader(
         try {
             withContext(Dispatchers.IO) { writer.cache() }
         } finally {
-            runCatching { dataSource.close() }
+            ignoreFailure { dataSource.close() }
         }
         return if (cancelledForBudget) 0 else audioCache.cachedBytes(key)
     }
