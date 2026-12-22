@@ -10,6 +10,7 @@ import org.melodee.android.catalog.LiveMediaItems
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.QueueContext
+import org.melodee.android.model.ShuffleMixMode
 import org.melodee.android.model.ShuffleMixState
 import org.melodee.android.model.ShuffleSource
 import org.melodee.android.model.Track
@@ -68,7 +69,7 @@ class QueueContextMediaItemTest {
 
     @Test
     fun `shuffle mix continuation survives metadata resolution`() {
-        val mix = ShuffleMixState(ShuffleSource.FAVORITES, 4, "mix-seed", "next-page")
+        val mix = ShuffleMixState(ShuffleSource.FAVORITES, 4, ShuffleMixMode.SEEDED_CURSOR, "mix-seed", "next-page")
         val source = LiveMediaItems.withShuffleMix(
             LiveMediaItems.withQueueContext(playableItem(), QueueContext.RADIO, "shuffle"),
             mix,

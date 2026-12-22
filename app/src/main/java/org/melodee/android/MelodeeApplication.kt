@@ -15,7 +15,7 @@ class MelodeeApplication : Application(), SingletonImageLoader.Factory {
     val container by lazy { MelodeeContainer(this) }
     val database by lazy {
         Room.databaseBuilder(this, PlaybackDatabase::class.java, "melodee.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
     }
     val preferences by lazy { UserPreferences(this) }
@@ -63,6 +63,28 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
                 "`completion` TEXT NOT NULL, `occurredAtMillis` INTEGER NOT NULL, " +
                 "`attempts` INTEGER NOT NULL, `lastAttemptAtMillis` INTEGER NOT NULL, " +
                 "PRIMARY KEY(`eventId`))",
+        )
+    }
+}
+
+/**
+ * Adds normalized live-queue rows. The legacy queue_snapshot row stays readable so an
+ * existing installation migrates on its next queue write without losing continuation
+ * state or risking a large-blob rewrite during the Room migration itself.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `queue_state` (`accountKey` TEXT NOT NULL, " +
+                "`currentIndex` INTEGER NOT NULL, `positionMs` INTEGER NOT NULL, " +
+                "`shuffle` INTEGER NOT NULL, `repeatMode` INTEGER NOT NULL, " +
+                "`shuffleOrder` TEXT NOT NULL, `context` TEXT NOT NULL, `contextId` TEXT, " +
+                "`mix` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`accountKey`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `queue_item` (`accountKey` TEXT NOT NULL, " +
+                "`ordinal` INTEGER NOT NULL, `entryId` TEXT NOT NULL, `track` TEXT NOT NULL, " +
+                "PRIMARY KEY(`accountKey`, `ordinal`))",
         )
     }
 }

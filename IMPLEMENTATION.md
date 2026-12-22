@@ -1,6 +1,6 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-22 • **App:** 2026.12.2 (released); the unreleased tree targets API 1.17.0 plus the unreleased additive capabilities in ADR-0018
+**Date:** 2026-12-22 • **App:** 2026.12.3 (targets API 1.17.0 plus capability-gated additive capabilities in ADR-0018 and continuous playback/recovery/queue-scale work in ADR-0019)
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
@@ -24,7 +24,7 @@ there is no offline catalog, demo library or user-managed download.
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache, including an unknown-content-length byte ceiling | Real disk-full/large-FLAC/throughput/eviction measurements |
 | Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Live grants exercised on the local dev stack and the user's live 1.8.0 server; every deployment must still register `melodee-android` |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
-| Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification, explicit playback presence and Admin Now Playing threshold signal on capable servers | Live completed/qualified play observed; delayed outbox flush across a reboot observed; 30-test fixture instrumentation suite passed on physical SM-S901U1 (Android 16), including threshold/skip presence and a service mix refill; live-server qualification of the candidate capabilities pending |
+| Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification, explicit playback presence and Admin Now Playing threshold signal on capable servers | Live completed/qualified play observed; delayed outbox flush across a reboot observed; 42-test fixture instrumentation suite passed on physical SM-S901U1 (Android 16), including threshold/skip presence, multi-page favorites continuation, buffering/ended refill, bounded recovery, cache cancellation and a 1,200-entry normalized queue restore; live-server qualification of the candidate capabilities pending |
 | Artwork | Bounded Coil memory/disk caches, ETag/304/no-store handling, release-cover preference, self-avatar revisioning, credential scoped to same-origin artwork | Live artist/release/release-cover loads observed; repeat-open produced no artwork request; self-avatar end-to-end awaits a 1.9.0 deployment with a custom avatar row |
 | Docs | Migration matrix, 1.17.0 contract provenance, condensed contract, baseline fixtures, ADRs, validation and a listener/UX verification record | Keep the current contract, quality-gate evidence and 1.17.0 deployment caveat aligned after every phase |
 
@@ -203,9 +203,13 @@ catalog/listener surface used by the app:
   owns continuation: it requests the next page once 90% of the effective queue is
   consumed, appends it with the same source/seed/cursor and persists that descriptor
   with the queue. The queue ends at source exhaustion rather than inventing repeat
-  tracks; the 1.17.0 one-shot path remains the fallback. Every result passes the client
-  dislike guard, and an empty/404 response produces a short message rather than an empty
-  queue. See [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md).
+  tracks. [ADR-0019](docs/adr/0019-continuous-mix-recovery-and-queue-scale.md) extends
+  this to Favorites on older servers: a confirmed filter-only server uses repeated
+  favorite-only random batches with bounded deduplication, while a server without the
+  seeded capability uses the canonical `/favorites` cursor and shuffles each new page.
+  Every result passes the client dislike guard, and an empty/404 response produces a
+  short message rather than an empty queue. See
+  [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md).
 - **1.9.0 display/listener context** — nullable `artistId`, `artistName`, `releaseId`,
   `releaseTitle`, `releaseYear` on Track/RecentTrack/PlaylistEntry; one
   account-scoped `ListenerIndex`; `GET /api/v1/favorites/releases`;
@@ -292,12 +296,16 @@ They have not been exercised against a live 1.17.0 server, a phone or a vehicle.
 ### 6.6 Paged mix, explicit presence and listener override isolation (2026-12-22)
 
 - **Shuffle Mix continuation:** the service-owned queue carries a persisted
-  `ShuffleMixState` (source, minimum rating, seed, next cursor). The service refills at
-  the 90% effective-queue point, applies a 10-Track minimum lookahead, serializes the
-  request, retries failures with bounded backoff, de-duplicates against queued Tracks
-  and discards a page if its account/queue generation was superseded. It saves the new
-  cursor with the queue snapshot so a service restart can continue. Repeat-one/all
-  suspend refilling because those modes already prevent the queue ending.
+  `ShuffleMixState` (source, minimum rating, continuation mode, seed, cursor and
+  exhaustion). The service refills at the 90% effective-queue point, applies a
+  10-Track minimum lookahead, serializes the request, retries failures with bounded
+  backoff, de-duplicates against queued Tracks and discards a page if its
+  account/queue generation was superseded. It saves the new cursor with the queue
+  snapshot so a service restart can continue. Repeat-one/all suspend refilling because
+  those modes already prevent the queue ending. Confirmed seeded servers retain the
+  seeded cursor; Favorites fall back to favorite-only random batches or the canonical
+  `/favorites` cursor rather than stopping at 100. Refill runs from play intent, not
+  `isPlaying`, and an ended queue resumes when a late page arrives. See ADR-0019.
 - **Listener override isolation:** favorite/dislike overrides are one account-scoped
   state used by both rendering and toggles; they clear on reload/account change.
   `ListenerRequestGeneration` invalidates listener-state reads after a reload or account
@@ -311,6 +319,43 @@ They have not been exercised against a live 1.17.0 server, a phone or a vehicle.
   ephemeral and never opens the durable play outbox; the single terminal `POST /plays`
   remains the history fact and Admin Now Playing derives its threshold badge from the
   reported listened time. See [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md).
+
+### 6.7 Continuous favorites, bounded recovery and large-queue scaling (2026-12-22)
+
+- **Favorites beyond 100 Tracks:** a cold Shuffle Mix waits for confirmed
+  capabilities with a five-second bound. Favorites use the seeded cursor when
+  supported, favorite-only random batches when only `mixFilters` is confirmed, and
+  the canonical favorites cursor otherwise. Continuation mode/cursor persists in the
+  queue; each favorites-cursor page is shuffled before append and every page is
+  filtered against the current dislike index.
+- **Refill and shuffle:** refill is keyed on `playWhenReady` and player phase, so it
+  can start while buffering and resume after `STATE_ENDED`; pause cancels it. Starting
+  a mix disables shuffle, and a later user-enabled shuffle preserves the existing
+  traversal order and appends new items after it instead of scattering them.
+- **Playback recovery:** a pure `PlaybackRecoveryPolicy` implements auth stop,
+  one-shot asset reload, 2/5/10/20/30-second transient backoff, offline waiting,
+  permanent 404/410/decoder auto-skip with a five-failure cap, and reset only on
+  READY-and-playing. The service maps Media3 errors and cancels pending retries on
+  user pause/stop/seek/change/replacement. It observes network changes and never logs
+  exception messages.
+- **Prefetch and cancellation:** current playback is no longer a speculative
+  `CacheWriter` target; cache probes and signatures are windowed; per-track failures
+  continue within the window; coroutine cancellation reaches `CacheWriter.cancel()`
+  and closes the source.
+- **Queue scale:** the Room v4 queue stores one state row and one small row per entry.
+  Position checkpoints update only state, saves encode off-main, and the old JSON
+  row is decoded only for upgrades. A load failure degrades to no snapshot. Two-second
+  full rewrites are gone; periodic checkpoints are every 15 seconds while playing.
+- **UI/presence/wake:** the 250 ms ticker no longer rebuilds 1,200-entry lists;
+  presence collapses to the latest operation per account; the player uses
+  `WAKE_MODE_NETWORK`.
+- **Evidence:** JVM/MockWebServer tests cover the modes and policies; the 42-test
+  physical fixture suite covers service refill during buffering, ended resume, safe
+  shuffle append, multi-page continuation, 404/5xx/416 recovery, pause winning,
+  prefetch cancellation, migration and a 1,200-entry Room restore. This is not
+  live-server, multi-hour screen-off or vehicle qualification. A debug UI frame
+  capture still showed janky frames in general navigation tests, so zero dropped
+  frames is not claimed; a release-mode 1,200-Track UI benchmark remains outstanding.
 
 ## 7. Phase 4 — Streaming and recovery
 

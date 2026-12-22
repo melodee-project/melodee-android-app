@@ -70,7 +70,7 @@ class LiveMusicCatalogTest {
             onSessionCleared = {},
         )
         catalog = LiveMusicCatalog(api, session, allowInsecureLoopback = true)
-        queueStore = LiveQueueStore(database.queueSnapshotDao())
+        queueStore = LiveQueueStore(database.queueSnapshotDao(), database.liveQueueDao())
     }
 
     @After fun tearDown() {

@@ -1,7 +1,7 @@
 # ADR-0018 — List-level listener counts, paged Shuffle Mix and explicit playback presence
 
 - **Date:** 2026-12-22
-- **Status:** Accepted for local implementation; additive server capabilities and live/device qualification pending
+- **Status:** Accepted for local implementation; additive server capabilities and live/device qualification pending. The finite Favorites fallback and JSON queue-blob details are superseded by [ADR-0019](0019-continuous-mix-recovery-and-queue-scale.md).
 - **Related:** [ADR-0005](0005-one-playback-session.md), [ADR-0015](0015-listener-index-display-context-and-mix.md), [ADR-0017](0017-api-1-17-catalog-adoption.md)
 
 ## Context
@@ -58,10 +58,12 @@ survived a full library reload and could outlive an account switch.
    requests as explicitly presence-managed so prefetch and cached-audio traffic
    cannot overwrite Now Playing. Stream inference remains the legacy fallback.
 
-The server additions are additive and capability-gated. The client keeps its 1.17.0
-behavior when the corresponding capabilities are absent: descriptive dynamic
-labels, a finite one-shot mix, stream-inferred presence and the existing terminal
-play reporting.
+The server additions are additive and capability-gated. The client keeps descriptive
+dynamic labels and stream-inferred presence when those capabilities are absent. The
+Favorites source no longer degrades to a finite one-shot mix when seeded pagination is
+absent: [ADR-0019](0019-continuous-mix-recovery-and-queue-scale.md) adds confirmed-
+capability fallbacks and service-owned continuation for older servers. The terminal
+play report remains unchanged.
 
 ## Consequences
 
@@ -78,9 +80,10 @@ play reporting.
 - Presence is best-effort operational state and is never durable history. Losing a
   presence request can leave a stale row until its normal expiry; it cannot lose a
   qualified play, which remains in the durable outbox.
-- The full behavior needs the additive server contract and live verification. The
-  1.17.0 fallbacks are intentional, not a claim that the new behavior works on
-  1.17.0.
+- The full seeded behavior needs the additive server contract. Favorites also work
+  through the canonical favorites cursor on older servers; other one-shot sources and
+  the precise live-server response distributions remain to be qualified. The 1.17.0
+  fallbacks are intentional, not a claim that the new seeded behavior works on 1.17.0.
 
 ## Alternatives considered
 

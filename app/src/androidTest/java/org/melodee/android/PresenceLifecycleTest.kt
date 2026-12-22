@@ -94,11 +94,24 @@ class PresenceLifecycleTest {
                     }
                 }
 
+                val beforeSkip = synchronized(server.presencePuts) {
+                    server.presencePuts.mapNotNull { body ->
+                        runCatching { JSONObject(body).getString("playbackId") }.getOrNull()
+                    }.toSet()
+                }
                 onMain { browser.seekToNextMediaItem() }
 
-                awaitCondition("Presence was not cleared after the skip") {
+                // Presence is coalesced: the new occurrence's PUT replaces and
+                // tombstones the previous playbackId, so an explicit DELETE is
+                // optional when it has already been superseded.
+                awaitCondition("Presence was not cleared or replaced after the skip") {
                     synchronized(server.requests) {
                         server.requests.contains("DELETE /api/v1/playback/presence")
+                    } || synchronized(server.presencePuts) {
+                        server.presencePuts.any { body ->
+                            val id = runCatching { JSONObject(body).getString("playbackId") }.getOrNull()
+                            id != null && id !in beforeSkip
+                        }
                     }
                 }
                 awaitCondition("The terminal play was not reported") {

@@ -41,6 +41,35 @@ class ShuffleMixPolicyTest {
     }
 
     @Test
+    fun `buffering and skipping are still play intent`() {
+        assertTrue(extend(itemCount = 100, index = 99, phase = ShuffleMixPlaybackPhase.BUFFERING))
+        assertTrue(extend(itemCount = 100, index = 99, phase = ShuffleMixPlaybackPhase.READY))
+    }
+
+    @Test
+    fun `paused and idle playback never trigger a refill`() {
+        assertFalse(extend(itemCount = 100, index = 99, playWhenReady = false))
+        assertFalse(extend(itemCount = 100, index = 99, phase = ShuffleMixPlaybackPhase.BUFFERING, playWhenReady = false))
+        assertFalse(extend(itemCount = 100, index = 99, phase = ShuffleMixPlaybackPhase.IDLE))
+        assertFalse(extend(itemCount = 100, index = 99, phase = ShuffleMixPlaybackPhase.ENDED, playWhenReady = false))
+    }
+
+    @Test
+    fun `ended playback with play intent can recover by appending`() {
+        assertTrue(extend(itemCount = 1, index = 0, phase = ShuffleMixPlaybackPhase.ENDED))
+        assertTrue(extend(itemCount = 100, index = 99, phase = ShuffleMixPlaybackPhase.ENDED))
+    }
+
+    @Test
+    fun `empty page guards are bounded`() {
+        assertTrue(ShuffleMixPolicy.shouldContinueAfterEmptyCursorPage(0, "cursor"))
+        assertFalse(ShuffleMixPolicy.shouldContinueAfterEmptyCursorPage(5, "cursor"))
+        assertFalse(ShuffleMixPolicy.shouldContinueAfterEmptyCursorPage(0, null))
+        assertTrue(ShuffleMixPolicy.shouldContinueAfterEmptyRandomBatch(4))
+        assertFalse(ShuffleMixPolicy.shouldContinueAfterEmptyRandomBatch(5))
+    }
+
+    @Test
     fun `retry backoff is bounded`() {
         assertEquals(15_000L, ShuffleMixPolicy.retryDelayMillis(0))
         assertEquals(30_000L, ShuffleMixPolicy.retryDelayMillis(1))
@@ -56,6 +85,8 @@ class ShuffleMixPolicyTest {
         inFlight: Boolean = false,
         nowMillis: Long = 0,
         retryAtMillis: Long = 0,
+        playWhenReady: Boolean = true,
+        phase: ShuffleMixPlaybackPhase = ShuffleMixPlaybackPhase.READY,
     ): Boolean = ShuffleMixPolicy.shouldExtend(
         itemCount = itemCount,
         effectiveIndex = index,
@@ -64,5 +95,7 @@ class ShuffleMixPolicyTest {
         inFlight = inFlight,
         nowMillis = nowMillis,
         retryAtMillis = retryAtMillis,
+        playWhenReady = playWhenReady,
+        phase = phase,
     )
 }

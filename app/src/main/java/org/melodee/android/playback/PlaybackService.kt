@@ -1,13 +1,18 @@
 package org.melodee.android.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Process
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
@@ -24,6 +29,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,13 +53,20 @@ import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.live.catalog.streamIdentity
 import org.melodee.android.model.PlaybackSnapshot
+import org.melodee.android.model.ListenerIndex
 import org.melodee.android.model.QueueContext
 import org.melodee.android.model.QueueEntry
+import org.melodee.android.model.ShuffleMixMode
 import org.melodee.android.model.ShuffleMixState
 import org.melodee.android.model.Track
 import org.melodee.core.auth.AccountScope
 import org.melodee.core.cache.PlaybackContext
+import org.melodee.core.mix.ShuffleMixPlaybackPhase
 import org.melodee.core.mix.ShuffleMixPolicy
+import org.melodee.core.playback.PlaybackRecoveryPolicy
+import org.melodee.core.playback.PlaybackRecoveryState
+import org.melodee.core.playback.RecoveryAction
+import org.melodee.core.playback.RecoveryActionKind
 import org.melodee.core.report.PlayEventFactory
 import org.melodee.core.report.PlaySessionTracker
 import org.melodee.core.voice.VoiceQuery
@@ -78,6 +91,23 @@ class PlaybackService : MediaLibraryService() {
     private var mixGeneration = 0L
     private var mixRetryAttempt = 0
     private var mixRetryAtMillis = 0L
+    private var mixListenerRevision = Long.MIN_VALUE
+    private var mixListenerIndex: ListenerIndex? = null
+    private var internalQueueMutation = false
+    private var queueEntriesCache: List<QueueEntry>? = null
+    private var bookmarkSaveJob: Job? = null
+    private var bookmarkDirty = false
+    private var lastBookmarkSavedAt = 0L
+    private var bookmarkGeneration = 0L
+    private var internalRecoveryAction = false
+    private val recoveryPolicy = PlaybackRecoveryPolicy()
+    private var recoveryState = PlaybackRecoveryState()
+    private var recoveryJob: Job? = null
+    private var recoveryGeneration = 0L
+    private var playbackOccurrenceCounter = 0L
+    private var playbackOccurrenceId = "occurrence-0"
+    private var networkAvailable = true
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var playTracker = PlaySessionTracker()
     private val playEventFactory = PlayEventFactory()
@@ -98,8 +128,9 @@ class PlaybackService : MediaLibraryService() {
                     true,
                 )
                 setHandleAudioBecomingNoisy(true)
-                setWakeMode(C.WAKE_MODE_LOCAL)
+                setWakeMode(C.WAKE_MODE_NETWORK)
             }
+        registerNetworkCallback()
         session = MediaLibrarySession.Builder(this, player, LibraryCallback())
             .setSessionActivity(
                 PendingIntent.getActivity(
@@ -152,8 +183,13 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             initialStateReady.await()
             while (isActive) {
-                delay(2_000)
-                saveBookmark()
+                delay(5_000)
+                if (player.playWhenReady && player.playbackState != Player.STATE_IDLE &&
+                    player.playbackState != Player.STATE_ENDED &&
+                    System.currentTimeMillis() - lastBookmarkSavedAt >= BOOKMARK_POSITION_INTERVAL_MS
+                ) {
+                    requestBookmarkSave()
+                }
             }
         }
         // Play reporting is independent of the UI: it samples the authoritative
@@ -167,6 +203,7 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch {
             container.sessionCleared.collect {
+                cancelBookmarkWrites()
                 clearPresence()
                 setQueueMix(null)
                 cachedCatalog = null
@@ -182,6 +219,7 @@ class PlaybackService : MediaLibraryService() {
             container.accountFlow.distinctUntilChanged().collect { account ->
                 val current = account?.let { "${it.serverId}|${it.accountId}" }
                 if (previous != current) {
+                    cancelBookmarkWrites()
                     clearPresence()
                     setQueueMix(null)
                     container.prefetchExecutor.cancel()
@@ -203,30 +241,53 @@ class PlaybackService : MediaLibraryService() {
         }
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
-                if (initialStateReady.isCompleted && events.containsAny(
-                        Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
-                        Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
-                    )
-                ) {
-                    scope.launch { saveBookmark() }
+                if (!initialStateReady.isCompleted || internalQueueMutation) return
+                val structural = events.containsAny(
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
+                )
+                // Pausing checkpoints the exact position. Buffering with play intent
+                // does not create a bookmark write.
+                val paused = events.contains(Player.EVENT_IS_PLAYING_CHANGED) && !player.playWhenReady
+                if (structural || paused) requestBookmarkSave()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (internalQueueMutation || !initialStateReady.isCompleted) return
+                if (!playWhenReady) {
+                    // Pausing while already buffering/errored does not change isPlaying;
+                    // this callback is what guarantees the pending work is canceled.
+                    container.prefetchExecutor.cancel()
+                    cancelMixRefillForUserPause()
+                    cancelPendingRecovery(clearWaiting = true)
+                    requestBookmarkSave()
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (internalQueueMutation) return
                 if (isPlaying) {
                     schedulePrefetch()
                     startTrackIfNeeded()
                     reportPresence()
+                    onPlaybackReady()
                     maybeExtendShuffleMix()
                 } else {
                     container.prefetchExecutor.cancel()
                     samplePlayback()
-                    if (!player.playWhenReady) reportPresence()
+                    if (!player.playWhenReady) {
+                        reportPresence()
+                        cancelMixRefillForUserPause()
+                        cancelPendingRecovery(clearWaiting = true)
+                    }
                 }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (internalQueueMutation) return
+                notePlaybackOccurrence(cancelPending = !internalRecoveryAction)
                 finishCurrentPlay(endedNaturally = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
                 startTrackIfNeeded()
                 schedulePrefetch()
@@ -234,11 +295,18 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (internalQueueMutation) return
+                queueEntriesCache = null
+                resetRecoveryForQueueChange()
                 if (player.mediaItemCount == 0) {
                     finishCurrentPlay(endedNaturally = false)
                     setQueueMix(null)
+                    mixJob?.cancel()
+                    mixJob = null
+                    resetRecoveryOccurrence()
                 }
                 schedulePrefetch()
+                maybeExtendShuffleMix()
             }
 
             override fun onPositionDiscontinuity(
@@ -250,19 +318,206 @@ class PlaybackService : MediaLibraryService() {
                     reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
                 ) {
                     reportPresence()
+                    if (!internalRecoveryAction) {
+                        cancelPendingRecovery(clearWaiting = true)
+                    }
                 }
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                if (internalQueueMutation) return
                 schedulePrefetch()
+                maybeExtendShuffleMix()
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                if (internalQueueMutation) return
+                if (repeatMode != Player.REPEAT_MODE_OFF) {
+                    cancelMixRefillForRepeat()
+                } else {
+                    maybeExtendShuffleMix()
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (internalQueueMutation) return
                 if (playbackState == Player.STATE_ENDED) {
                     finishCurrentPlay(endedNaturally = true)
                 }
+                if (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_ENDED) {
+                    maybeExtendShuffleMix()
+                }
+                if (playbackState == Player.STATE_READY && player.isPlaying) onPlaybackReady()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (internalQueueMutation) return
+                handlePlaybackError(error)
             }
         })
+    }
+
+    // -- Bounded playback recovery ---------------------------------------
+
+    private fun handlePlaybackError(error: PlaybackException) {
+        if (!player.playWhenReady || player.mediaItemCount == 0) {
+            cancelPendingRecovery(clearWaiting = true)
+            return
+        }
+        val facts = playbackFailureFacts(error)
+        val kind = recoveryPolicy.classify(facts)
+        val decision = recoveryPolicy.onFailure(
+            state = recoveryState,
+            facts = facts,
+            occurrenceId = playbackOccurrenceId,
+            playWhenReady = player.playWhenReady,
+            networkAvailable = networkAvailable,
+            hasNext = player.hasNextMediaItem(),
+        )
+        recoveryState = decision.state
+        // No exception message: HTTP failures can contain signed request URLs.
+        Log.i("MelodeePlayback", "Playback recovery kind=$kind action=${decision.action.kind}")
+        when (decision.action.kind) {
+            RecoveryActionKind.STOP -> {
+                cancelPendingRecovery(clearWaiting = false)
+                stopAfterRecovery()
+            }
+            RecoveryActionKind.WAIT_FOR_NETWORK -> cancelPendingRecovery(clearWaiting = false)
+            RecoveryActionKind.RETRY, RecoveryActionKind.SKIP_NEXT ->
+                scheduleRecoveryAction(decision.action)
+        }
+    }
+
+    private fun stopAfterRecovery() {
+        internalRecoveryAction = true
+        try {
+            player.stop()
+        } finally {
+            internalRecoveryAction = false
+        }
+    }
+
+    private fun scheduleRecoveryAction(action: RecoveryAction) {
+        cancelPendingRecovery(clearWaiting = false)
+        val generation = ++recoveryGeneration
+        val occurrence = playbackOccurrenceId
+        var job: Job? = null
+        job = scope.launch {
+            try {
+                if (action.delayMillis > 0) delay(action.delayMillis)
+                if (generation != recoveryGeneration || occurrence != playbackOccurrenceId) return@launch
+                if (!player.playWhenReady) return@launch
+                internalRecoveryAction = true
+                try {
+                    when (action.kind) {
+                        RecoveryActionKind.RETRY -> {
+                            val index = player.currentMediaItemIndex.coerceAtLeast(0)
+                            player.seekTo(
+                                index,
+                                if (action.reloadFromStart) 0L else player.currentPosition.coerceAtLeast(0),
+                            )
+                            player.prepare()
+                            if (player.playWhenReady) player.play()
+                        }
+                        RecoveryActionKind.SKIP_NEXT -> {
+                            if (!player.hasNextMediaItem()) {
+                                player.stop()
+                                return@launch
+                            }
+                            player.seekToNextMediaItem()
+                            player.prepare()
+                            if (player.playWhenReady) player.play()
+                        }
+                        else -> Unit
+                    }
+                } finally {
+                    internalRecoveryAction = false
+                }
+            } finally {
+                if (recoveryJob === job) recoveryJob = null
+            }
+        }
+        recoveryJob = job
+    }
+
+    private fun cancelPendingRecovery(clearWaiting: Boolean) {
+        recoveryGeneration += 1
+        recoveryJob?.cancel()
+        recoveryJob = null
+        if (clearWaiting) recoveryState = recoveryState.copy(waitingForNetwork = false)
+    }
+
+    private fun onPlaybackReady() {
+        recoveryState = recoveryPolicy.onReadyAndPlaying(recoveryState)
+    }
+
+    private fun notePlaybackOccurrence(cancelPending: Boolean) {
+        if (cancelPending) cancelPendingRecovery(clearWaiting = true)
+        playbackOccurrenceCounter += 1
+        playbackOccurrenceId = "occurrence-$playbackOccurrenceCounter"
+        recoveryState = recoveryPolicy.onTrackChanged(recoveryState, playbackOccurrenceId)
+    }
+
+    private fun resetRecoveryForQueueChange() {
+        cancelPendingRecovery(clearWaiting = true)
+        playbackOccurrenceCounter += 1
+        playbackOccurrenceId = "occurrence-$playbackOccurrenceCounter"
+        recoveryState = PlaybackRecoveryState(occurrenceId = playbackOccurrenceId)
+    }
+
+    private fun resetRecoveryOccurrence() {
+        cancelPendingRecovery(clearWaiting = true)
+        playbackOccurrenceCounter += 1
+        playbackOccurrenceId = "occurrence-$playbackOccurrenceCounter"
+        recoveryState = PlaybackRecoveryState(
+            occurrenceId = playbackOccurrenceId,
+            consecutiveSkippedFailures = recoveryState.consecutiveSkippedFailures,
+        )
+    }
+
+    private fun registerNetworkCallback() {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        networkAvailable = manager.hasInternetNetwork()
+        try {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = refreshNetworkAvailability(manager)
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+                    refreshNetworkAvailability(manager)
+                override fun onLost(network: Network) = refreshNetworkAvailability(manager)
+            }
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            // The player can still use its scheduled retry path.
+        }
+    }
+
+    private fun refreshNetworkAvailability(manager: ConnectivityManager) {
+        scope.launch {
+            val available = manager.hasInternetNetwork()
+            if (available == networkAvailable) return@launch
+            networkAvailable = available
+            if (available) {
+                val decision = recoveryPolicy.onNetworkRegained(
+                    recoveryState,
+                    playbackOccurrenceId,
+                    player.playWhenReady,
+                ) ?: return@launch
+                recoveryState = decision.state
+                if (decision.action.kind == RecoveryActionKind.RETRY) {
+                    scheduleRecoveryAction(decision.action)
+                }
+            } else {
+                recoveryState = recoveryPolicy.onNetworkLost(recoveryState, playbackOccurrenceId)
+                    ?: return@launch
+                cancelPendingRecovery(clearWaiting = false)
+            }
+        }
+    }
+
+    private fun ConnectivityManager.hasInternetNetwork(): Boolean {
+        val network = activeNetwork ?: return false
+        return getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
     // -- Play reporting ---------------------------------------------------
@@ -344,43 +599,30 @@ class PlaybackService : MediaLibraryService() {
      * pages remain playable while a later page is fetched; no UI timer participates.
      */
     private fun maybeExtendShuffleMix() {
+        if (internalQueueMutation) return
         val mix = queueMix ?: return
-        if (!player.isPlaying) return
+        if (!player.playWhenReady) return
         val effectiveIndex = effectiveQueueIndex() ?: return
         if (!ShuffleMixPolicy.shouldExtend(
                 itemCount = player.mediaItemCount,
                 effectiveIndex = effectiveIndex,
                 repeatActive = player.repeatMode != Player.REPEAT_MODE_OFF,
-                exhausted = mix.nextCursor == null,
+                exhausted = !mix.canContinue,
                 inFlight = mixJob?.isActive == true,
                 nowMillis = System.currentTimeMillis(),
                 retryAtMillis = mixRetryAtMillis,
+                playWhenReady = player.playWhenReady,
+                phase = shuffleMixPhase(),
             )
         ) {
             return
         }
-        val cursor = mix.nextCursor ?: return
+        if (!mix.canContinue) return
         val generation = mixGeneration
-        val job = scope.launch {
+        var job: Job? = null
+        job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val selected = catalog()
-                if (generation != mixGeneration) return@launch
-                val page = selected.shuffleMixPage(
-                    org.melodee.android.model.ShuffleMix(mix.source, mix.minRating),
-                    mix.seed,
-                    cursor,
-                    100,
-                )
-                if (generation != mixGeneration) return@launch
-                val added = appendShufflePage(selected, page, generation)
-                if (generation != mixGeneration) return@launch
-                // A cursor that does not advance after a request would ask for the
-                // same page forever; treat that as the end rather than spin.
-                val next = page.nextCursor.takeUnless { it == cursor }
-                queueMix = mix.copy(nextCursor = next)
-                mixRetryAttempt = 0
-                mixRetryAtMillis = 0
-                if (added > 0 || next != null) saveBookmark()
+                extendShuffleMix(generation)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -390,28 +632,170 @@ class PlaybackService : MediaLibraryService() {
                         ShuffleMixPolicy.retryDelayMillis(mixRetryAttempt - 1)
                 }
             } finally {
-                if (generation == mixGeneration) mixJob = null
+                if (generation == mixGeneration && mixJob === job) mixJob = null
             }
         }
         mixJob = job
+        job.start()
     }
 
-    private suspend fun appendShufflePage(
-        selected: MusicCatalog,
-        page: org.melodee.android.model.Page<Track>,
-        generation: Long,
-    ): Int {
-        if (page.items.isEmpty()) return 0
+    private fun shuffleMixPhase(): ShuffleMixPlaybackPhase = when (player.playbackState) {
+        Player.STATE_BUFFERING -> ShuffleMixPlaybackPhase.BUFFERING
+        Player.STATE_READY -> ShuffleMixPlaybackPhase.READY
+        Player.STATE_ENDED -> ShuffleMixPlaybackPhase.ENDED
+        else -> ShuffleMixPlaybackPhase.IDLE
+    }
+
+    /**
+     * Fetch one or more batches until a page contributes new Tracks, the server source
+     * ends, or a bounded empty-page guard trips. The queue and mix generation remain
+     * authoritative throughout; a pause or replacement cancels this job.
+     */
+    private suspend fun extendShuffleMix(generation: Long) {
+        val selected = catalog()
+        if (generation != mixGeneration) return
+        val loader = ShuffleMixPageLoader(selected)
+        var emptyPages = 0
+        while (true) {
+            if (generation != mixGeneration || !player.playWhenReady || mixJob?.isActive != true) return
+            if (player.repeatMode != Player.REPEAT_MODE_OFF) return
+            val mix = queueMix ?: return
+            if (!mix.canContinue) return
+            val listenerIndex = listenerIndexForMix(selected)
+                ?: throw IllegalStateException("Shuffle mix listener state unavailable")
+            if (generation != mixGeneration) return
+            val batch = loader.next(
+                state = mix,
+                knownTrackIds = queuedTrackIds(),
+                listenerIndex = listenerIndex,
+            )
+            if (generation != mixGeneration) return
+            val added = if (batch.items.isEmpty()) {
+                0
+            } else {
+                appendShufflePage(selected, batch.items, generation, mix)
+            }
+            Log.i("MelodeePlayback", "Shuffle mix batch mode=${mix.mode} items=${batch.items.size} added=$added state=${player.playbackState} readyToPlay=${player.playWhenReady}")
+            if (generation != mixGeneration) return
+            if (added > 0) {
+                queueMix = batch.state
+                mixRetryAttempt = 0
+                mixRetryAtMillis = 0
+                requestBookmarkSave()
+                return
+            }
+            var nextState = batch.state
+            if (!nextState.canContinue) {
+                queueMix = nextState
+                requestBookmarkSave()
+                return
+            }
+            emptyPages++
+            val canRetryEmpty = when (nextState.mode) {
+                ShuffleMixMode.RANDOM_FAVORITES ->
+                    ShuffleMixPolicy.shouldContinueAfterEmptyRandomBatch(emptyPages)
+                else -> ShuffleMixPolicy.shouldContinueAfterEmptyCursorPage(
+                    emptyPages, nextState.nextCursor,
+                )
+            }
+            if (!canRetryEmpty) {
+                nextState = nextState.copy(exhausted = true)
+                queueMix = nextState
+                requestBookmarkSave()
+                return
+            }
+            queueMix = nextState
+        }
+    }
+
+    private suspend fun listenerIndexForMix(selected: MusicCatalog): ListenerIndex? {
+        mixListenerIndex?.takeIf {
+            mixListenerRevision == container.listenerStateRevision.value
+        }?.let { return it }
+        var attempts = 0
+        while (attempts < 2) {
+            val revision = container.listenerStateRevision.value
+            val loaded = try {
+                selected.listenerIndex()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return null
+            }
+            if (revision == container.listenerStateRevision.value) {
+                mixListenerIndex = loaded
+                mixListenerRevision = revision
+                return loaded
+            }
+            attempts += 1
+        }
+        return null
+    }
+
+    private fun queuedTrackIds(): Set<String> {
         val known = HashSet<String>()
         for (index in 0 until player.mediaItemCount) {
             LiveMediaItems.trackFrom(player.getMediaItemAt(index))?.let { known += it.id }
         }
-        val unique = page.items.filter { known.add(it.id) }
+        return known
+    }
+
+    private suspend fun appendShufflePage(
+        selected: MusicCatalog,
+        tracks: List<Track>,
+        generation: Long,
+        mix: ShuffleMixState,
+    ): Int {
+        if (tracks.isEmpty()) return 0
+        val known = queuedTrackIds().toMutableSet()
+        val unique = tracks.filter { known.add(it.id) }
         if (unique.isEmpty()) return 0
         val items = selected.mediaItemsFor(unique)
             .map { LiveMediaItems.withQueueContext(it, queueContext, queueContextId) }
         if (items.isEmpty() || generation != mixGeneration) return 0
-        player.addMediaItems(items)
+        if (!player.playWhenReady || queueMix != mix) {
+            Log.i("MelodeePlayback", "Shuffle mix append skipped intent=${player.playWhenReady} mixCurrent=${queueMix == mix}")
+            return 0
+        }
+
+        val previousCount = player.mediaItemCount
+        val wasEnded = player.playbackState == Player.STATE_ENDED && player.playWhenReady
+        val shuffleWasEnabled = player.shuffleModeEnabled
+        val previousOrder = if (shuffleWasEnabled) actualOrder() else emptyList()
+        var restoreShuffle = shuffleWasEnabled && previousOrder.size == previousCount
+        internalQueueMutation = true
+        queueEntriesCache = null
+        try {
+            if (shuffleWasEnabled) {
+                // Never let addMediaItems reshape the shuffle order: new pages must
+                // land after the current effective position, not in played history.
+                player.shuffleModeEnabled = false
+            }
+            player.addMediaItems(items)
+            if (restoreShuffle) {
+                val combined = previousOrder + (previousCount until player.mediaItemCount)
+                if (combined.size == player.mediaItemCount &&
+                    combined.toSet() == (0 until player.mediaItemCount).toSet()
+                ) {
+                    player.setShuffleOrder(DefaultShuffleOrder(combined.toIntArray(), 0L))
+                    player.shuffleModeEnabled = true
+                } else {
+                    restoreShuffle = false
+                }
+            }
+        } finally {
+            internalQueueMutation = false
+        }
+        if (wasEnded && player.playbackState == Player.STATE_ENDED && player.playWhenReady) {
+            player.seekTo(previousCount, 0L)
+            player.prepare()
+            player.play()
+        } else {
+            schedulePrefetch()
+            maybeExtendShuffleMix()
+        }
+        // A disabled shuffle is intentional when no complete pre-add order existed:
+        // scattering new items is worse than continuing linearly.
         return items.size
     }
 
@@ -424,13 +808,34 @@ class PlaybackService : MediaLibraryService() {
         return order.indexOf(player.currentMediaItemIndex).takeIf { it >= 0 }
     }
 
-    private fun setQueueMix(mix: ShuffleMixState?) {
+    private fun setQueueMix(mix: ShuffleMixState?, disableShuffle: Boolean = false) {
+        if (mixJob?.isActive == true) Log.i("MelodeePlayback", "Shuffle mix refill canceled by queue replacement")
         mixGeneration += 1
         mixJob?.cancel()
         mixJob = null
         queueMix = mix
         mixRetryAttempt = 0
         mixRetryAtMillis = 0
+        if (mix == null) {
+            mixListenerIndex = null
+            mixListenerRevision = Long.MIN_VALUE
+        } else if (disableShuffle) {
+            // The mix order is already shuffled. Keeping shuffle enabled would let a
+            // later addMediaItems scatter a page into already-played history.
+            player.shuffleModeEnabled = false
+        }
+    }
+
+    private fun cancelMixRefillForUserPause() {
+        if (mixJob?.isActive == true) Log.i("MelodeePlayback", "Shuffle mix refill canceled by pause/stop")
+        mixJob?.cancel()
+        mixJob = null
+    }
+
+    private fun cancelMixRefillForRepeat() {
+        if (mixJob?.isActive == true) Log.i("MelodeePlayback", "Shuffle mix refill canceled by repeat")
+        mixJob?.cancel()
+        mixJob = null
     }
 
     /**
@@ -510,20 +915,49 @@ class PlaybackService : MediaLibraryService() {
         return selected
     }
 
+    private fun cancelBookmarkWrites() {
+        bookmarkGeneration += 1
+        bookmarkDirty = false
+        bookmarkSaveJob?.cancel()
+        bookmarkSaveJob = null
+        queueEntriesCache = null
+    }
+
+    private fun requestBookmarkSave() {
+        bookmarkDirty = true
+        if (bookmarkSaveJob?.isActive == true) return
+        bookmarkSaveJob = scope.launch {
+            try {
+                while (isActive && bookmarkDirty) {
+                    bookmarkDirty = false
+                    saveBookmark()
+                }
+            } finally {
+                bookmarkSaveJob = null
+            }
+        }
+    }
+
     private suspend fun saveBookmark() {
+        if (!rememberPosition) return
+        if (accountScope == null && container.session.currentAccount() == null) return
+        val generation = bookmarkGeneration
         try {
             bookmarkMutex.withLock {
+                if (generation != bookmarkGeneration) return@withLock
                 // Capture after locking so an old save cannot overwrite a newer queue
                 // or a preference-driven clear.
                 if (!rememberPosition) return@withLock
                 if (accountScope == null && container.session.currentAccount() == null) return@withLock
-                val catalog = cachedCatalog ?: catalog()
+                catalog()
                 if (player.mediaItemCount == 0) {
                     app.database.playbackDao().clear()
                     accountScope?.let { container.queueStore.clear(it) }
+                    lastBookmarkSavedAt = System.currentTimeMillis()
                     return@withLock
                 }
                 saveLiveSnapshot()
+                lastBookmarkSavedAt = System.currentTimeMillis()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -536,11 +970,11 @@ class PlaybackService : MediaLibraryService() {
         val account = accountScope ?: container.session.currentAccount()?.let {
             AccountScope(it.serverId, it.accountId).also { value -> accountScope = value }
         } ?: return
-        val entries = (0 until player.mediaItemCount).mapNotNull { index ->
+        val entries = queueEntriesCache ?: (0 until player.mediaItemCount).mapNotNull { index ->
             val item = player.getMediaItemAt(index)
             val track = LiveMediaItems.trackFrom(item) ?: return@mapNotNull null
             QueueEntry(entryId = "$index:${item.mediaId}", track = track)
-        }
+        }.also { queueEntriesCache = it }
         if (entries.isEmpty()) {
             container.queueStore.clear(account)
             return
@@ -665,6 +1099,16 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onDestroy() {
+        cancelPendingRecovery(clearWaiting = true)
+        networkCallback?.let { callback ->
+            try {
+                (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+                    ?.unregisterNetworkCallback(callback)
+            } catch (_: Exception) {
+                // Unregistering after teardown is best effort.
+            }
+        }
+        networkCallback = null
         finishCurrentPlay(endedNaturally = false)
         scope.cancel()
         session?.release()
@@ -790,7 +1234,7 @@ class PlaybackService : MediaLibraryService() {
                     ?: throw IllegalArgumentException("No matching media")
                 queueContext = playback.context
                 queueContextId = playback.contextId
-                setQueueMix(null)
+                setQueueMix(playback.mix, disableShuffle = playback.mix != null)
                 return@future MediaSession.MediaItemsWithStartPosition(
                     playback.items,
                     playback.startIndex,
@@ -833,7 +1277,10 @@ class PlaybackService : MediaLibraryService() {
                 val selection = queueContextSelection(resolved)
                 queueContext = selection.context
                 queueContextId = selection.contextId
-                setQueueMix(resolved.asSequence().mapNotNull(LiveMediaItems::shuffleMixState).firstOrNull())
+                val incomingMix = resolved.asSequence()
+                    .mapNotNull(LiveMediaItems::shuffleMixState)
+                    .firstOrNull()
+                setQueueMix(incomingMix, disableShuffle = incomingMix != null)
             } else {
                 queueContext = QueueContext.MANUAL
                 queueContextId = null
@@ -898,6 +1345,10 @@ class PlaybackService : MediaLibraryService() {
             result.addListener({ if (result.isCancelled) job.cancel() }, MoreExecutors.directExecutor())
             return result
         }
+    }
+
+    private companion object {
+        const val BOOKMARK_POSITION_INTERVAL_MS = 15_000L
     }
 }
 
@@ -965,4 +1416,5 @@ internal fun queueContextSelection(items: List<MediaItem>): QueueContextSelectio
         context = LiveMediaItems.queueContext(item) ?: QueueContext.MANUAL,
         contextId = LiveMediaItems.queueContextId(item),
     )
+
 }

@@ -8,6 +8,7 @@ import org.melodee.android.R
 import org.melodee.android.live.cache.StreamIdentity
 import org.melodee.android.model.Artwork
 import org.melodee.android.model.QueueContext
+import org.melodee.android.model.ShuffleMixMode
 import org.melodee.android.model.ShuffleMixState
 import org.melodee.android.model.ShuffleSource
 import org.melodee.android.model.Track
@@ -42,6 +43,8 @@ object LiveMediaItems {
     private const val KEY_MIX_MIN_RATING = "melodee.shuffleMix.minRating"
     private const val KEY_MIX_SEED = "melodee.shuffleMix.seed"
     private const val KEY_MIX_NEXT_CURSOR = "melodee.shuffleMix.nextCursor"
+    private const val KEY_MIX_MODE = "melodee.shuffleMix.mode"
+    private const val KEY_MIX_EXHAUSTED = "melodee.shuffleMix.exhausted"
 
     fun mediaItem(track: Track, identity: StreamIdentity): MediaItem = MediaItem.Builder()
         .setMediaId(MEDIA_ID_PREFIX + track.id)
@@ -112,6 +115,8 @@ object LiveMediaItems {
             putString(KEY_MIX_SOURCE, mix.source.name)
             putInt(KEY_MIX_MIN_RATING, mix.minRating)
             putString(KEY_MIX_SEED, mix.seed)
+            putString(KEY_MIX_MODE, mix.mode.name)
+            putBoolean(KEY_MIX_EXHAUSTED, mix.exhausted)
             if (mix.nextCursor.isNullOrBlank()) {
                 remove(KEY_MIX_NEXT_CURSOR)
             } else {
@@ -128,13 +133,18 @@ object LiveMediaItems {
         val source = extras.getString(KEY_MIX_SOURCE)?.let {
             runCatching { ShuffleSource.valueOf(it) }.getOrNull()
         } ?: return null
-        val seed = extras.getString(KEY_MIX_SEED)?.takeIf { it.isNotBlank() } ?: return null
+        val seed = extras.getString(KEY_MIX_SEED)?.takeIf { it.isNotBlank() }
         val minRating = extras.getInt(KEY_MIX_MIN_RATING, 0).takeIf { it in 1..5 } ?: return null
+        val mode = extras.getString(KEY_MIX_MODE)?.let {
+            runCatching { ShuffleMixMode.valueOf(it) }.getOrNull()
+        } ?: if (seed != null) ShuffleMixMode.SEEDED_CURSOR else return null
         return ShuffleMixState(
             source = source,
             minRating = minRating,
+            mode = mode,
             seed = seed,
             nextCursor = extras.getString(KEY_MIX_NEXT_CURSOR)?.takeIf { it.isNotBlank() },
+            exhausted = extras.getBoolean(KEY_MIX_EXHAUSTED, false),
         )
     }
 

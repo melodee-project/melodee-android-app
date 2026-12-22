@@ -31,22 +31,73 @@ data class ShuffleMix(
     }
 }
 
+/** How the playback service obtains later pages of a Shuffle Mix. */
+enum class ShuffleMixMode {
+    /** Seeded cursor over /tracks/random; cursor null means the source ended. */
+    SEEDED_CURSOR,
+
+    /** Repeated favorite-only random pages; there is no server cursor. */
+    RANDOM_FAVORITES,
+
+    /** Cursor over /favorites, with each newly fetched page shuffled before append. */
+    FAVORITES_CURSOR,
+
+    /** No continuation; the first page is finite. */
+    NONE,
+}
+
 /**
  * The continuation of a server-paged Shuffle Mix.
  *
- * The first page is started through the normal queue controller call. Later
- * pages are requested only by the playback service, using the same seed and
- * cursor, and this state is persisted with the authoritative queue.
+ * [mode] matters because a null [nextCursor] means different things: exhausted for a
+ * cursor source, but "request another random batch" for [ShuffleMixMode.RANDOM_FAVORITES].
+ * [exhausted] is therefore explicit and is persisted with the authoritative queue.
  */
 data class ShuffleMixState(
     val source: ShuffleSource,
     val minRating: Int,
-    val seed: String,
-    val nextCursor: String?,
+    val mode: ShuffleMixMode,
+    val seed: String? = null,
+    val nextCursor: String? = null,
+    val exhausted: Boolean = false,
 ) {
     init {
         require(minRating in 1..5)
+        require(mode != ShuffleMixMode.SEEDED_CURSOR || !seed.isNullOrBlank())
     }
+
+    val canContinue: Boolean
+        get() = !exhausted && when (mode) {
+            ShuffleMixMode.SEEDED_CURSOR,
+            ShuffleMixMode.FAVORITES_CURSOR -> !nextCursor.isNullOrBlank()
+            ShuffleMixMode.RANDOM_FAVORITES -> true
+            ShuffleMixMode.NONE -> false
+        }
+}
+
+/**
+ * Pure capability-to-continuation policy shared by the phone and tests.
+ *
+ * Favorites always get a continuation on a supported server: a confirmed seeded
+ * server keeps its stable order, a mix-filter server uses random favorite batches,
+ * and older servers or an unavailable capability probe use the canonical favorites
+ * cursor. A failed cold-start probe must never silently reduce Favorites to 100 Tracks.
+ */
+fun shuffleMixModeFor(
+    source: ShuffleSource,
+    capabilitiesConfirmed: Boolean,
+    seededRandomPaging: Boolean,
+    mixFilters: Boolean,
+): ShuffleMixMode {
+    if (source == ShuffleSource.FAVORITES) {
+        if (capabilitiesConfirmed && seededRandomPaging && mixFilters) {
+            return ShuffleMixMode.SEEDED_CURSOR
+        }
+        if (capabilitiesConfirmed && mixFilters) return ShuffleMixMode.RANDOM_FAVORITES
+        return ShuffleMixMode.FAVORITES_CURSOR
+    }
+    if (capabilitiesConfirmed && seededRandomPaging && mixFilters) return ShuffleMixMode.SEEDED_CURSOR
+    return ShuffleMixMode.NONE
 }
 
 /**

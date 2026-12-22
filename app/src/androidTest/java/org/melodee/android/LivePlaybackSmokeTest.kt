@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.melodee.android.catalog.LiveMediaItems
 import org.melodee.android.live.auth.LiveLoginResult
 import org.melodee.android.model.QueueContext
+import org.melodee.android.model.ShuffleMixMode
 import org.melodee.android.model.ShuffleMixState
 import org.melodee.android.model.ShuffleSource
 import org.melodee.android.testing.MockMelodeeServer
@@ -96,6 +97,15 @@ class LivePlaybackSmokeTest {
                 app.container.serverInfo.value.seededRandomPaging &&
                     app.container.serverInfo.value.mixFilters
             }
+            server.responseOverride = { request ->
+                if (request.requestUrl?.encodedPath == "/api/v1/tracks/random") {
+                    okhttp3.mockwebserver.MockResponse().setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("""{"items":[{"id":"refill-1","title":"Refill","durationMs":32000,"favorite":false}],"nextCursor":null}""")
+                } else {
+                    null
+                }
+            }
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val connection = onMain {
                 MediaBrowser.Builder(
@@ -114,6 +124,7 @@ class LivePlaybackSmokeTest {
                 val mix = ShuffleMixState(
                     source = ShuffleSource.EVERYTHING,
                     minRating = 4,
+                    mode = ShuffleMixMode.SEEDED_CURSOR,
                     seed = "fixture-seed",
                     nextCursor = "fixture-next-page",
                 )
@@ -141,7 +152,7 @@ class LivePlaybackSmokeTest {
                     }
                 }
                 assertEquals(
-                    "Aurora",
+                    "Refill",
                     onMain { browser.getMediaItemAt(1).mediaMetadata.title.toString() },
                 )
             } finally {

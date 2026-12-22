@@ -10,6 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.melodee.android.MIGRATION_1_2
 import org.melodee.android.MIGRATION_2_3
+import org.melodee.android.MIGRATION_3_4
 
 @RunWith(AndroidJUnit4::class)
 class PlaybackDatabaseMigrationTest {
@@ -55,6 +56,40 @@ class PlaybackDatabaseMigrationTest {
         // must not masquerade as an offline library.
         upgraded.query("SELECT name FROM sqlite_master WHERE type='table' AND name='cached_catalog'").use {
             assertEquals(0, it.count)
+        }
+        upgraded.close()
+    }
+
+    @Test fun migrationThreeToFourAddsNormalizedQueueRowsAndPreservesLegacyReads() {
+        helper.createDatabase(databaseName, 3).apply {
+            execSQL(
+                "INSERT INTO queue_snapshot (accountKey, payload, updatedAt) VALUES ('s|a', 'legacy-json', 1)",
+            )
+            close()
+        }
+        val upgraded = helper.runMigrationsAndValidate(
+            databaseName, 4, true, MIGRATION_3_4,
+        )
+        upgraded.query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('queue_state','queue_item')",
+        ).use { cursor ->
+            assertEquals(2, cursor.count)
+        }
+        upgraded.query("SELECT payload FROM queue_snapshot WHERE accountKey = 's|a'").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals("legacy-json", cursor.getString(0))
+        }
+        upgraded.execSQL(
+            "INSERT INTO queue_state (accountKey, currentIndex, positionMs, shuffle, repeatMode, " +
+                "shuffleOrder, context, contextId, mix, updatedAt) " +
+                "VALUES ('s|a', 0, 10, 0, 0, '[]', 'RADIO', 'shuffle', NULL, 1)",
+        )
+        upgraded.execSQL(
+            "INSERT INTO queue_item (accountKey, ordinal, entryId, track) VALUES ('s|a', 0, 'e', '{}')",
+        )
+        upgraded.query("SELECT COUNT(*) FROM queue_item").use { cursor ->
+            cursor.moveToFirst()
+            assertEquals(1, cursor.getInt(0))
         }
         upgraded.close()
     }

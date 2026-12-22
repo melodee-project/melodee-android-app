@@ -5,6 +5,9 @@ import kotlinx.coroutines.CancellationException
 import org.melodee.android.model.Album
 import org.melodee.android.model.Artist
 import org.melodee.android.model.QueueContext
+import org.melodee.android.model.ShuffleMixMode
+import org.melodee.android.model.ShuffleMixState
+import org.melodee.android.model.ShuffleSource
 import org.melodee.android.model.Track
 import org.melodee.android.model.disallows
 import org.melodee.core.voice.VoiceFocus
@@ -54,9 +57,10 @@ class VoicePlaybackResolver(private val catalog: VoiceCatalog) {
      * endpoint's favorite filter; the account's dislike index is still applied.
      */
     private suspend fun resolveFavorites(query: VoiceQuery): VoicePlayback? {
-        val favorites = attempt {
+        val page = attempt {
             catalog.favorites(cursor = null, limit = FAVORITES_LIMIT)
-        }?.items.orEmpty()
+        } ?: return resolvePlaylist(query)
+        val favorites = page.items
         if (favorites.isEmpty()) return resolvePlaylist(query)
         val index = attempt { catalog.listenerIndex() }
         val eligible = favorites
@@ -66,11 +70,22 @@ class VoicePlaybackResolver(private val catalog: VoiceCatalog) {
         if (eligible.isEmpty()) return resolvePlaylist(query)
         val items = attempt { catalog.mediaItemsFor(eligible) }.orEmpty()
         if (items.isEmpty()) return resolvePlaylist(query)
+        val next = page.nextCursor?.takeIf { it.isNotBlank() }
         return VoicePlayback(
             items = items,
             startIndex = 0,
             context = QueueContext.RADIO,
             contextId = FAVORITES_CONTEXT_ID,
+            // Voice has no capability snapshot here; the canonical favorites cursor
+            // is the one continuation that works on every supported server.
+            mix = next?.let {
+                ShuffleMixState(
+                    source = ShuffleSource.FAVORITES,
+                    minRating = 4,
+                    mode = ShuffleMixMode.FAVORITES_CURSOR,
+                    nextCursor = it,
+                )
+            },
         )
     }
 
@@ -349,4 +364,5 @@ data class VoicePlayback(
     val startIndex: Int,
     val context: QueueContext,
     val contextId: String?,
+    val mix: ShuffleMixState? = null,
 )

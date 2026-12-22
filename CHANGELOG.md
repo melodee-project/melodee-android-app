@@ -9,6 +9,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 
 ## [Unreleased]
 
+## [2026.12.3] - 2026-12-22
+
 ### Added
 - Vendored the released Melodee API **1.17.0** contract (tag `v1.17.0`, commit `4e6ed95`): 267 paths, 328 operations and 444 schemas, additive over the previous 1.9.0 worktree target.
 - Search section headers now show complete server match totals when the server publishes `Search.counts`; absent totals stay unknown.
@@ -20,6 +22,10 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Added [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md) recording the server-backed count, mix and presence decisions and their 1.17.0 fallbacks.
 - Vendored an **unreleased additive contract candidate** from the local server worktree (272 paths / 334 operations / 454 schemas, SHA-256 `0ec7f49d…`) with `info.version` still 1.17.0. Its Android-relevant additions are capability-gated; the extra MusicBrainz admin paths are not used by Android. The candidate is not a published contract and must be re-vendored when the server change is committed and released.
 - Added unit/API/repository tests for list counts, listener generations, seeded mix pagination, queue mix persistence, presence API/reporter, stream presence opt-out and the 90% refill policy; final JDK 21 gate: 74 core + 197 app tests pass, lint reports no issues, debug/unsigned-release/instrumentation APKs build; the 30-test instrumentation suite passed over USB on a Samsung SM-S901U1 (Galaxy S22), Android 16, including threshold/skip presence and a service-owned mix refill.
+- Favorites Shuffle Mixes now continue beyond 100 Tracks on all supported servers: confirmed seeded paging, favorite-only random batches on filter-capable servers, and the canonical favorites cursor as the universal fallback. A cold-start capability probe is awaited briefly and never silently selects the finite path. Voice favorites carry the same cursor continuation.
+- Playback recovery is now bounded and service-owned: auth failures stop without auto-skip, an asset/416-style validator change reloads once, transient network/5xx failures use 2/5/10/20/30-second backoff and connectivity waiting, permanently bad Tracks auto-skip to a five-failure cap, and only READY-and-playing resets the counters. User pause/stop/seek/change/replacement cancels pending work.
+- Large queues are stored as a small state row plus one row per entry in Room v4, with legacy JSON read once for upgrades. Position saves are off-main and not a two-second full rewrite; 1,200-entry queues restore without a CursorWindow-sized blob.
+- Added [ADR-0019](docs/adr/0019-continuous-mix-recovery-and-queue-scale.md); final JDK 21 evidence is 92 core + 220 app JVM tests, lint with no issues, debug/unsigned-release builds, and a 42-test physical fixture suite on Samsung SM-S901U1 (Android 16), including continuous mix paging, buffering/ended refill, bounded recovery, cache cancellation, Room migration and 1,200-entry persistence.
 
 ### Changed
 - Updated the pinned dependency set to the latest stable versions: Gradle 9.9.4, Kotlin 2.5.0, KSP 2.3.16, Compose BOM 2026.12.00, Activity 1.13.1, Lifecycle 2.11.1, Navigation Compose 2.10.2, core-ktx 1.20.0, Media3 1.11.2, OkHttp 5.5.1 and Coil 3.7.0, with AGP 9.5.3 retained as the latest stable plugin. Compile SDK is 37.1 and target SDK is 37; minimum SDK remains 29.
@@ -28,6 +34,7 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Dynamic playlist list rendering no longer opens a server evaluation session per row. Counts come from the bounded playlist-list summary (unknown stays nonnumeric, confirmed zero says “No matches”) and a stale count is cleared after a listener-state change instead of outliving the mutation.
 - Favorite and dislike overrides now clear on a full reload or account switch; in-flight listener state and track actions from a superseded account or load cannot reapply stale values.
 - A missing dynamic-playlist evaluation is reported as an unavailable playlist rather than an empty “0 songs” result.
+- Fixed empty cursor-page advancement in `PlaybackService.extendShuffleMix()` so an all-filtered/duplicate cursor page advances `queueMix` to `nextCursor` instead of re-fetching the same cursor until `MAX_EMPTY_CURSOR_PAGES` trips (covered by `ShuffleMixContinuityTest.emptyCursorPageAdvancesToNextCursor` on Samsung SM-S901U1, Android 16).
 - Removed the compiler/tooling warnings surfaced by the refresh: migrated the deprecated Compose clipboard/Slider APIs and auto-mirrored icon, switched the instrumentation Compose rule to the `junit4.v2` API, replaced the deprecated asset `srcDir` DSL, removed an empty `super.onCleared()` call, replaced side-effecting `runCatching` calls with explicit best-effort helpers, reduced Android Auto vector intrinsics below the lint threshold, and explicitly declared the two prebuilt native libraries as keep-debug-symbols so AGP no longer reports a failed strip pass.
 
 ## [2026.12.2] - 2026-12-13
@@ -105,7 +112,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Direct authenticated streaming (`GET /api/v1/tracks/{id}/stream`) with per-connection credentials, `Range`/`If-Range` validation, shared bounded `AudioCache`, and context-aware `PrefetchPlanner`.
 - Durable idempotent play outbox (`POST /api/v1/plays`), bounded Coil artwork caches, and account-scoped Room queue snapshots.
 
-[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.2...HEAD
+[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.3...HEAD
+[2026.12.3]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.2...v2026.12.3
 [2026.12.2]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.1...v2026.12.2
 [2026.12.1]: https://github.com/melodee-project/melodee-android-app/compare/v1.0.0...v2026.12.1
 [1.0.0]: https://github.com/melodee-project/melodee-android-app/compare/v0.1.0...v1.0.0

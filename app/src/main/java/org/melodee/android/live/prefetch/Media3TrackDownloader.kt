@@ -4,8 +4,9 @@ import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheWriter
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import org.melodee.android.ignoreFailure
 import org.melodee.android.live.api.OriginPolicy
 import org.melodee.android.live.auth.LiveSessionManager
@@ -56,21 +57,33 @@ class Media3TrackDownloader(
             .setUri(identity.mediaUri().toUri())
             .setKey(key)
             .build()
+        val job = currentCoroutineContext()[Job]
         var writer: CacheWriter? = null
         var cancelledForBudget = false
         val progress = CacheWriter.ProgressListener { requestLength, bytesCached, newBytesCached ->
-            if (exceedsDownloadBudget(requestLength, bytesCached, maxBytes)) {
+            if (job?.isActive != true) {
+                writer?.cancel()
+            } else if (exceedsDownloadBudget(requestLength, bytesCached, maxBytes)) {
                 cancelledForBudget = true
                 writer?.cancel()
             } else {
                 onBytes(newBytesCached)
             }
         }
-        writer = CacheWriter(dataSource, dataSpec, ByteArray(BUFFER_BYTES), progress)
+        val activeWriter = CacheWriter(dataSource, dataSpec, ByteArray(BUFFER_BYTES), progress)
+        writer = activeWriter
+        val closed = AtomicBoolean(false)
+        fun closeOnce() {
+            if (closed.compareAndSet(false, true)) ignoreFailure { dataSource.close() }
+        }
         try {
-            withContext(Dispatchers.IO) { writer.cache() }
+            executeCancellableDownload(
+                cache = { activeWriter.cache() },
+                cancel = { activeWriter.cancel() },
+                close = ::closeOnce,
+            )
         } finally {
-            ignoreFailure { dataSource.close() }
+            closeOnce()
         }
         return if (cancelledForBudget) 0 else audioCache.cachedBytes(key)
     }
