@@ -9,6 +9,11 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 
 ## [Unreleased]
 
+## [2026.12.4] - 2026-12-22
+
+### Fixed
+- Converted `art_placeholder.xml` from a `<shape>` drawable to a `<vector>` (`VectorDrawable`) so Compose `painterResource()` no longer throws `IllegalArgumentException` when rendering releases or tracks with `hasPrimaryArtwork=false` or no remote artwork. Added Robolectric (`ArtworkPlaceholderTest`) and Compose device (`CoverPlaceholderUiTest`, verified on Pixel 9 Pro XL, Android 17) regression tests.
+
 ## [2026.12.3] - 2026-12-22
 
 ### Added
@@ -112,7 +117,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Direct authenticated streaming (`GET /api/v1/tracks/{id}/stream`) with per-connection credentials, `Range`/`If-Range` validation, shared bounded `AudioCache`, and context-aware `PrefetchPlanner`.
 - Durable idempotent play outbox (`POST /api/v1/plays`), bounded Coil artwork caches, and account-scoped Room queue snapshots.
 
-[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.3...HEAD
+[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.4...HEAD
+[2026.12.4]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.3...v2026.12.4
 [2026.12.3]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.2...v2026.12.3
 [2026.12.2]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.1...v2026.12.2
 [2026.12.1]: https://github.com/melodee-project/melodee-android-app/compare/v1.0.0...v2026.12.1
