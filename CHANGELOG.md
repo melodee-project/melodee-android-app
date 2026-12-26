@@ -9,6 +9,19 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 
 ## [Unreleased]
 
+## [2026.12.5] - 2026-12-26
+
+### Added
+- Vendored the published Melodee API **1.20.2** contract (tag `v1.20.2`, commit `030dc9e`): 319 paths, 387 operations and 526 schemas, up from the prior unreleased 1.17.0-based candidate. The 53 added operations are administrative; no new consumer endpoint was needed.
+- Added account-scoped page-limit handling from the server's `defaultPageSize` and `maxPageSize` capabilities. Requirements are capped to the deployment maximum, Android Auto composes smaller server pages into full logical pages, and a changed limit retries only the rejected paged read once after refreshing capabilities. No Room, credential, cache-key or queue schema changes.
+- Added [ADR-0020](docs/adr/0020-api-1-20-configurable-pagination.md) and unit/MockWebServer coverage for capability parsing, lowered limits, full Auto pages, per-type search composition and invalid-limit recovery.
+
+### Fixed
+- A repeated cursor response now discards that no-progress page instead of appending duplicate rows. Found by physical-device regression in the Media3 smoke tests (duplicate album child); covered by a JVM regression test.
+
+### Changed
+- The vendored API contract is now the 1.20.2 release rather than a local candidate. Seeded mixing, explicit playback presence and list-level counts are documented as released 1.18.0 features; existing capability gates and older-server fallbacks remain. Administrative Curation, MusicBrainz, storage and logs surfaces, interactive-only profile writes and public profiles remain unsupported.
+
 ## [2026.12.4] - 2026-12-22
 
 ### Fixed
@@ -117,7 +130,8 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 - Direct authenticated streaming (`GET /api/v1/tracks/{id}/stream`) with per-connection credentials, `Range`/`If-Range` validation, shared bounded `AudioCache`, and context-aware `PrefetchPlanner`.
 - Durable idempotent play outbox (`POST /api/v1/plays`), bounded Coil artwork caches, and account-scoped Room queue snapshots.
 
-[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.4...HEAD
+[Unreleased]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.5...HEAD
+[2026.12.5]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.4...v2026.12.5
 [2026.12.4]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.3...v2026.12.4
 [2026.12.3]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.2...v2026.12.3
 [2026.12.2]: https://github.com/melodee-project/melodee-android-app/compare/v2026.12.1...v2026.12.2

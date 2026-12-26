@@ -1,14 +1,15 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-22 • **App:** 2026.12.4 (targets API 1.17.0 plus capability-gated additive capabilities in ADR-0018 and continuous playback/recovery/queue-scale work in ADR-0019)
+**Date:** 2026-12-26 • **App:** 2026.12.5 (targets API 1.20.2 per ADR-0020 with the capability and playback work from ADR-0018/ADR-0019)
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
 
-An authenticated native Android client for Melodee, targeting the **released additive 1.17.0**
-native v1 contract (prior 1.9.0 worktree, 1.6.0 and 1.3.0 baselines) with capability-gated
-support for the unreleased additive paged-mix, list-count and presence surface in
-[ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md). It has a branded Compose UI, a service-owned Media3 player, a
+An authenticated native Android client for Melodee, targeting the **released 1.20.2**
+native v1 contract (prior 1.17.0 target, 1.9.0 worktree, 1.6.0 and 1.3.0 baselines) with
+capability-gated support for the now-released paged-mix, list-count and presence surface
+in [ADR-0018](docs/adr/0018-paged-mix-presence-and-list-counts.md) and server-configured
+pagination in [ADR-0020](docs/adr/0020-api-1-20-configurable-pagination.md). It has a branded Compose UI, a service-owned Media3 player, a
 cursor-paged live catalog, a Keystore-backed credential record, direct authenticated
 byte streaming and Android-independent policy foundations. Authentication is mandatory:
 there is no offline catalog, demo library or user-managed download.
@@ -17,16 +18,16 @@ there is no offline catalog, demo library or user-managed download.
 |---|---|---|
 | Build | Root Android Studio/Gradle project, wrapper, version catalog, release assembly, signed sideload release workflow | Play Store signing/publication, dependency update cadence |
 | Branding | Melodee installed name and supplied circular badge | Final store artwork and package ownership confirmation |
-| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, list-level dynamic counts, complete search totals, server-aware Album/Artist sorting, Release count/runtime and primary-artwork awareness, paged Shuffle Mix continuation, explicit presence reporting, tab-root navigation, compact Now Playing with the rating on the action line and artwork yielding height on a 360 × 780 dp phone; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized live qualification of the 1.17.0 catalog additions, the unreleased paged-mix/list-count/presence capabilities, and the earlier 1.9.0 avatar/community deployment |
+| Phone UX | Home, Search, Library, Settings, album/playlist details, artist detail with verified related artists, player/queue, device-approval sign-in gate, Track/Artist/Release hearts, 1–5 ratings, dislikes and pins (embedded detail state), hearted-Artist list, configurable Home **Shuffle mix** (Everything/Favorites/My rated/Community rated), favorite-release/union-count Home highlight, track artist·release·year and release cover everywhere, release artist·year, self avatar, About app/server/API versions, favorite Releases, Pinned albums first, owned/shared/dynamic playlist strip, long-press Track actions with Add to playlist, favorite/dislike badges, list-level dynamic counts, complete search totals, server-aware Album/Artist sorting, Release count/runtime and primary-artwork awareness, paged Shuffle Mix continuation, explicit presence reporting, tab-root navigation, compact Now Playing with the rating on the action line and artwork yielding height on a 360 × 780 dp phone; Home “At a glance” catalog/listening/library counters with explicit refresh; targeted playlist refresh on Library/Home | Accessibility/performance audit, final visual review and authorized live qualification of the 1.17.0 catalog additions, the released 1.18.0 paged-mix/list-count/presence capabilities, the 1.20.2 pagination behavior, and the earlier 1.9.0 avatar/community deployment |
 | Playback | Real Media3 service/controller, direct authenticated streaming, account-scoped queue/position/shuffle bookmarks, foreground notification | Live playback verified on a physical phone against the dev stack (2026-12-05) and against the user's 1.8.0 account (2026-12-13 listener/UX run); live range/expiry faults, codec qualification and endurance remain |
 | Android Auto | Live MediaLibraryService hierarchy, cursor→page bridge, search and shared queue | DHU projected successfully on a Pixel 9 Pro XL (Auto 18.1) on 2026-12-05; physical-vehicle qualification remains |
 | Voice | Headless `MEDIA_PLAY_FROM_SEARCH` dispatch, classic Assistant `PLAY_MEDIA` App Actions, server-filtered title/artist/album resolution and named-assistant controller policy | Direct device intents verified; Assistant NLU indexing, Gemini phone routing (known unsupported) and vehicle voice remain |
 | Prefetch | Context-aware planner + bounded `CacheWriter` executor over the shared cache, including an unknown-content-length byte ceiling | Real disk-full/large-FLAC/throughput/eviction measurements |
 | Auth | Device-authorization grant, least-privilege scopes, Keystore atomic persistence, honest non-renewable lifecycle; rotating-session path implemented and unit-tested | Live grants exercised on the local dev stack and the user's live 1.8.0 server; every deployment must still register `melodee-android` |
 | Streaming identity | Content-addressed cache identity, per-connection credentials, `If-Range` validation, 416/401/403 handling | Live validator/range/expiry faults |
-| Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification, explicit playback presence and Admin Now Playing threshold signal on capable servers | Live completed/qualified play observed; delayed outbox flush across a reboot observed; 42-test fixture instrumentation suite passed on physical SM-S901U1 (Android 16), including threshold/skip presence, multi-page favorites continuation, buffering/ended refill, bounded recovery, cache cancellation and a 1,200-entry normalized queue restore; live-server qualification of the candidate capabilities pending |
+| Play reporting | Durable idempotent outbox, single-flight flush, exponential retry backoff, local qualification, server re-qualification, explicit playback presence and Admin Now Playing threshold signal on capable servers | Live completed/qualified play observed; delayed outbox flush across a reboot observed; 44-test fixture instrumentation suite passed on physical SM-S901U1 (Android 16), including threshold/skip presence, multi-page favorites continuation, buffering/ended refill, bounded recovery, cache cancellation and a 1,200-entry normalized queue restore; live-server qualification of the 1.18.0/1.20.2 capabilities pending |
 | Artwork | Bounded Coil memory/disk caches, ETag/304/no-store handling, release-cover preference, self-avatar revisioning, credential scoped to same-origin artwork | Live artist/release/release-cover loads observed; repeat-open produced no artwork request; self-avatar end-to-end awaits a 1.9.0 deployment with a custom avatar row |
-| Docs | Migration matrix, 1.17.0 contract provenance, condensed contract, baseline fixtures, ADRs, validation and a listener/UX verification record | Keep the current contract, quality-gate evidence and 1.17.0 deployment caveat aligned after every phase |
+| Docs | Migration matrix, 1.20.2 contract provenance, condensed contract, baseline fixtures, ADRs, validation and verification records | Keep the current contract, quality-gate evidence and latest deployment caveat aligned after every phase |
 
 This is the current implementation boundary; [VALIDATION.md](VALIDATION.md) is
 authoritative for checks actually executed. A feature's presence here is not evidence
@@ -62,13 +63,13 @@ the GitHub Release. The v0.1.0 artifact and install evidence are in
 | Item | Value |
 |---|---|
 | Upstream repository | `/home/steven/src/melodee-project/melodee` |
-| Current source | Melodee tag `v1.17.0` at `4e6ed95737350e189bb847d1cafde475988019e4` |
-| Contract | OpenAPI 3.1.0, `info.version` **1.17.0**, 267 paths, 328 operations, 444 schemas |
-| Contract sha256 | `62b9fa6e141eb48f19d6a8a4fe965560a818d994f2c974c25568057bd1247362` |
-| Vendored copy | [docs/api/openapi-v1.json](docs/api/openapi-v1.json) (byte-identical, 1,001,077 bytes) |
-| Previous client target | Local 1.9.0 worktree artifact at `d64a6fb` (236 / 289 / 363, sha256 `59eb0a56…`) |
+| Current source | Melodee tag `v1.20.2` at `030dc9e0fb35dd7b9a38eac00339b22f6028d58a` |
+| Contract | OpenAPI 3.1.0, `info.version` **1.20.2**, 319 paths, 387 operations, 526 schemas |
+| Contract sha256 | `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead` |
+| Vendored copy | [docs/api/openapi-v1.json](docs/api/openapi-v1.json) (byte-identical, 1,229,963 bytes) |
+| Previous client target | Unreleased 1.17.0-based worktree candidate (272 / 334 / 454, sha256 `0ec7f49d…`); released 1.17.0 was 267 / 328 / 444 |
 | Prior audited baselines | `1.6.0` at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98` (222 paths / 275 operations / 331 schemas, sha256 `6990fd53…`), additive over `1.3.0` at `9495ab1a218eccb4416b7417503bf3099a3b9edd` (212 / 257 / 304, sha256 `b8813675…`). |
-| 1.17.0 nature | Additive over 1.9.0: complete search counts, Artist/Release sort, Release count/runtime and primary-artwork flags, public profiles, profile settings/avatar writes and administrative artwork/merge/ingest/identity operations. 31 new paths, 39 operations and 81 schemas; no removals. |
+| 1.20.2 nature | Additive over 1.17.0: 47 paths, 53 operations and 72 schemas, all added operations administrative. Consumer changes are server-configured page bounds, new release classifications, WebP avatars and server-side Shuffle Mix behavior. No removals. |
 
 Per-request mapping, credential/scope, pagination, caching, error behaviour, status and
 test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
@@ -78,9 +79,9 @@ test evidence: [docs/api/MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md).
 | Phase | Status | Evidence / remaining work |
 |---|---|---|
 | 0 Baseline | Complete | Repository revisions and pre-change validation recorded in [VALIDATION.md](VALIDATION.md). |
-| 1 Contract | Current vendored 1.17.0 release artifact (prior 1.9.0 worktree and 1.3.0/1.6.0 audit baselines) | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests at the audited baselines; the additive 1.9.0/1.17.0 work is backed by Android tests and the recorded server evidence. Historical discrepancies remain recorded in [docs/api/README.md](docs/api/README.md). |
+| 1 Contract | Current vendored 1.20.2 release artifact (prior 1.17.0, 1.9.0 worktree and 1.3.0/1.6.0 audit baselines) | OpenAPI verified against the route table, middleware, handlers, DTOs and integration tests at the audited baselines; the additive 1.9.0/1.17.0/1.18–1.20 work is backed by Android tests and the recorded server evidence. Historical discrepancies remain recorded in [docs/api/README.md](docs/api/README.md). |
 | 2 Auth and networking | Device authorization implemented; live grant exercised; rotating sessions implemented and unit-tested | `GET /auth/capabilities` discovery, `POST /auth/device/code|token` polling, `melodee-android` public client id, least-privilege scopes, `DELETE /auth/automation-tokens/self`, exact expiry from the server. A real device grant was completed on the local dev stack (2026-12-05). Session path: `POST /auth/refresh` with `{refreshToken}`, single-flight, `IN_FLIGHT` marker, unknown-outcome model. **Every deployment must register the client id.** |
-| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Library/Home targeted playlist refresh appears without a process restart, dynamic playlists show a dynamic label rather than `0 songs`, and dynamic membership is re-evaluated on each open. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks carry server-provided display context on 1.9.0; on older servers a bounded detail fallback fills only returned facts and is merged by Track id. The 1.6.0 additions load `/artists/{id}/relationships` (404 is empty) and the 1.9.0 shuffle mix uses configurable sources/filters. The 1.17.0 additions show complete search totals, version-gated Album/Artist sorting, Release count/runtime and primary-artwork awareness. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. |
+| 3 Catalog, search and queue | Implemented on cursor pages | Releases/Tracks/Artists/search/favorites/playlists with opaque cursors, per-type search cursors, debounce + generation guards, Android Auto page→cursor bridge, duplicate-preserving playlist entries. Library/Home targeted playlist refresh appears without a process restart, dynamic playlists show a dynamic label rather than `0 songs`, and dynamic membership is re-evaluated on each open. Artist/Release favorites, ratings, dislikes and pins are read from embedded detail state; hearted artists render in Library → Favorites. Tracks carry server-provided display context on 1.9.0; on older servers a bounded detail fallback fills only returned facts and is merged by Track id. The 1.6.0 additions load `/artists/{id}/relationships` (404 is empty) and the 1.9.0 shuffle mix uses configurable sources/filters. The 1.17.0 additions show complete search totals, version-gated Album/Artist sorting, Release count/runtime and primary-artwork awareness. Page requests are bounded by the 1.18+ capability policy; Android Auto composes smaller server pages into full numeric pages. Home stats read `/stats/catalog`, `/stats/listening` and `/user-state/export`. |
 | 4 Playback and streams | Implemented; live playback verified on a physical phone | `GET /tracks/{id}/stream` with a per-connection credential, `Range`, `If-Range`, 416/401/403 handling, content-addressed cache identity, shared bounded cache, one service-owned player. A live 400 caused by sending `asset=preferred` was found and fixed; codec matrix and endurance remain unqualified. |
 | 5 Prefetch | Planner + executor implemented | Shared cache and data source, hard byte ceiling, current-first, bounded forward window, no backward backfill. Real throughput/disk measurements remain. |
 | 6 Android Auto | Live hierarchy and cursor bridge implemented; DHU verified on Pixel 9 Pro XL | Same service/session; page-number bridging without whole-library fetch. A real Auto 18.1 install on a Pixel 9 Pro XL projected to DHU 2.0 and was browsed, searched and played. An Auto queue-expansion race was found and fixed; physical-vehicle qualification remains. |
@@ -452,6 +453,26 @@ the self avatar, community mix and release/artist dislike filters.
   App Actions and routes only to Google's partner list; AppFunctions is an experimental
   preview and is not adopted. Sideloaded builds may not be indexed by Assistant until a
   Play-published build is registered. See [ADR-0016](docs/adr/0016-phone-voice-playback.md).
+
+## 12.3 Phase 12 — API 1.20.2 target and configurable pagination (2026-12-26)
+
+- **Contract:** v1.20.2 vendored from tag `v1.20.2` at commit `030dc9e`, SHA-256
+  `920caa9d…`: 319 paths / 387 operations / 526 schemas. The 53 added operations are
+  administrative; no new consumer operation is required by the current product.
+- **Page policy:** capabilities now supply account-scoped `defaultPageSize` and
+  `maxPageSize`; older servers keep 25 / 100. Every catalog list request is capped by
+  the advertised maximum. Phone and cursor feeds continue through `nextCursor`;
+  Android Auto composes server pages into complete logical pages without sending a
+  local continuation to the server. A changed limit refreshes capabilities once and
+  retries only the rejected paged read.
+- **Scope:** no new Room, credential, cache-key, queue or consumer surface. The
+  administrative/curation additions, WebP-only upload actions and interactive-only
+  profile mutations remain unimplemented. Released 1.18 mix/count/presence features and
+  older-server fallbacks are unchanged. See [ADR-0020](docs/adr/0020-api-1-20-configurable-pagination.md).
+- **Evidence:** unit/MockWebServer tests and the physical SM-S901U1 regression in §34 of
+  [VALIDATION.md](VALIDATION.md): 44 device tests passed after a repeated-cursor duplicate
+  found on device was fixed, and the debug build launched to the sign-in gate. A live
+  account/server, head-unit or vehicle run remains unclaimed.
 
 ## 13. Evidence format
 

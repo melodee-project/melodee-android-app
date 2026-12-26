@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import org.melodee.android.BuildConfig
 import org.melodee.android.R
 import org.melodee.android.live.api.ApiException
+import org.melodee.android.live.api.ApiProtocolException
 import org.melodee.android.live.api.ArtistDto
 import org.melodee.android.live.api.MelodeeApi
 import org.melodee.android.live.api.OriginPolicy
@@ -126,18 +127,27 @@ class LiveMusicCatalog(
     private data class Ctx(val account: AccountScope, val origin: ServerOrigin)
 
     private inner class CursorChain {
-        /** Cursor used to fetch page N+1; index 0 is the first page (null cursor). */
-        val cursors = mutableListOf<String?>(null)
+        val mutex = Mutex()
+        var pageSize = 0
         val pages = HashMap<Int, List<MediaItem>>()
+        val pending = ArrayDeque<MediaItem>()
+        val seenCursors = HashSet<String>()
+        var nextCursor: String? = null
         var exhausted = false
     }
 
     private inner class SearchChain {
-        var combined: List<MediaItem> = emptyList()
+        val mutex = Mutex()
+        var pageSize = 0
+        val pages = HashMap<Int, List<MediaItem>>()
+        val pending = ArrayDeque<MediaItem>()
+        val seenTrackCursors = HashSet<String>()
+        val seenAlbumCursors = HashSet<String>()
+        val seenArtistCursors = HashSet<String>()
+        var initialLoaded = false
         var trackCursor: String? = null
         var albumCursor: String? = null
         var artistCursor: String? = null
-        var exhausted = false
     }
 
     override fun trackFromMediaItem(item: MediaItem): Track? = LiveMediaItems.trackFrom(item)
@@ -185,6 +195,33 @@ class LiveMusicCatalog(
     private fun currentScope(): AccountScope? = synchronized(this) { account }
 
     private fun currentOrigin(): ServerOrigin? = synchronized(this) { origin }
+
+    /**
+     * A read whose limit must fit the server's configuration.
+     *
+     * If a deployment lowers its maximum after the client learned it, only a paged
+     * read is retried, once, after refreshing capabilities. Mutations and play
+     * reports never use this helper, and an invalid limit never means sign-out.
+     */
+    private suspend fun <T> pagedRead(
+        ctx: Ctx,
+        requested: Int,
+        block: suspend (ServerOrigin, String, Int) -> T,
+    ): T {
+        val target = requested.coerceIn(1, MusicCatalog.MAX_LIMIT)
+        val firstLimit = session.pageLimits(ctx.account).limit(target, MusicCatalog.MAX_LIMIT)
+        return try {
+            session.authorized { origin, token -> block(origin, token, firstLimit) }
+        } catch (error: ApiException) {
+            if (error.code != "invalid_limit") throw error
+            val accountBefore = session.currentAccount()
+            if (session.refreshServerPolicy().isFailure) throw error
+            if (session.currentAccount() != accountBefore) throw error
+            val retryLimit = session.pageLimits(ctx.account).limit(target, MusicCatalog.MAX_LIMIT)
+            if (retryLimit == firstLimit) throw error
+            session.authorized { origin, token -> block(origin, token, retryLimit) }
+        }
+    }
 
     // -- Media3 browse/play tree -------------------------------------------
 
@@ -300,10 +337,13 @@ class LiveMusicCatalog(
     }
 
     /**
-     * Bridges a page-number request onto a server cursor chain.
+     * Bridges a page number onto a server cursor chain.
      *
-     * The chain advances at most one server page per host page request, so a host
-     * asking for page 3 after pages 1-2 costs exactly one request.
+     * A server page is not a logical page once the deployment configures a smaller
+     * page limit. The chain therefore consumes as many server pages as necessary and
+     * retains the unconsumed tail in memory, so a numeric page request is still
+     * filled exactly. The continuation stays local: the server only ever receives
+     * the server's own cursor.
      */
     private suspend fun cursorPage(
         nodeId: String,
@@ -311,23 +351,87 @@ class LiveMusicCatalog(
         pageSize: Int,
         load: suspend (cursor: String?, limit: Int) -> Pair<List<MediaItem>, String?>,
     ): List<MediaItem> {
+        // Resolve the account first. It may clear caches on an account/server
+        // change, and that must happen before this chain enters the cache.
+        context()
         val chain = synchronized(this) { nodeChains.getOrPut(nodeId) { CursorChain() } }
-        synchronized(this) { chain.pages[page] }?.let { return it }
-        var guard = 0
-        while (guard++ < MAX_PAGE_FETCHES_PER_REQUEST) {
-            val index = synchronized(this) { chain.pages.size + 1 }
-            if (index > page) break
-            val cursor = synchronized(this) { chain.cursors.getOrNull(index - 1) }
-            if (cursor == null && index > 1) break
-            val (items, next) = load(cursor, pageSize)
+        return chain.mutex.withLock {
             synchronized(this) {
-                chain.pages[index] = items
-                if (next != null) chain.cursors.add(next) else chain.exhausted = true
+                if (chain.pageSize != 0 && chain.pageSize != pageSize) {
+                    chain.pages.clear()
+                    chain.pending.clear()
+                    chain.seenCursors.clear()
+                    chain.nextCursor = null
+                    chain.exhausted = false
+                }
+                chain.pageSize = pageSize
+                chain.pages[page]?.let { return@withLock it }
             }
-            if (items.isEmpty() || next == null) break
+
+            var fetched = 0
+            val budget = pageBudget(page, pageSize)
+            while (true) {
+                val index = synchronized(this) {
+                    chain.pages[page]?.let { return@withLock it }
+                    var next = 1
+                    while (chain.pages.containsKey(next)) next++
+                    next
+                }
+                if (index > page) {
+                    return@withLock synchronized(this) { chain.pages[page] }.orEmpty()
+                }
+                while (true) {
+                    val enough = synchronized(this) {
+                        chain.pending.size >= pageSize || chain.exhausted
+                    }
+                    if (enough) break
+                    if (fetched >= budget) {
+                        throw ApiProtocolException("server pagination needs too many requests for one page")
+                    }
+                    val cursor = synchronized(this) { chain.nextCursor }
+                    val (items, next) = load(cursor, pageSize)
+                    fetched++
+                    synchronized(this) {
+                        val nextValue = next?.takeIf { it.isNotBlank() }
+                        val progressed = nextValue != null &&
+                            nextValue != cursor && chain.seenCursors.add(nextValue)
+                        if (progressed) {
+                            chain.pending.addAll(items)
+                            chain.nextCursor = nextValue
+                        } else if (nextValue != null) {
+                            // A cursor that did not advance makes no new progress.
+                            // Do not append its items: a broken server can replay the
+                            // same page and would otherwise duplicate list entries.
+                            chain.exhausted = true
+                        } else {
+                            chain.pending.addAll(items)
+                            chain.exhausted = true
+                        }
+                    }
+                }
+                val result = synchronized(this) {
+                    val take = minOf(chain.pending.size, pageSize)
+                    val pageItems = ArrayList<MediaItem>(take)
+                    repeat(take) { pageItems += chain.pending.removeFirst() }
+                    chain.pages[index] = pageItems
+                    pageItems
+                }
+                if (index == page) return@withLock result
+            }
+            @Suppress("UNREACHABLE_CODE")
+            return@withLock emptyList()
         }
-        return synchronized(this) { chain.pages[page] }.orEmpty()
     }
+
+    /**
+     * A page may need more requests when the server limit is one item, but a
+     * hostile or broken cursor chain must not create an unbounded request loop.
+     * The cap is a failure threshold, never a reason to return a short page.
+     */
+    private fun pageBudget(page: Int, pageSize: Int): Int =
+        (page.toLong() * pageSize.toLong())
+            .coerceIn(MIN_PAGE_FETCHES_PER_REQUEST.toLong(), MAX_PAGE_FETCHES_PER_REQUEST.toLong())
+            .toInt()
 
     private fun slice(items: List<MediaItem>, page: Int, pageSize: Int): List<MediaItem> {
         val from = (page - 1) * pageSize
@@ -336,59 +440,180 @@ class LiveMusicCatalog(
     }
 
     override suspend fun search(query: String, page: Int, pageSize: Int): List<MediaItem> {
+        val safePage = page.coerceAtLeast(1)
         val safeSize = pageSize.coerceIn(1, MusicCatalog.MAX_LIMIT)
         val key = query.trim()
         if (key.isEmpty()) return emptyList()
+        // Resolve the account before creating/using the chain so an account clear
+        // cannot remove a chain that the current request is already using.
+        context()
         val chain = synchronized(this) { searchChains.getOrPut(key) { SearchChain() } }
-        synchronized(this) {
-            if (page <= 1) {
-                searchChains[key] = SearchChain()
-            }
-        }
-        val active = synchronized(this) { searchChains.getValue(key) }
-        if (page <= 1) {
-            val results = searchDomain(key, "all", safeSize, null)
-            val items = results.toMediaItems()
+        return chain.mutex.withLock {
             synchronized(this) {
-                active.combined = items
-                active.trackCursor = results.nextTrackCursor
-                active.albumCursor = results.nextAlbumCursor
-                active.artistCursor = results.nextArtistCursor
-                active.exhausted = results.nextTrackCursor == null &&
-                    results.nextAlbumCursor == null &&
-                    results.nextArtistCursor == null
+                if (safePage <= 1 || (chain.pageSize != 0 && chain.pageSize != safeSize)) {
+                    chain.pages.clear()
+                    chain.pending.clear()
+                    chain.initialLoaded = false
+                    chain.trackCursor = null
+                    chain.albumCursor = null
+                    chain.artistCursor = null
+                    chain.seenTrackCursors.clear()
+                    chain.seenAlbumCursors.clear()
+                    chain.seenArtistCursors.clear()
+                }
+                chain.pageSize = safeSize
+                chain.pages[safePage]?.let { return@withLock it }
             }
-            return items
-        }
-        // Page > 1: advance each type once with its own continuation cursor.
-        synchronized(this) { if (active.exhausted) return emptyList() }
-        val appended = mutableListOf<MediaItem>()
-        val trackCursor = synchronized(this) { active.trackCursor }
-        if (trackCursor != null) {
-            val next = searchDomain(key, "tracks", safeSize, trackCursor)
-            appended += next.tracks.map(::mediaItemFor)
-            synchronized(this) { active.trackCursor = next.nextTrackCursor }
-        }
-        val albumCursor = synchronized(this) { active.albumCursor }
-        if (albumCursor != null) {
-            val next = searchDomain(key, "releases", safeSize, albumCursor)
-            appended += next.albums.map(::albumNode)
-            synchronized(this) { active.albumCursor = next.nextAlbumCursor }
-        }
-        val artistCursor = synchronized(this) { active.artistCursor }
-        if (artistCursor != null) {
-            val next = searchDomain(key, "artists", safeSize, artistCursor)
-            appended += next.artists.map(::artistNode)
-            synchronized(this) { active.artistCursor = next.nextArtistCursor }
-        }
-        synchronized(this) {
-            active.combined = active.combined + appended
-            if (active.trackCursor == null && active.albumCursor == null && active.artistCursor == null) {
-                active.exhausted = true
+
+            var fetched = 0
+            val budget = (pageBudget(safePage, safeSize).toLong() * 3L)
+                .coerceAtMost(MAX_SEARCH_PAGE_FETCHES_PER_REQUEST.toLong())
+                .toInt()
+            while (true) {
+                val index = synchronized(this) {
+                    chain.pages[safePage]?.let { return@withLock it }
+                    var next = 1
+                    while (chain.pages.containsKey(next)) next++
+                    next
+                }
+                if (index > safePage) {
+                    return@withLock synchronized(this) { chain.pages[safePage] }.orEmpty()
+                }
+                while (true) {
+                    val ready = synchronized(this) {
+                        chain.pending.size >= safeSize || searchSourceExhausted(chain)
+                    }
+                    if (ready) break
+                    if (fetched >= budget) {
+                        throw ApiProtocolException("search pagination needs too many requests for one page")
+                    }
+                    val initial = synchronized(this) { !chain.initialLoaded }
+                    if (initial) {
+                        val results = searchDomain(key, "all", safeSize, null)
+                        fetched++
+                        synchronized(this) {
+                            chain.pending.addAll(results.toMediaItems())
+                            chain.trackCursor = searchCursor(
+                                results.nextTrackCursor,
+                                chain.seenTrackCursors,
+                            )
+                            chain.albumCursor = searchCursor(
+                                results.nextAlbumCursor,
+                                chain.seenAlbumCursors,
+                            )
+                            chain.artistCursor = searchCursor(
+                                results.nextArtistCursor,
+                                chain.seenArtistCursors,
+                            )
+                            chain.initialLoaded = true
+                        }
+                    } else {
+                        // Fetch one continuation page per non-exhausted type before
+                        // committing any of them. A failed round is retried from its
+                        // original cursors instead of advancing later types first and
+                        // changing the search order.
+                        val roundItems = ArrayList<MediaItem>()
+                        val trackCursor = synchronized(this) { chain.trackCursor }
+                        val albumCursor = synchronized(this) { chain.albumCursor }
+                        val artistCursor = synchronized(this) { chain.artistCursor }
+                        var nextTrackCursor: String? = null
+                        var nextAlbumCursor: String? = null
+                        var nextArtistCursor: String? = null
+                        var requestedType = false
+                        if (trackCursor != null) {
+                            val next = searchDomain(key, "tracks", safeSize, trackCursor)
+                            fetched++
+                            requestedType = true
+                            val candidate = next.nextTrackCursor
+                            // Replaying a consumed cursor can repeat rows; discard
+                            // that response rather than append duplicates.
+                            val repeated = !candidate.isNullOrBlank() &&
+                                candidate in chain.seenTrackCursors
+                            if (!repeated) roundItems += next.tracks.map(::mediaItemFor)
+                            nextTrackCursor = unseenSearchCursor(
+                                candidate,
+                                chain.seenTrackCursors,
+                            )
+                        }
+                        if (albumCursor != null) {
+                            val next = searchDomain(key, "releases", safeSize, albumCursor)
+                            fetched++
+                            requestedType = true
+                            val candidate = next.nextAlbumCursor
+                            val repeated = !candidate.isNullOrBlank() &&
+                                candidate in chain.seenAlbumCursors
+                            if (!repeated) roundItems += next.albums.map(::albumNode)
+                            nextAlbumCursor = unseenSearchCursor(
+                                candidate,
+                                chain.seenAlbumCursors,
+                            )
+                        }
+                        if (artistCursor != null) {
+                            val next = searchDomain(key, "artists", safeSize, artistCursor)
+                            fetched++
+                            requestedType = true
+                            val candidate = next.nextArtistCursor
+                            val repeated = !candidate.isNullOrBlank() &&
+                                candidate in chain.seenArtistCursors
+                            if (!repeated) roundItems += next.artists.map(::artistNode)
+                            nextArtistCursor = unseenSearchCursor(
+                                candidate,
+                                chain.seenArtistCursors,
+                            )
+                        }
+                        synchronized(this) {
+                            chain.pending.addAll(roundItems)
+                            if (trackCursor != null) {
+                                chain.trackCursor = searchCursor(
+                                    nextTrackCursor,
+                                    chain.seenTrackCursors,
+                                )
+                            }
+                            if (albumCursor != null) {
+                                chain.albumCursor = searchCursor(
+                                    nextAlbumCursor,
+                                    chain.seenAlbumCursors,
+                                )
+                            }
+                            if (artistCursor != null) {
+                                chain.artistCursor = searchCursor(
+                                    nextArtistCursor,
+                                    chain.seenArtistCursors,
+                                )
+                            }
+                            if (!requestedType) {
+                                chain.trackCursor = null
+                                chain.albumCursor = null
+                                chain.artistCursor = null
+                            }
+                        }
+                    }
+                }
+                val result = synchronized(this) {
+                    val take = minOf(chain.pending.size, safeSize)
+                    val pageItems = ArrayList<MediaItem>(take)
+                    repeat(take) { pageItems += chain.pending.removeFirst() }
+                    chain.pages[index] = pageItems
+                    pageItems
+                }
+                if (index == safePage) return@withLock result
             }
+            @Suppress("UNREACHABLE_CODE")
+            return@withLock emptyList()
         }
-        return appended
     }
+
+    private fun searchCursor(candidate: String?, seen: MutableSet<String>): String? {
+        if (candidate.isNullOrBlank() || !seen.add(candidate)) return null
+        return candidate
+    }
+
+    private fun unseenSearchCursor(candidate: String?, seen: Set<String>): String? =
+        candidate?.takeIf { it.isNotBlank() && it !in seen }
+
+    private fun searchSourceExhausted(chain: SearchChain): Boolean =
+        chain.initialLoaded &&
+            chain.trackCursor == null && chain.albumCursor == null && chain.artistCursor == null
 
     override suspend fun searchCount(query: String): Int =
         search(query, 1, MusicCatalog.DEFAULT_LIMIT).size
@@ -457,7 +682,7 @@ class LiveMusicCatalog(
         val albums = runCatching { albums(null, 8) }.getOrDefault(Page.empty()).items
         val playlists = runCatching { playlists(null, 8) }.getOrDefault(Page.empty()).items
         val recent = runCatching {
-            session.authorized { _, token -> api.recent(ctx.origin, token, 8) }
+            pagedRead(ctx, 8) { origin, token, limit -> api.recent(origin, token, limit) }
         }.getOrNull()
         val recentTracks = recent?.items.orEmpty().map { item ->
             val known = knownTrack(item.trackId)
@@ -499,11 +724,11 @@ class LiveMusicCatalog(
         direction: String?,
     ): Page<Album> {
         val ctx = context()
-        val page = session.authorized { _, token ->
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
             api.releases(
-                ctx.origin,
+                origin,
                 token,
-                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                effectiveLimit,
                 cursor,
                 sort,
                 direction,
@@ -558,11 +783,11 @@ class LiveMusicCatalog(
         direction: String?,
     ): Page<Artist> {
         val ctx = context()
-        val page = session.authorized { _, token ->
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
             api.artists(
-                ctx.origin,
+                origin,
                 token,
-                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                effectiveLimit,
                 cursor,
                 sort,
                 direction,
@@ -574,14 +799,16 @@ class LiveMusicCatalog(
     override suspend fun artist(id: String): Artist? {
         // Browse summaries do not carry the caller's listener state.
         val ctx = context()
-        val detail = session.authorized { _, token -> api.artist(ctx.origin, token, id) }
+        val detail = pagedRead(ctx, MusicCatalog.DEFAULT_LIMIT) { origin, token, effectiveLimit ->
+            api.artist(origin, token, id, effectiveLimit)
+        }
         return detail.toArtist(ctx.origin).also(::rememberArtist)
     }
 
     override suspend fun artistReleases(id: String, cursor: String?, limit: Int): Page<Album> {
         val ctx = context()
-        val detail = session.authorized { _, token ->
-            api.artist(ctx.origin, token, id, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        val detail = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
+            api.artist(origin, token, id, effectiveLimit, cursor)
         }
         rememberArtist(detail.toArtist(ctx.origin))
         return detail.releases.mapPage { dto: ReleaseDto -> dto.toAlbum(ctx.origin).also(::rememberAlbum) }
@@ -614,11 +841,11 @@ class LiveMusicCatalog(
         includeDynamicCounts: Boolean,
     ): Page<Playlist> {
         val ctx = context()
-        val page = session.authorized { _, token ->
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
             api.playlists(
-                ctx.origin,
+                origin,
                 token,
-                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                effectiveLimit,
                 cursor,
                 includeDynamicCounts,
             )
@@ -629,7 +856,9 @@ class LiveMusicCatalog(
     override suspend fun playlist(id: String): Playlist? {
         knownPlaylist(id)?.let { return it }
         val ctx = context()
-        val detail = session.authorized { _, token -> api.playlist(ctx.origin, token, id) }
+        val detail = pagedRead(ctx, MusicCatalog.MAX_LIMIT) { origin, token, effectiveLimit ->
+            api.playlist(origin, token, id, effectiveLimit)
+        }
         val playlist = detail.toPlaylist(ctx.origin)
         rememberPlaylist(playlist)
         return playlist
@@ -687,7 +916,9 @@ class LiveMusicCatalog(
             synchronized(this) { playlistTracks[id] }?.let { return it }
         }
         val ctx = context()
-        val detail = session.authorized { _, token -> api.playlist(ctx.origin, token, id) }
+        val detail = pagedRead(ctx, MusicCatalog.MAX_LIMIT) { origin, token, effectiveLimit ->
+            api.playlist(origin, token, id, effectiveLimit)
+        }
         val playlist = detail.toPlaylist(ctx.origin)
         rememberPlaylist(playlist)
         val tracks: List<Track> = if (playlist.isDynamicPlaylist()) {
@@ -736,8 +967,8 @@ class LiveMusicCatalog(
             return org.melodee.android.model.PlaylistTracksPage(playlistTracks(id), false)
         }
         val ctx = context()
-        val detail = session.authorized { _, token ->
-            api.playlist(ctx.origin, token, id, limit.coerceIn(1, MusicCatalog.MAX_LIMIT))
+        val detail = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
+            api.playlist(origin, token, id, effectiveLimit)
         }
         val playlist = detail.toPlaylist(ctx.origin)
         rememberPlaylist(playlist)
@@ -754,11 +985,11 @@ class LiveMusicCatalog(
 
     override suspend fun tracks(cursor: String?, limit: Int, query: String?): Page<Track> {
         val ctx = context()
-        val page = session.authorized { _, token ->
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
             api.tracks(
-                ctx.origin,
+                origin,
                 token,
-                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                effectiveLimit,
                 cursor,
                 query = query,
                 sort = "title",
@@ -774,11 +1005,13 @@ class LiveMusicCatalog(
     }
 
     /**
-     * One bounded filtered Track page for voice resolution.
+     * A bounded filtered Track lookup for voice resolution.
      *
      * The server applies the title/artist/release filters before the LIMIT, so a
-     * large library does not have to be scanned by the client. No cursor is
-     * exposed: a voice request is a single best-match lookup, never a library walk.
+     * large library does not have to be scanned by the client. When the deployment's
+     * page maximum is below the lookup bound, follow the server's cursors until the
+     * bound is filled or the source is exhausted. The cursor is internal; a voice
+     * request is a bounded lookup, never an unbounded library walk.
      */
     override suspend fun searchTracks(
         title: String?,
@@ -786,23 +1019,40 @@ class LiveMusicCatalog(
         release: String?,
         limit: Int,
     ): List<Track> {
+        val target = limit.coerceIn(1, MusicCatalog.MAX_LIMIT)
         val ctx = context()
-        val page = session.authorized { _, token ->
-            api.tracks(
-                ctx.origin,
-                token,
-                limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
-                cursor = null,
-                query = title,
-                artist = artist,
-                release = release,
-                sort = "title",
-                direction = "asc",
-            )
+        val tracks = ArrayList<Track>(target)
+        val seenCursors = HashSet<String>()
+        var cursor: String? = null
+        var fetched = 0
+        val budget = target.coerceAtLeast(MIN_LOOKUP_FETCHES) + 1
+        while (tracks.size < target) {
+            if (fetched >= budget) {
+                throw ApiProtocolException("voice lookup needs too many server pages")
+            }
+            val currentCursor = cursor
+            val page = pagedRead(ctx, target) { origin, token, effectiveLimit ->
+                api.tracks(
+                    origin,
+                    token,
+                    effectiveLimit,
+                    cursor = currentCursor,
+                    query = title,
+                    artist = artist,
+                    release = release,
+                    sort = "title",
+                    direction = "asc",
+                )
+            }
+            fetched++
+            tracks += page.items.map { dto: TrackDto ->
+                dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
+            }
+            val next = page.nextCursor?.takeUnless { it.isBlank() }
+            if (next == null || next == currentCursor || !seenCursors.add(next)) break
+            cursor = next
         }
-        return page.items.map { dto: TrackDto ->
-            dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
-        }
+        return tracks.take(target)
     }
 
     /**
@@ -822,11 +1072,11 @@ class LiveMusicCatalog(
         excludeDislikedArtists: Boolean,
     ): List<Track> {
         val ctx = context()
-        val page = session.authorized { _, token ->
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
             api.randomTracks(
-                ctx.origin,
+                origin,
                 token,
-                limit = limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                limit = effectiveLimit,
                 favoriteOnly = favoriteOnly,
                 minRating = minRating,
                 ratingSource = ratingSource,
@@ -853,11 +1103,11 @@ class LiveMusicCatalog(
         val rated = source == org.melodee.android.model.ShuffleSource.MY_RATED ||
             source == org.melodee.android.model.ShuffleSource.COMMUNITY_RATED
         val community = source == org.melodee.android.model.ShuffleSource.COMMUNITY_RATED
-        val page = session.authorized { _, token ->
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
             api.randomTracks(
-                ctx.origin,
+                origin,
                 token,
-                limit = limit.coerceIn(1, MusicCatalog.MAX_LIMIT),
+                limit = effectiveLimit,
                 favoriteOnly = favoriteOnly,
                 minRating = if (rated) mix.minRating else 0,
                 ratingSource = if (community) "community" else "mine",
@@ -879,8 +1129,8 @@ class LiveMusicCatalog(
 
     override suspend fun mqlTracks(query: String, limit: Int): List<Track> {
         val ctx = context()
-        val result = session.authorized { _, token ->
-            api.mqlExecute(ctx.origin, token, query, limit.coerceIn(1, MusicCatalog.MAX_LIMIT))
+        val result = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
+            api.mqlExecute(origin, token, query, effectiveLimit)
         }
         return result.items.map { dto ->
             dto.toTrack(ctx.origin, knownTrack(dto.id)).also(::rememberTrack)
@@ -889,8 +1139,8 @@ class LiveMusicCatalog(
 
     override suspend fun favorites(cursor: String?, limit: Int): Page<Track> {
         val ctx = context()
-        val page = session.authorized { _, token ->
-            api.favorites(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
+            api.favorites(origin, token, effectiveLimit, cursor)
         }
         return Page(
             page.items.map { dto: TrackDto ->
@@ -903,8 +1153,8 @@ class LiveMusicCatalog(
     override suspend fun searchDomain(query: String, type: String, limit: Int, cursor: String?): SearchResults {
         if (query.isBlank()) return SearchResults()
         val ctx = context()
-        val response = session.authorized { _, token ->
-            api.search(ctx.origin, token, query.trim(), type, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        val response = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
+            api.search(origin, token, query.trim(), type, effectiveLimit, cursor)
         }
         return SearchResults(
             tracks = response.tracks.map { dto ->
@@ -971,8 +1221,8 @@ class LiveMusicCatalog(
             val timezone = listeningTimezone()
             val catalog = async { statSection { api.catalogStats(ctx.origin, it) } }
             val listening = async {
-                statSection { token ->
-                    api.listeningStats(ctx.origin, token, timezone = timezone, limit = 10)
+                statPagedSection(ctx, 10) { origin, token, limit ->
+                    api.listeningStats(origin, token, timezone = timezone, limit = limit)
                 }
             }
             val userState = async { statSection { loadUserState(force = true) } }
@@ -1011,6 +1261,18 @@ class LiveMusicCatalog(
         Result.failure(error)
     }
 
+    private suspend fun <T> statPagedSection(
+        ctx: Ctx,
+        requested: Int,
+        request: suspend (ServerOrigin, String, Int) -> T,
+    ): Result<T> = try {
+        Result.success(pagedRead(ctx, requested, request))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
     override suspend fun listenerState(trackId: String): ListenerState {
         val ctx = context()
         val dto = session.authorized { _, token -> api.listenerState(ctx.origin, token, trackId) }
@@ -1024,8 +1286,8 @@ class LiveMusicCatalog(
 
     override suspend fun favoriteArtists(cursor: String?, limit: Int): Page<Artist> {
         val ctx = context()
-        val page = session.authorized { _, token ->
-            api.favoriteArtists(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
+            api.favoriteArtists(origin, token, effectiveLimit, cursor)
         }
         return page.mapPage { dto: ArtistDto ->
             dto.toArtist(ctx.origin).copy(favorite = true).also(::rememberArtist)
@@ -1034,8 +1296,8 @@ class LiveMusicCatalog(
 
     override suspend fun favoriteReleases(cursor: String?, limit: Int): Page<Album> {
         val ctx = context()
-        val page = session.authorized { _, token ->
-            api.favoriteReleases(ctx.origin, token, limit.coerceIn(1, MusicCatalog.MAX_LIMIT), cursor)
+        val page = pagedRead(ctx, limit) { origin, token, effectiveLimit ->
+            api.favoriteReleases(origin, token, effectiveLimit, cursor)
         }
         return page.mapPage { dto: org.melodee.android.live.api.ReleaseDto ->
             dto.toAlbum(ctx.origin).copy(favorite = true).also(::rememberAlbum)
@@ -1299,7 +1561,10 @@ class LiveMusicCatalog(
         const val ALBUM_PREFIX = "live:album:"
         const val ARTIST_PREFIX = "live:artist:"
         const val PLAYLIST_PREFIX = "live:playlist:"
-        private const val MAX_PAGE_FETCHES_PER_REQUEST = 20
+        private const val MIN_PAGE_FETCHES_PER_REQUEST = 16
+        private const val MAX_PAGE_FETCHES_PER_REQUEST = 1_024
+        private const val MAX_SEARCH_PAGE_FETCHES_PER_REQUEST = 4_096
+        private const val MIN_LOOKUP_FETCHES = 8
         private const val USER_STATE_CACHE_MILLIS = 30_000L
     }
 }

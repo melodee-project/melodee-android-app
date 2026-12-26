@@ -1,29 +1,27 @@
 # Android → native Melodee API v1 migration matrix
 
-- **Current target:** an **unreleased additive candidate** from a server worktree based on
-  the 1.17.0 release (branch `sph.2026-12-22.01`, base commit `1a584c9`); its `info.version`
-  remains **1.17.0** because no release version bump has occurred. The last released target
-  is tag `v1.17.0` at `4e6ed95737350e189bb847d1cafde475988019e4`.
-- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.17.0**,
-  sha256 `0ec7f49d92f2f52a4ce72ee0995c5d1d0668ce1f3fbd6003fb642387dec58d04`, 272 paths, 334 operations, 454 schemas.
-- **Released baseline:** tag `v1.17.0`, sha256 `62b9fa6e141eb48f19d6a8a4fe965560a818d994f2c974c25568057bd1247362`, 267 paths, 328 operations, 444 schemas.
-- **Vendored copy:** [`openapi-v1.json`](openapi-v1.json) — byte-identical to the unreleased candidate artifact, not a published contract.
-- **Previous client target:** the local coordinated **1.9.0** worktree artifact at `d64a6fb`
-  (`melodee-api-1.9`, base `263c110`, 236 / 289 / 363, sha256
-  `59eb0a56a43aa5d8dc7a7edcd8b638aa0908e9efa7bcae7ca125e2b36fb4ba45`).
-- **Prior audited baselines:** **1.6.0** at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`
-  (222 / 275 / 331, sha256 `6990fd53…`) and **1.3.0** at
-  `9495ab1a218eccb4416b7417503bf3099a3b9edd` (212 / 257 / 304, sha256 `b8813675…`).
+- **Current target:** released Melodee API **1.20.2**, tag `v1.20.2` at
+  `030dc9e0fb35dd7b9a38eac00339b22f6028d58a`.
+- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.20.2**,
+  sha256 `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead`, 319 paths, 387 operations, 526 schemas.
+- **Previous target:** the unreleased 1.17.0-based worktree candidate (272 / 334 / 454,
+  sha256 `0ec7f49d…`); the released **1.17.0** baseline was 267 / 328 / 444.
+- **Vendored copy:** [`openapi-v1.json`](openapi-v1.json) — byte-identical to the
+  published 1.20.2 release-tag artifact.
+- **Earlier baselines:** the local coordinated **1.9.0** worktree artifact at `d64a6fb`, **1.6.0**
+  at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`, and **1.3.0** at
+  `9495ab1a218eccb4416b7417503bf3099a3b9edd`.
 - **Method:** the 1.3.0/1.6.0 rows below were verified against the route table
   (`api/src/http/api/mod.rs`), handlers, DTO structs, middleware scope enforcement and integration
-  tests at those baselines. The additive 1.9.0 and 1.17.0 client work is recorded in §7/§8 and
-  backed by the Android tests listed there where service-side integration was not re-run.
-- **Contract refresh:** 1.17.0 is additive over 1.9.0 at the wire level: 31 new paths, 39 new
-  operations and 81 new schemas, with no path, operation or schema removed. Client-relevant
-  additions are complete search counts, optional Artist/Release sort, Release count/runtime and
-  `hasPrimaryArtwork`; most other additions are administrative, public-profile or interactive-only
-  operations and are not part of this client. The 1.6.0 baseline added artist relationships and
-  tracks/random; 1.3.0 added embedded listener state and per-entity dislike/pin resources.
+  tests at those baselines. The 1.9.0, 1.17.0 and 1.20.2 Android work is recorded in
+  the later sections and backed by the Android tests listed there where service-side integration
+  was not re-run.
+- **Contract refresh:** 1.20.2 is additive over 1.17.0 at the wire level: 47 new paths,
+  53 new operations and 72 new schemas, with none removed. All 53 operations are
+  administrative. Client-relevant changes are server-configured page bounds, new release
+  classifications, WebP avatars and behavior-only shuffle changes; see §9. The 1.17.0
+  release had already added complete search counts, optional Artist/Release sort, Release
+  count/runtime and `hasPrimaryArtwork`.
 
 Status legend: **Migrated** = implemented in runtime code with test evidence;
 **Removed** = the server publishes no equivalent, so the control was deleted rather than faked;
@@ -39,7 +37,7 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 | Session rotation — `live/auth/HttpTokenRefresher.kt`, `core/auth/SessionCoordinator.kt` | `POST /api/v1/auth/refresh-token` `{refreshToken,deviceId}` | `POST /api/v1/auth/refresh` `{refreshToken:"<current session credential>"}` → `{accessToken,rotateAtMillis,sessionExpiresAtMillis,accountId}` | rotating session credential only | One value is both bearer and refresh material. Single-flight, crash-safe `IN_FLIGHT` marker, rotation margin 2 min, unknown outcome never replayed, absolute family expiry honoured. A device credential is refused locally before any request. | Migrated (path only reachable with a session credential, which the Android device grant does not issue today) | `SessionCoordinatorTest`, `HttpTokenRefresherTest` |
 | Logout — `live/auth/LiveSessionManager.kt` | `POST /api/v1/auth/revoke` then `/auth/logout` | device: `DELETE /api/v1/auth/automation-tokens/self`; session: `POST /api/v1/auth/logout` | own credential | Local credentials are cleared first; server revocation is best-effort and non-cancellable. `/auth/logout` rejects device credentials with 403, so it is never used for them. | Migrated | `LiveSessionManagerTest.logout revokes the automation credential…`, `MelodeeApiTest.automation credential revocation…` |
 | Principal — `PlayerViewModel`, catalog gating | `GET /api/v1/user/me` | `GET /api/v1/auth/principal` | bearer, any credential | Returns account id, display name, status, admin capabilities, the automation scopes in use and (1.9.0) `avatarRevision`. | Migrated | `LiveSessionManagerTest.device sign-in…` |
-| Server capability policy — `live/report/*`, `MelodeeContainer` | none | `GET /api/v1/capabilities` | bearer | Publishes `playMinimumPlayedMs`, `playMinimumFractionBasisPoints`, `rangeStreaming`, `streamValidator`, the version labels and the additive 1.9.0 flags `trackContext`, `mixFilters`, `communityRatings`, `favoritesReleases`, `accountAvatar`. Authenticated only; never a startup probe. | Migrated (policy/versions/flags surfaced; the client keeps a local default and the server re-qualifies) | `PlayReportingTest`, `LiveSessionManagerTest` |
+| Server capability policy — `live/report/*`, `MelodeeContainer` | none | `GET /api/v1/capabilities` | bearer | Publishes `defaultPageSize`, `maxPageSize`, `playMinimumPlayedMs`, `playMinimumFractionBasisPoints`, `rangeStreaming`, `streamValidator`, the version labels and the additive 1.9.0 flags `trackContext`, `mixFilters`, `communityRatings`, `favoritesReleases`, `accountAvatar`. Authenticated only; never a startup probe. The page bounds are cached per account and bound every list request. | Migrated (policy/versions/flags surfaced; the client keeps a local default and the server re-qualifies) | `PlayReportingTest`, `LiveSessionManagerTest` |
 | Listener preferences | none | `GET/PUT /api/v1/auth/preferences` | **interactive session only** | A device credential receives 403. The app therefore keeps its own DataStore preferences and does not present these as server settings. | N/A for device credentials | `smoke script` refuses 403 correctly |
 
 ## 2. Catalog, search and listener state
@@ -67,13 +65,13 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 | Listener state — Tracks | none | `TrackDetail.listenerState`; `GET /api/v1/tracks/{id}/listener-state` | `listener.read` | `{favorite, rating?, disliked, pinned}` — four independent facts. Player refreshes the current Track from the endpoint. | Migrated | `MelodeeApiTest`, `PlayerViewModel` |
 | Listener state — Artists/Releases | none | `ArtistDetail.listenerState` / `ReleaseDetail.listenerState`; per-entity listener-state resources | `listener.read` | Embedded in the detail response; no rated-list scan. | Migrated | `MelodeeApiTest`, `LiveMusicCatalogTest.artistAndReleaseListenerStateAndMutations` |
 | Dislike / pin — Artist, Release, Track | none | `PUT`/`DELETE /api/v1/{artists,releases,tracks}/{id}/dislike` and `/pin` | `listener.write` | Dislike is 204; pin returns `{entityId,pinned}`. Detail state is refreshed from the mutation response/local update. | Migrated | `MelodeeApiTest.dislike and pin…`, `LiveMusicCatalogTest` |
-| Random tracks — `LiveMusicCatalog.randomTracks`, `PlayerViewModel.playShuffleMix` | none | `GET /api/v1/tracks/random?limit&genre&fromYear&toYear&excludeDisliked` (1.6.0) plus 1.9.0 `favoriteOnly`, `minRating`, `ratingSource`, `minCommunityRatingCount`, `excludeDislikedReleases`, `excludeDislikedArtists`; unreleased `seed`/`cursor` + `nextCursor` | `catalog.read` / `listener.read` | Unpaged random selection for 1.17.0 servers; on servers advertising `seededRandomPaging`, Home starts a seeded page and the playback service continues the same sequence at source exhaustion. Every first-page result still passes `ListenerIndex.disallows`; empty/404 produces a short message. The 1.17.0 fallback remains one-shot. | Migrated (additive 1.6.0/1.9.0 plus unreleased capability-gated paging) | `MelodeeApiTest.random tracks…`, `MelodeeApiTest.seeded random paging…`, `ShuffleMixTest`, `LiveMusicCatalogTest.a shuffle mix page…` |
+| Random tracks — `LiveMusicCatalog.randomTracks`, `PlayerViewModel.playShuffleMix` | none | `GET /api/v1/tracks/random?limit&genre&fromYear&toYear&excludeDisliked` (1.6.0) plus 1.9.0 `favoriteOnly`, `minRating`, `ratingSource`, `minCommunityRatingCount`, `excludeDislikedReleases`, `excludeDislikedArtists`, and released 1.18.0 `seed`/`cursor` + `nextCursor` | `catalog.read` / `listener.read` | Unpaged random selection for older servers; on servers advertising `seededRandomPaging`, Home starts a seeded page and the playback service continues the same sequence at source exhaustion. Every first-page result still passes `ListenerIndex.disallows`; empty/404 produces a short message. The older-server fallback remains one-shot. | Migrated (additive 1.6.0/1.9.0 plus 1.18.0 capability-gated paging) | `MelodeeApiTest.random tracks…`, `MelodeeApiTest.seeded random paging…`, `ShuffleMixTest`, `LiveMusicCatalogTest.a shuffle mix page…` |
 | Recently played — `LiveMusicCatalog.home` | `GET /user/last-played?page` | `GET /api/v1/history/recent?limit` | `listener.read` | Distinct Tracks by last qualified play; no cursor. Only **qualified** plays appear, because streaming does not create history. 1.9.0 adds the same display context fields as Track. | Migrated | `MelodeeApiTest`, live phone §27 |
 | History — not previously exposed | none | `GET /api/v1/history?fromMillis&toMillis&limit&cursor` | `listener.read` | Qualified events only, newest first, 30-day default and 366-day cap. Not surfaced in the current UI. | N/A (client API present) | `MelodeeApiTest` |
 | Stats — catalog | none | `GET /api/v1/stats/catalog` | `listener.read` | Instance-wide artists/releases/tracks, known preferred duration and qualified play count. Added after the vendored 1.3.0 contract; a 404 hides only the catalog section. Server sends `Cache-Control: no-store`; the client also sends `no-cache`. | Migrated (additive post-1.3.0) | `StatsApiTest`, `LiveMusicCatalogTest.statsSnapshotMapsCatalogListeningAndPortableState` |
 | Stats — listening | none | `GET /api/v1/stats/listening?fromMillis&toMillis&timezone&limit` | `listener.read` | Account-scoped qualified-play totals, timezone-aware day buckets and bounded top Track/Artist/Release charts. Omitted range means the server's 30-day window. Client requests `no-cache` for an explicit refresh. | Migrated (Home stats card) | `StatsApiTest`, `StatsMapperTest`, `LiveLibraryUiTest.homeStatsLoadAndRefreshFromServer` |
 | Stats / listener index — portable user state | none | `GET /api/v1/user-state/export` | `listener.read` | Complete portable listener-state document. The stats panel counts the arrays; `ListenerIndex` maps favorite/dislike/pin/rating facts and (1.9.0) `releaseId`/`releaseYear`/`artistId` for badges, pinned albums and the Home highlight. It is not mirrored or persisted. | Migrated (Home stats card + listener index) | `StatsApiTest`, `StatsMapperTest`, `ListenerIndexTest`, `LiveMusicCatalogTest.statsSnapshotMapsCatalogListeningAndPortableState` |
-| Playlists list — `LiveMusicCatalog.playlists` | `GET /playlists?page` | `GET /api/v1/playlists?limit&cursor[&includeDynamicCounts=true]` | `listener.read` | Own plus public playlists; `entryCount`, `visibility`, `kind`, `owned`, `revision`. When the server advertises `playlistListCounts`, the Playlists chain may request optional bounded `resultCount`/`hasMoreMatches` inline. Unknown remains nonnumeric; a confirmed zero is “No matches”. No per-row evaluation calls. | Migrated (unreleased capability-gated counts) | `MelodeeApiTest.playlist list counts…`, `LiveMusicCatalogTest.playlist list rows…`, `PlaylistPresentationTest` |
+| Playlists list — `LiveMusicCatalog.playlists` | `GET /playlists?page` | `GET /api/v1/playlists?limit&cursor[&includeDynamicCounts=true]` | `listener.read` | Own plus public playlists; `entryCount`, `visibility`, `kind`, `owned`, `revision`. When the server advertises `playlistListCounts`, the Playlists chain may request optional bounded `resultCount`/`hasMoreMatches` inline. Unknown remains nonnumeric; a confirmed zero is “No matches”. No per-row evaluation calls. | Migrated (1.18.0 capability-gated counts) | `MelodeeApiTest.playlist list counts…`, `LiveMusicCatalogTest.playlist list rows…`, `PlaylistPresentationTest` |
 | Playlist detail — `LiveMusicCatalog.playlistTracks`/`playlistTracksPage` | `GET /playlists/{id}` + `/songs?page` | `GET /api/v1/playlists/{id}` | `listener.read` | Static/concert playlists return every ordered entry inline; dynamic playlists return a server-evaluated cursor page. Entry identity is `entryId`, duplicates are preserved, and 1.9.0 adds display context to entries. The detail uses a bounded evaluation (`N`/`N+`/no-match) and never `0 songs`. | Migrated | `LiveMusicCatalogTest.playlistEntriesKeepDuplicateTracksInOrder`, `PlaylistPresentationTest`, live phone §27 |
 | Playlist mutations | none in the client | `POST/PUT/DELETE /playlists…` with `revision` | `listener.write` | Revision-guarded, non-idempotent on stale revision. The client does not mutate playlists, so no partial support was added. | N/A | — |
 
@@ -86,7 +84,7 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 | Cache identity — `live/cache/StreamIdentity.kt`, `core/cache/TrackKey.kt` | server/account/track/revision/bitrate | server/account/track/asset/digest/representation | — | The published digest is a strong content validator; a changed preferred asset, digest or representation yields a different cache key, so bytes from two revisions can never be spliced. Tokens and URLs never enter the key. | Migrated | `StreamIdentityTest`, `LiveMusicCatalogTest.signInCredentialIsScoped…` |
 | Prefetch — `live/prefetch/*` | shared cache, bitrate-based size estimate | same authenticated stream path and `SimpleCache` | bearer, resolved per connection | Shares the playback cache and identity, so a prefetched track is a playback hit and duplicate downloads are impossible. The native API publishes no bitrate, so unknown sizes use a conservative policy reservation and are corrected by the real content length. | Migrated | `PrefetchExecutorTest`, `StreamIdentityTest` |
 | Play reporting — `live/report/PlayReporter.kt`, `core/report/*` | none | `POST /api/v1/plays` `{eventId,trackId,playedMs,completion,occurredAtMillis?}` | `playback.report` | Streaming bytes never records a play. One event per qualifying listen; `eventId` is generated before dispatch and persisted in a durable outbox, so a retry is an idempotent replay (201 new / 200 replay). Server qualification: source live, `skipped`/`unknown` never qualify, `playedMs > duration+2 s` contradictory, otherwise ≥30 000 ms **and** ≥50 % of duration. Explicit presence never creates a play. | Migrated | `PlayReporterTest`, `PlayReportingTest` |
-| Explicit playback presence — `PlaybackService`, `PlaybackPresenceReporter` | inferred from stream traffic | `PUT/DELETE /api/v1/playback/presence` (`nativePlaybackPresence`), plus `X-Melodee-Presence: explicit` on streams | `listener.write` / stream bearer | Service reports occurrence id, position, listened ms and playing/paused at start, pause/seek/threshold; clears on completion, skip, stop, queue replacement and account loss. Streams for capable servers opt out of inference so cache/prefetch cannot overwrite Now Playing. Presence is serialized, best-effort and never authoritative for history. The Admin Now Playing threshold is server-computed. | Implemented for the additive unreleased contract; unit/MockWebServer tested | `MelodeeApiTest.playback presence…`, `PlaybackPresenceReporterTest`, `LivePlaybackSmokeTest`, `MelodeeStreamDataSourceTest` |
+| Explicit playback presence — `PlaybackService`, `PlaybackPresenceReporter` | inferred from stream traffic | `PUT/DELETE /api/v1/playback/presence` (`nativePlaybackPresence`), plus `X-Melodee-Presence: explicit` on streams | `listener.write` / stream bearer | Service reports occurrence id, position, listened ms and playing/paused at start, pause/seek/threshold; clears on completion, skip, stop, queue replacement and account loss. Streams for capable servers opt out of inference so cache/prefetch cannot overwrite Now Playing. Presence is serialized, best-effort and never authoritative for history. The Admin Now Playing threshold is server-computed. | Implemented for the 1.18.0 capability; unit/MockWebServer tested | `MelodeeApiTest.playback presence…`, `PlaybackPresenceReporterTest`, `LivePlaybackSmokeTest`, `MelodeeStreamDataSourceTest` |
 | Public share streaming | none | `GET /api/v1/public/shares/{token}` then `…/tracks/{id}/stream` | public token | Requires a metadata open within the previous 60 minutes before bytes are served. Out of scope for the authenticated app; not implemented and not pretended. | N/A | streaming audit report |
 
 ## 4. Artwork and images
@@ -102,7 +100,7 @@ Status legend: **Migrated** = implemented in runtime code with test evidence;
 
 | Rule | Old client | Current client |
 |---|---|---|
-| Pagination | `page` + `pageSize` with `meta.totalCount` | `limit` + opaque `cursor`, `{items,nextCursor}`; `nextCursor == null` is the only end-of-list signal. Repeated cursors are detected and stop the chain. |
+| Pagination | `page` + `pageSize` with `meta.totalCount` | `limit` + opaque `cursor`, `{items,nextCursor}`; `nextCursor == null` is the only end-of-list signal. Repeated cursors are detected and stop the chain. From API 1.18 the server advertises `defaultPageSize`/`maxPageSize`; requests are capped to the advertised maximum, Android Auto composes server pages into full logical pages, no-progress repeated-cursor pages are discarded, and an `invalid_limit` paged read refreshes the capability once and retries once. |
 | Errors | flat `{code,message,correlationId}` | `{"error":{"code","message","fields"?}}`, with the legacy flat shape still parsed for mixed deployments; JSON-extractor failures are plain text and fall back to `http_<status>`. |
 | `401` vs `403` | both could trigger refresh | `401` only: one recovery and one replay for a rotating session; device credentials re-authenticate. `403` is a permission decision and never rotates or signs out. |
 | Redirects | not followed | not followed (`followRedirects=false`, `followSslRedirects=false`); no cross-origin credential attachment. |
@@ -134,7 +132,7 @@ These were removed rather than kept as no-ops, silent successes or legacy calls:
 |---|---|---|---|
 | Track display context | Additive `artistId`, `artistName`, `releaseId`, `releaseTitle`, `releaseYear` on Track/RecentTrack/PlaylistEntry; `TrackMembershipRef.releaseYear` | Mapper fills `Track.releaseYear`, prefers release artwork, and a bounded fallback resolves missing context on older servers. | `LiveCatalogMapperTest`, `LiveMusicCatalogTest`, phone verification against 1.8.0 |
 | Listener index | `/user-state/export` portable refs, now including `releaseId`/`releaseYear`/`artistId` | Typed `ListenerIndex` drives row badges, pinned releases and the Home highlight; local mutations update it in place. | `ListenerIndexTest`, `FavoriteStateTest` |
-| Shuffle mix | `/tracks/random` favorite/rating/dislike filters plus seeded cursor paging, `/favorites`, `/mql/execute` | Source + minimum rating; personal sources work before the extended filters, community sources require both capability flags; client dislike guard remains on the first page. On a capable server the playback service refills at 90% from the same persisted cursor until source exhaustion; otherwise the 1.17.0 one-shot behavior remains. | `ShuffleMixPolicyTest`, `LiveQueueStoreTest`, `LiveMusicCatalogTest`, phone verification |
+| Shuffle mix | `/tracks/random` favorite/rating/dislike filters plus released seeded cursor paging, `/favorites`, `/mql/execute` | Source + minimum rating; personal sources work before the extended filters, community sources require both capability flags; client dislike guard remains on the first page. On a capable server the playback service refills at 90% from the same persisted cursor until source exhaustion; otherwise the older-server one-shot behavior remains. | `ShuffleMixPolicyTest`, `LiveQueueStoreTest`, `LiveMusicCatalogTest`, phone verification |
 | Favorite releases | `GET /api/v1/favorites/releases` | Direct page when advertised, otherwise portable ids plus release details. | `MixApiTest`, phone verification |
 | Self avatar | `GET /api/v1/profile/avatar`, `Principal.avatarRevision` | Same-origin authenticated Coil request with revision cache-busting and display-name initial fallback. | `ArtworkAuthInterceptorTest`, server integration test |
 | Add to playlist | `/playlists/import`, `/playlists/{id}/entries` | Owned-playlist picker or create-new; revision conflict refreshes once and retries. | `MixApiTest`, phone verification |
@@ -158,3 +156,24 @@ redefined. The adopted consumer-facing additions are:
 The full 1.17.0 contract also adds public profile reads and a broad administrative
 surface. Their omission is a scope decision with the credential model recorded in
 ADR-0014, not a claim that the server lacks them.
+
+
+## 9. API 1.20.2 adoption (2026-12-26)
+
+The 1.20.2 contract is additive over the prior target: 319 paths / 387 operations /
+526 schemas versus 272 / 334 / 454, with all 53 added operations administrative.
+The client has no new consumer endpoint to call. The consumer-visible work is:
+
+| Feature | Server surface | Client behaviour | Evidence |
+|---|---|---|---|
+| Configurable pagination | `GET /capabilities` `defaultPageSize`/`maxPageSize`; list limits up to the configured maximum (1.18+) | A per-account policy caps every request, composes numeric Auto pages from successive server pages, and keeps local page targets. A lowered limit stays usable without losing rows. | `ServerPageLimitsTest`, `LiveSessionManagerTest.server-configured page bounds…`, `LiveMusicCatalogTest` lowered-limit/composition tests |
+| Invalid-limit recovery | `400 invalid_limit` when a deployment lowered its maximum | Refresh capabilities once and retry only the rejected paged read; no auth reset and no replay of mutations or play reports. A second failure surfaces. | `LiveMusicCatalogTest.an invalid limit refreshes capabilities…`, `…cannot create an unbounded retry loop` |
+| Released capability features | Seeded random paging, explicit presence and playlist list counts (1.18.0) | Existing capability gates and old-server fallbacks are unchanged; the 1.17.0 “unreleased” labels are historical. | Existing mix, presence and playlist tests |
+| Added release classifications | `ep`, `single`, `remix` on Release representations and request schemas | The Android model remains a string; no new UI or enum restriction. | Code inspection (`ReleaseDto.classification: String`); no client enum |
+| WebP avatars | Account-avatar media type and avatar upload/fetch accept `image/webp` | Display-only image loading already goes through content-sniffing Coil; there is no avatar upload UI and no device-credential profile write. | Code inspection (Coil image loader); no media-type allowlist |
+| Shuffle Mix de-duplication | 1.19 server deduplicates canonical songs and spaces artists/releases | Additive server behavior; client duplicate/dislike guards remain for older servers. | Existing shuffle tests |
+| Interactive step-up removal | 1.20.0 removes the five-minute age gate but keeps interactive-only isolation | No auth change: device automation credentials cannot call those interactive routes. | ADR-0020, ADR-0014 review |
+
+Administrative Curation, MusicBrainz, storage, logs, reports and interactive profile
+editing remain unsupported controls. The 1.20.2 PATCH itself adds no consumer contract
+change. See [ADR-0020](../adr/0020-api-1-20-configurable-pagination.md).

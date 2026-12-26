@@ -1,21 +1,18 @@
 # Melodee native API — vendored contract reference
 
 This directory vendors the Melodee **native v1** OpenAPI document and records the
-provenance of the contract the Android client targets. The current file is an
-**unreleased additive candidate** taken from a local server worktree based on the
-1.17.0 release. Its `info.version` and contract-provenance metadata still say 1.17.0
-because the server release process owns version bumps; it is not a published contract.
-The last released baseline is the committed **1.17.0** tag contract, and the prior local
-1.9.0 worktree artifact plus the 1.6.0 / 1.3.0 audit baselines are retained below as
-history.
+provenance of the contract the Android client targets. The current file is the
+**published 1.20.2** artifact (tag `v1.20.2`). The previous target was an
+unreleased 1.17.0-based local candidate; the 1.17.0, 1.9.0, 1.6.0 and 1.3.0
+artifacts remain documented below as history.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `openapi-v1.json` | Byte-identical copy of the unreleased additive candidate in `melodee/api/openapi/v1/openapi.json` (based on the 1.17.0 release). |
+| `openapi-v1.json` | Byte-identical copy of `api/openapi/v1/openapi.json` from Melodee tag `v1.20.2`. |
 | `MIGRATION-MATRIX.md` | Every Android request: old assumption, current Rust replacement, credential/scope, pagination/caching/error behaviour, status and test evidence. |
-| `CONTRACT.md` | Condensed implementation contract: transport rules, envelopes, auth lifecycle, streaming, artwork and the additive 1.17.0 catalog fields. |
+| `CONTRACT.md` | Condensed implementation contract: transport rules, envelopes, auth lifecycle, streaming, artwork and the additive catalog fields. |
 | `fixtures/` | Sanitised request/response captures from the 1.6.0 baseline; later additive fields are documented in CONTRACT and covered by unit tests rather than captured as fixtures. |
 | `README.md` | This provenance and usage record. |
 
@@ -25,44 +22,55 @@ history.
 |---|---|
 | Source repository | `melodee-project/melodee` (single consolidated repository) |
 | Source path | `api/openapi/v1/openapi.json` |
-| Source ref | Unreleased server worktree on branch `sph.2026-12-22.01` at base commit `1a584c9a106e042dd38796c39f9d74e73230bd5c` plus uncommitted changes. Not committed, tagged or published. |
-| Released baseline | Tag `v1.17.0` at `4e6ed95737350e189bb847d1cafde475988019e4`; SHA-256 `62b9fa6e141eb48f19d6a8a4fe965560a818d994f2c974c25568057bd1247362`; 267 / 328 / 444. |
-| Previous vendored artifacts | Local 1.9.0 worktree artifact at `d64a6fb`; released 1.17.0 tag artifact documented above and below |
-| Prior audited baselines | `1.6.0` at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`; `1.3.0` at `9495ab1a218eccb4416b7417503bf3099a3b9edd` |
-| Capture origin | The local server worktree, not a running production server. Its `info.version` and provenance metadata remain at the 1.17.0 release-baseline values because the server release process owns version bumps. |
+| Source ref | Tag `v1.20.2` at commit `030dc9e0fb35dd7b9a38eac00339b22f6028d58a` |
+| Previous vendored target | Unreleased 1.17.0-based server worktree artifact (272 / 334 / 454, SHA-256 `0ec7f49d92f2f52a4ce72ee0995c5d1d0668ce1f3fbd6003fb642387dec58d04`) |
+| Prior released baselines | 1.17.0 at `4e6ed95737350e189bb847d1cafde475988019e4` (`62b9fa6e…`, 267 / 328 / 444); 1.6.0 at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`; 1.3.0 at `9495ab1a218eccb4416b7417503bf3099a3b9edd` |
 | OpenAPI version | **3.1.0** |
-| Contract `info.version` | **1.17.0** (unreleased additive content, no bump yet) |
-| Paths / operations / schemas | 272 / 334 / 454 |
-| Vendored file SHA-256 | `0ec7f49d92f2f52a4ce72ee0995c5d1d0668ce1f3fbd6003fb642387dec58d04` |
-| Vendored file size | 1,020,312 bytes |
-| Publication status | Unreleased local candidate; not a published server contract and not a release tag |
-| Production qualification | `not-qualified` |
+| Contract `info.version` | **1.20.2** |
+| Paths / operations / schemas | 319 / 387 / 526 |
+| Vendored file SHA-256 | `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead` |
+| Vendored file size | 1,229,963 bytes |
+| Publication status | Published release contract (`v1.20.2`) |
+| Production qualification | `not-qualified` by this Android repository |
 
-The copy is byte-for-byte identical to the server worktree artifact above. The Android
-project does not add, remove or rewrite any operation. It must be re-vendored from a
-committed server ref once the server change lands; until then this artifact is evidence
-of the integrated candidate, not of a published API.
+The copy is byte-for-byte identical to the release-tag artifact. The Android project
+does not add, remove or rewrite an operation. The server's own provenance marks the
+artifact as a release baseline while production qualification remains a separate
+server side concern.
 
-## Unreleased additive candidate (2026-12-22)
+## Contract refresh — 1.20.2 (2026-12-26)
 
-The candidate adds **5 paths, 6 operations and 10 schemas** over the released 1.17.0
-artifact, with no removed paths, operations or schemas. Four of the new paths are the
-server's unreleased MusicBrainz administration surface; the Android client does not use
-them. The candidate paths it does consume are:
+The 1.20.2 release is additive over the 1.17.0 tag: **+47 paths, +53 operations
+and +72 schemas**, with no removed paths, operations or schemas. The complete
+delta is administrative. There is no new consumer operation for the current
+Home / Search / Library / Settings product.
 
-- `GET /api/v1/playlists` optional `includeDynamicCounts` with optional
-  `resultCount`/`hasMoreMatches` (capability `playlistListCounts`);
-- `GET /api/v1/tracks/random` optional `seed`/`cursor` with opaque `nextCursor`
-  (capability `seededRandomPaging`);
-- `PUT`/`DELETE /api/v1/playback/presence` with occurrence identity and the documented
-  stream header `X-Melodee-Presence: explicit` (capability `nativePlaybackPresence`);
-- admin Now Playing optional `playedMs`/`scrobbleThresholdReached`, used by the Admin UI
-  rather than Android.
+The client-relevant changes are:
 
-The client fallbacks for a 1.17.0 server remain. The server-side candidate was validated
-by the server's API/Admin gates; not every server repository check passed, and those
-gaps are recorded in the server work report and not waived here. See
-[ADR-0018](../adr/0018-paged-mix-presence-and-list-counts.md).
+- `GET /api/v1/capabilities` adds `defaultPageSize`; 1.18.0 made both default and
+  maximum page sizes configurable, with `maxPageSize` allowed up to 1000. The
+  Android client now uses the advertised maximum as a bound on every paged read
+  and keeps the historical 25 / 100 fallback for older deployments. See
+  [ADR-0020](../adr/0020-api-1-20-configurable-pagination.md).
+- Seeded Shuffle Mix paging, explicit playback presence and list-level dynamic
+  playlist counts — previously consumed from the local 1.17.0 candidate — are
+  released 1.18.0 features. The capability-gated client behavior and older-server
+  fallbacks are unchanged.
+- 1.19.0 makes server-side Shuffle Mix deduplicate canonical songs and space
+  repeated artists/releases. This requires no protocol change; the client keeps
+  its older-server guards.
+- Release classifications gain `ep`, `single` and `remix`; the client keeps the
+  field as an opaque string. Account-avatar uploads and presentation accept
+  WebP; the app only displays images through Coil and has no upload surface.
+- 1.20.0 removes the five-minute recent-authentication step-up for interactive
+  sessions. Interactive-only profile/account writes remain barred from scoped
+  automation credentials, so this does not add an Android capability.
+
+Curation administration and reports, MusicBrainz administration, storage and
+log management, public-profile settings and the other new administrative
+operations are not adopted. The 1.20.2 PATCH itself adds no consumer API change.
+The Android implementation and its local verification are recorded in
+[api-1.20.2-configurable-pagination-2026-12-26.md](../verification/api-1.20.2-configurable-pagination-2026-12-26.md).
 
 ## Contract refresh — 1.17.0 (2026-12-22)
 

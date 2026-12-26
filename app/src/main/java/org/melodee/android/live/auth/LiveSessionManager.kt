@@ -31,6 +31,7 @@ import org.melodee.core.auth.DeviceAuthorizationTransport
 import org.melodee.core.auth.ReauthenticationReason
 import org.melodee.core.auth.SessionCoordinator
 import org.melodee.core.auth.SessionStore
+import org.melodee.core.paging.ServerPageLimits
 
 /**
  * What the user must do in a browser to approve this install.
@@ -61,6 +62,7 @@ sealed interface LiveLoginResult {
  */
 data class ServerPolicySnapshot(
     val playPolicy: org.melodee.core.report.PlayReportingPolicy,
+    val defaultPageSize: Int,
     val maxPageSize: Int,
     val apiVersion: String,
     val serverVersion: String,
@@ -94,6 +96,8 @@ data class ServerInfo(
     val playlistListCounts: Boolean = false,
     val seededRandomPaging: Boolean = false,
     val nativePlaybackPresence: Boolean = false,
+    val defaultPageSize: Int = ServerPageLimits.LEGACY_DEFAULT_PAGE_SIZE,
+    val maxPageSize: Int = ServerPageLimits.LEGACY_MAX_PAGE_SIZE,
 )
 
 class NotSignedInException : Exception("Sign in to a Melodee server")
@@ -135,6 +139,29 @@ class LiveSessionManager(
     val authState: StateFlow<AuthenticationState> = coordinator.state
     val account: Flow<LiveAccount?> = accountStore.accountFlow
     private var renewalJob: Job? = null
+
+    private data class ScopedPageLimits(
+        val serverId: String,
+        val accountId: String,
+        val limits: ServerPageLimits,
+    )
+
+    @Volatile
+    private var pageLimits: ScopedPageLimits? = null
+
+    /**
+     * The page bounds learned from this account's capabilities.
+     *
+     * A missing cache (before sign-in discovery completes or after account change)
+     * uses the historical API bounds. A server that lowered its maximum is repaired
+     * by the invalid-limit retry in the catalog rather than by guessing a new limit.
+     */
+    fun pageLimits(account: AccountScope): ServerPageLimits {
+        val cached = pageLimits
+        return cached?.takeIf {
+            it.serverId == account.serverId && it.accountId == account.accountId
+        }?.limits ?: ServerPageLimits.LEGACY
+    }
 
     suspend fun currentAccount(): LiveAccount? = accountStore.current()
 
@@ -265,7 +292,10 @@ class LiveSessionManager(
         val previous = accountStore.current()
         val accountChanged = previous != null &&
             (previous.serverId != next.serverId || previous.accountId != next.accountId)
-        if (accountChanged) withContext(NonCancellable) { runCatching { onSessionCleared() } }
+        if (accountChanged) {
+            pageLimits = null
+            withContext(NonCancellable) { runCatching { onSessionCleared() } }
+        }
 
         coordinator.establish(
             Credential(
@@ -295,6 +325,7 @@ class LiveSessionManager(
             OriginPolicy.normalize(it.serverId, allowInsecureLoopback).getOrNull()
         }
         val credential = coordinator.logout()
+        pageLimits = null
         previousAccount?.let { accountStore.saveLastServer(it.serverId) }
         accountStore.clear()
         renewalJob?.cancel()
@@ -327,14 +358,27 @@ class LiveSessionManager(
      * still re-qualifies every event.
      */
     suspend fun refreshServerPolicy(): Result<ServerPolicySnapshot> = runCatching {
+        val accountBefore = accountStore.current()
         val capabilities = authorized { origin, token -> api.capabilities(origin, token) }
+        val accountAfter = accountStore.current()
+        val limits = ServerPageLimits.fromCapabilities(
+            defaultPageSize = capabilities.defaultPageSize,
+            maxPageSize = capabilities.maxPageSize,
+        )
+        if (accountBefore?.serverId == accountAfter?.serverId &&
+            accountBefore?.accountId == accountAfter?.accountId &&
+            accountAfter != null
+        ) {
+            pageLimits = ScopedPageLimits(accountAfter.serverId, accountAfter.accountId, limits)
+        }
         ServerPolicySnapshot(
             playPolicy = org.melodee.core.report.PlayReportingPolicy(
                 revision = capabilities.playPolicyRevision,
                 minimumPlayedMs = capabilities.playMinimumPlayedMs,
                 minimumFractionBasisPoints = capabilities.playMinimumFractionBasisPoints,
             ),
-            maxPageSize = capabilities.maxPageSize,
+            defaultPageSize = limits.defaultPageSize,
+            maxPageSize = limits.maxPageSize,
             apiVersion = capabilities.apiVersion,
             serverVersion = capabilities.serverVersion,
             trackContext = capabilities.trackContext,

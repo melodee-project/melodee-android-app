@@ -190,6 +190,8 @@ class MelodeeContainer(private val app: MelodeeApplication) {
             playlistListCounts = snapshot.playlistListCounts,
             seededRandomPaging = snapshot.seededRandomPaging,
             nativePlaybackPresence = snapshot.nativePlaybackPresence,
+            defaultPageSize = snapshot.defaultPageSize,
+            maxPageSize = snapshot.maxPageSize,
         )
         mutableServerInfo.value = info
         return info

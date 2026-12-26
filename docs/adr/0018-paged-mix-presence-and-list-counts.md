@@ -1,7 +1,7 @@
 # ADR-0018 — List-level listener counts, paged Shuffle Mix and explicit playback presence
 
 - **Date:** 2026-12-22
-- **Status:** Accepted for local implementation; additive server capabilities and live/device qualification pending. The finite Favorites fallback and JSON queue-blob details are superseded by [ADR-0019](0019-continuous-mix-recovery-and-queue-scale.md).
+- **Status:** Accepted for local implementation; the server additions were released in Melodee API 1.18.0 (reported as part of the 1.20.2 target). Live/device qualification is still pending. The finite Favorites fallback and JSON queue-blob details are superseded by [ADR-0019](0019-continuous-mix-recovery-and-queue-scale.md).
 - **Related:** [ADR-0005](0005-one-playback-session.md), [ADR-0015](0015-listener-index-display-context-and-mix.md), [ADR-0017](0017-api-1-17-catalog-adoption.md)
 
 ## Context

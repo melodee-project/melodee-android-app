@@ -218,11 +218,39 @@ class LiveSessionManagerTest {
         assertEquals(45_000L, snapshot.playPolicy.minimumPlayedMs)
         assertEquals(4_000, snapshot.playPolicy.minimumFractionBasisPoints)
         assertEquals(100, snapshot.maxPageSize)
+        assertEquals(25, snapshot.defaultPageSize)
         assertEquals("v1", snapshot.apiVersion)
         assertEquals("1.1.0", snapshot.serverVersion)
         val request = server.takeRequest(5, TimeUnit.SECONDS)!!
         assertEquals("/api/v1/capabilities", request.path)
         assertEquals("Bearer device-token", request.getHeader("Authorization"))
+    }
+
+    @Test fun `server-configured page bounds are applied to the signed-in account`() = runTest {
+        seedDeviceCredential()
+        server.enqueue(
+            MockResponse().setResponseCode(200).addHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {"apiVersion":"v1","serverVersion":"1.20.2","authentication":["bearer"],
+                     "defaultPageSize":10,"maxPageSize":10,"rangeStreaming":true,
+                     "streamValidator":"sha256","playPolicyRevision":1,
+                     "playMinimumPlayedMs":30000,"playMinimumFractionBasisPoints":5000}
+                    """,
+                ),
+        )
+        val manager = manager(this)
+        val snapshot = manager.refreshServerPolicy().getOrThrow()
+        val account = AccountScope(originId(), "account-1")
+
+        assertEquals(10, snapshot.defaultPageSize)
+        assertEquals(10, snapshot.maxPageSize)
+        assertEquals(10, manager.pageLimits(account).limit(25))
+        assertEquals(7, manager.pageLimits(account).limit(7))
+        assertEquals(
+            100,
+            manager.pageLimits(AccountScope(originId(), "other-account")).limit(100),
+        )
     }
 
     @Test fun `dynamic playlist capability is exposed only when the server publishes it`() = runTest {

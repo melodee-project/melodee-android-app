@@ -13,10 +13,10 @@ mock data, offline music or a download feature.
 The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.yml). It
 runs on every `v*` tag push and on manual dispatch.
 
-1. Resolve the version from the tag (`v2026.12.4` → `2026.12.4`) or the dispatch input.
-   Releases use Calendar Versioning (`YYYY.MM.MICRO`), for example `2026.12.4`. The
-   numeric version code is `major × 10000 + minor × 100 + patch`, so `2026.12.4` is
-   `20261204` and later releases increase monotonically.
+1. Resolve the version from the tag (`v2026.12.5` → `2026.12.5`) or the dispatch input.
+   Releases use Calendar Versioning (`YYYY.MM.MICRO`), for example `2026.12.5`. The
+   numeric version code is `major × 10000 + minor × 100 + patch`, so `2026.12.5` is
+   `20261205` and later releases increase monotonically.
 2. Run the same verification gates as the main workflow: `:core:test`,
    `:app:testDebugUnitTest`, `:app:lintDebug` and `:app:assembleRelease`.
 3. Assemble the signed `release` build with the repository signing secrets.
@@ -51,8 +51,8 @@ CC:6F:A4:15:5E:48:07:B8:42:0D:C3:7A:0A:18:07:2D:3C:0E:6E:84:A7:9F:89:B1:9A:CA:D0
 ## Publish a release
 
 ```bash
-git tag v2026.12.4
-git push origin v2026.12.4
+git tag v2026.12.5
+git push origin v2026.12.5
 ```
 
 Or run **Actions → Release → Run workflow** and provide the version without the leading

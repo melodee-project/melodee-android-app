@@ -1,16 +1,17 @@
 # Melodee native API v1 — Android implementation contract
 
-- **Status:** implemented against the released **1.17.0** contract; **not** a live-server,
+- **Status:** implemented against the released **1.20.2** contract; **not** a live-server,
   head-unit or vehicle qualification.
-- **OpenAPI input:** [openapi-v1.json](openapi-v1.json) (1.17.0, tag `v1.17.0`), provenance in
-  [README.md](README.md). Prior baselines: the local 1.9.0 worktree artifact, 1.6.0 and 1.3.0.
+- **OpenAPI input:** [openapi-v1.json](openapi-v1.json) (1.20.2, tag `v1.20.2`), provenance in
+  [README.md](README.md). Prior baselines: the 1.17.0 release, local 1.9.0 worktree artifact, 1.6.0 and 1.3.0.
 - **Per-feature detail:** [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 - **Client entry points:** `app/src/main/java/org/melodee/android/live/api/`,
   `live/auth/`, `live/cache/`, `live/catalog/`, `live/report/`, `artwork/`.
 - **Decision records:** [ADR-0014](../adr/0014-native-api-v1-device-authorization.md)
   (credential model), [ADR-0015](../adr/0015-listener-index-display-context-and-mix.md)
-  (listener index, display context, shuffle mix and self avatar) and
-  [ADR-0017](../adr/0017-api-1-17-catalog-adoption.md) (API 1.17.0 adoption and scope).
+  (listener index, display context, shuffle mix and self avatar),
+  [ADR-0017](../adr/0017-api-1-17-catalog-adoption.md) (API 1.17.0 adoption and scope) and
+  [ADR-0020](../adr/0020-api-1-20-configurable-pagination.md) (API 1.20.2 and server-configured pagination).
 
 ## 1. Transport and origin rules
 
@@ -125,7 +126,15 @@ exercised by deterministic tests rather than by a live login.
 
 Every list is `{ "items": [...], "nextCursor": "…" | absent }`.
 
-- `limit` 1–100 (default 25); `0` or `>100` is a plain-text `400`.
+- Melodee 1.18+ advertises `defaultPageSize` and `maxPageSize` on the authenticated
+  `/capabilities` response. Both are deployment-configured; the maximum may be as
+  low as 1 and as high as 1000. Older servers use 25 / 100. A limit outside
+  `1..maxPageSize` returns `400 invalid_limit`.
+- The client sends an explicit limit bounded by the advertised maximum and its own
+  local ceiling. A larger server maximum is not used to enlarge phone or car pages.
+- An `invalid_limit` on a paged read refreshes capabilities once and retries that
+  rejected read with the new bound. It never signs the account out or retries a
+  mutation or play report.
 - `nextCursor` is the **only** end-of-list signal. A full page is not proof of more data;
   a loaded count is never presented as a catalog total.
 - Cursors are opaque, account-scoped and bound to the query/filter/sort fingerprint
@@ -135,9 +144,15 @@ Every list is `{ "items": [...], "nextCursor": "…" | absent }`.
 - The client detects repeated cursors and stops, discards superseded generations, and keeps
   loading/empty/end-of-list/cancelled/failed as distinct states.
 
-Android Auto supplies page numbers. `LiveMusicCatalog` keeps one cursor chain per browsable
-node and advances it at most one server page per host page request, so a host asking for
-page 3 after pages 1–2 costs exactly one request and the library is never fetched whole.
+Android Auto supplies page numbers. `LiveMusicCatalog` keeps one chain per browsable node
+and fills the requested logical page from as many server pages as the configured maximum
+requires, retaining any unconsumed tail in memory. A local buffer offset is never sent as
+a server cursor. The chain continues only when the server issued a cursor, detects
+repeated cursors and fails visibly rather than returning a short page as if it were final.
+A response that repeats a consumed cursor is treated as no progress and its rows are
+discarded, preventing duplicate entries.
+Phone lists and cursor-native feeds use the server page directly and simply continue with
+`nextCursor`; the persisted Shuffle Mix feed never depends on an unpersisted buffer.
 
 ## 5. Catalog model
 
@@ -245,11 +260,11 @@ device credential must not satisfy recent authentication); and public-profile br
 (`/public/profiles/...`), a separate social product surface. These exclusions do not
 reduce what the client can read for the signed-in account.
 
-## 8.3 Unreleased additive playback and list capabilities
+## 8.3 Playback and list capabilities released in 1.18.0
 
-The following are additive to 1.17.0 in the unreleased Melodee server tree and carry
-no API version bump yet. The Android client uses them only when the corresponding
-`/api/v1/capabilities` flag is true; the 1.17.0 fallbacks remain.
+The following were consumed from the pre-1.18 candidate and are now in the released
+contract. The Android client uses them only when the corresponding
+`/api/v1/capabilities` flag is true; older-server fallbacks remain.
 
 | Area | Addition | Client rule |
 |---|---|---|
@@ -261,10 +276,22 @@ no API version bump yet. The Android client uses them only when the correspondin
 
 The capability flags are `playlistListCounts`, `seededRandomPaging` and
 `nativePlaybackPresence`. A server that does not advertise them keeps the descriptive
-playlist label, the finite one-shot mix and stream-inferred presence. The candidate also
-documents `PageTrack.nextCursor` as an opaque string rather than a UUID format, because a
-seeded continuation is account/seed/filter-bound; the Android client already treats every
-cursor as opaque.
+playlist label, the finite one-shot mix and stream-inferred presence. `PageTrack.nextCursor`
+is an opaque string, not a UUID, because a seeded continuation is account/seed/filter-bound.
+
+### 8.3.1 Additive 1.20.2 compatibility
+
+- **Pagination:** `defaultPageSize` is new and `maxPageSize` is configurable up to 1000;
+  list endpoints inherit that maximum. Adoption is described in §4 and ADR-0020.
+- **Release classification:** `ep`, `single` and `remix` join the server vocabulary.
+  The Android model stores the field as a string and does not present a fixed enum.
+- **Avatar media type:** account avatars may be `image/webp`. The app's bounded Coil
+  loader decodes images by content; there is still no upload UI.
+- **Shuffle Mix:** 1.19 server-side deduplication and artist/release spacing change the
+  sequence, not the request or cursor contract. Client filters remain for old servers.
+- **Session step-up:** the five-minute age gate was removed for interactive sessions.
+  Scoped automation credentials remain excluded from interactive-only routes. The
+  device grant, its scopes and non-renewable lifecycle are unchanged.
 
 ## 9. Unsupported controls
 
@@ -285,13 +312,11 @@ See §6 of [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 - A live **1.8.0** account/deployment was exercised from the physical phone for the
   listener/UX review (navigation, metadata, artwork fallbacks, favorites, pinned albums,
   playlists, long-press actions, badges, dynamic counts and About). That is not a
-  qualification of the additive **1.9.0** or **1.17.0** contract. Search totals, catalog
-  sort, release runtime/count and the primary-artwork flag are implemented and
-  unit/MockWebServer tested; a live 1.17.0 deployment still requires authorized
-  qualification.
-- The paged Shuffle Mix, list-level counts and explicit presence are implemented and
-  unit/MockWebServer tested against the additive unreleased contract; they are not
-  qualified against a running server, the 1200-Track live library, a phone or a vehicle.
+  qualification of the 1.9.0, 1.17.0 or **1.20.2** contract.
+- The 1.17.0 catalog additions, paged Shuffle Mix, list-level counts, explicit presence
+  and configurable-pagination behavior are implemented and unit/MockWebServer tested.
+  They are not qualified against a running 1.20.2 server, the 1200-Track live library,
+  a phone or a vehicle.
 - No four-hour live soak, no Android Auto Desktop Head Unit run, no physical vehicle run.
 - No live refresh rotation (the Android credential cannot rotate), no dead-zone endurance,
   no disk-full or large-lossless measurement.
