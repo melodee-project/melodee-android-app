@@ -180,7 +180,12 @@ data class ServerCapabilitiesDto(
     val apiVersion: String = "",
     val serverVersion: String = "",
     val authentication: List<String> = emptyList(),
-    @Serializable(with = FlexibleIntSerializer::class) val maxPageSize: Int = 25,
+    /**
+     * Melodee 1.18+ server configuration. Older servers omit the default; both
+     * fields keep the historical 25/100 bounds until a server says otherwise.
+     */
+    @Serializable(with = FlexibleIntSerializer::class) val defaultPageSize: Int = 25,
+    @Serializable(with = FlexibleIntSerializer::class) val maxPageSize: Int = 100,
     val rangeStreaming: Boolean = true,
     val streamValidator: String = "sha256",
     @Serializable(with = FlexibleIntSerializer::class) val playPolicyRevision: Int = 1,

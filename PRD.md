@@ -65,7 +65,7 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 | P-03 | Search | Search artists, albums, tracks and playlists with cancellation, empty and unavailable states. |
 | P-04 | Library | Browse artists, albums ("releases"), songs ("tracks"), liked songs and playlists with sensible sorting and server cursor pagination. |
 | P-05 | Details | Album, artist and playlist pages support playback and queue actions. |
-| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the current native contract (1.17.0 baseline, with 1.9.0 listener fields and older-server fallbacks retained). |
+| P-06 | Player | Play/pause, seek, previous/next, shuffle, repeat, queue viewing/reordering, and favorite, rate (1–5), dislike or pin **Artists, Releases and Tracks** using the listener-state resources in the current native contract (1.20.2 baseline, with the 1.17.0 catalog additions, 1.9.0 listener fields and older-server fallbacks retained). |
 | P-07 | Background | Phone, lock screen, system media controls and Android Auto operate one playback session. |
 | P-08 | Album caching | Prefetch upcoming album content in playback order without delaying first audio. |
 | P-09 | Queue caching | Protect a rolling window; recompute immediately after skip, shuffle or edits. |
@@ -110,6 +110,17 @@ The app must authenticate before showing Home, Search, Library or Settings. A si
 
 The new interactive-only profile writes, public-profile browsing and the administrative API
 surface are not part of the Android client's signed-in listening experience.
+
+### 4.2.4 API 1.20.2 server-configured pagination (2026-12-26)
+
+| ID | Area | Required outcome |
+|---|---|---|
+| P-33 | Page bounds | The client honors the connected server's advertised page-size maximum. A lower configured maximum never causes an invalid request, a dropped row, or a falsely exhausted list; a higher maximum does not enlarge the app's own page targets. |
+| P-34 | Android Auto pages | A numeric Android Auto page is filled from as many server pages as necessary, except at genuine source exhaustion. Client-side continuation state is never sent to the server as a cursor. |
+
+A changed limit may refresh capabilities and retry only the rejected paged read once. It
+does not sign the user out or replay a mutation or play report. See
+[ADR-0020](docs/adr/0020-api-1-20-configurable-pagination.md).
 
 ### 4.2.4 Playback and listener-state correctness (2026-12-22)
 

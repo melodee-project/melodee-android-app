@@ -1742,3 +1742,103 @@ debug instrumentation suite, not a live server, provided playback evidence.
 | Release-mode 1,200-Track UI frame-time and animation benchmark | **NOT RUN** — debug capture above is not qualifying evidence |
 | Physical vehicle/Android Auto qualification for this change | **NOT RUN** |
 | Google Play/production deployment | **NOT RUN** |
+
+## 34. Melodee API 1.20.2 target and configurable pagination — 2026-12-26
+
+**Scope:** replace the unreleased 1.17.0-based contract candidate with the published
+1.20.2 artifact and make paged reads honor the server-configured page limits introduced
+in Melodee 1.18.0. No playback, credential, Room, cache-key or queue behavior changed.
+
+### 34.1 Contract and implementation
+
+- The vendored [docs/api/openapi-v1.json](docs/api/openapi-v1.json) is byte-identical to
+  tag `v1.20.2` at commit `030dc9e0fb35dd7b9a38eac00339b22f6028d58a`: SHA-256
+  `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead`, 1,229,963 bytes,
+  OpenAPI 3.1.0, contract 1.20.2, 319 paths / 387 operations / 526 schemas. The prior
+  candidate was 272 / 334 / 454.
+- Delta: +47 paths, +53 operations and +72 schemas; no removals. All added operations are
+  administrative and none is used by this client. Consumer-visible changes are
+  `defaultPageSize`, configurable `maxPageSize`, additional release classifications,
+  WebP avatars and server-side Shuffle Mix behavior. [ADR-0020](docs/adr/0020-api-1-20-configurable-pagination.md)
+  records the scope.
+- One account-scoped [ServerPageLimits](core/src/main/kotlin/org/melodee/core/paging/ServerPageLimits.kt)
+  policy supplies requests to catalog reads. Older servers fall back to 25 / 100; a
+  deployment maximum can lower the request but a larger maximum is not adopted as a
+  bigger client page.
+- Phone and cursor-native pages may be shorter and continue through the server cursor.
+  Android Auto and bounded voice lookups fill the requested count from successive server
+  pages; any unconsumed server-page tail stays local and is never sent as a cursor. Search
+  composition preserves the per-type continuation cursors. A response that repeats a
+  consumed cursor makes no progress and its rows are discarded, preventing duplicate
+  entries in a composed page.
+- An `invalid_limit` on a paged read refreshes capabilities once and retries that read;
+  a second invalid response surfaces. No mutation or play report uses the retry path and
+  no authentication state is changed.
+
+### 34.2 Tests and gates
+
+Commands executed from the Android repository:
+
+```text
+./gradlew :core:test --tests 'org.melodee.core.paging.ServerPageLimitsTest' --console=plain
+BUILD SUCCESSFUL
+
+./gradlew :app:testDebugUnitTest --tests 'org.melodee.android.catalog.LiveMusicCatalogTest' \
+  --tests 'org.melodee.android.live.auth.LiveSessionManagerTest' --console=plain
+BUILD SUCCESSFUL
+
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
+  :app:assembleRelease --console=plain
+BUILD SUCCESSFUL in 1m 20s
+```
+
+| Gate | Result |
+|---|---|
+| `:core:test` | **PASS** — 96 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:testDebugUnitTest` | **PASS** — 230 tests, 0 failures, 0 errors, 0 skipped |
+| `:app:lintDebug` | **PASS** — `No issues found.` |
+| `:app:assembleDebug` / `:app:assembleRelease` | **PASS** — debug and unsigned release APKs built |
+| `:app:compileDebugAndroidTestKotlin` | **PASS** — instrumentation sources compile |
+
+New coverage includes the policy's old-server fallback, sanitized bounds, a lowered and
+a raised server maximum, a phone page shorter than requested with an intact cursor,
+Android Auto pages composed at maximum 10 and maximum 1, per-type search composition,
+discarding a no-progress repeated-cursor page instead of duplicating rows, a
+cursor-filled voice lookup, the one-time `invalid_limit` recovery and its no-loop
+counterpart, and capability parsing scoped to the signed-in account.
+
+The detailed record is
+[api-1.20.2-configurable-pagination-2026-12-26.md](docs/verification/api-1.20.2-configurable-pagination-2026-12-26.md).
+
+### 34.3 Physical-device regression — 2026-12-26
+
+- **Device:** Samsung SM-S901U1 (Galaxy S22), Android 16, serial `R5CT7231YFN`, USB.
+- **Command:** `ANDROID_SERIAL=R5CT7231YFN ./gradlew :app:connectedDebugAndroidTest --console=plain`
+- **Final result:** **BUILD SUCCESSFUL in 3m 50s — 44 tests, 0 failures, 0 errors, 0 skipped**
+  on the physical phone. This is the fixture-server instrumentation suite, including the
+  UI, catalog, session, streaming, playback, presence, Shuffle Mix, recovery and soak
+  tests.
+- **Regression found and fixed by this run:** two Media3 smoke tests initially failed
+  because the Auto page composer followed a repeated cursor and duplicated the album row.
+  A repeated cursor is now treated as no progress and its rows are discarded, for both
+  node and per-type search continuations; a JVM regression test covers it. The full device
+  suite then passed.
+- **Log scan:** no `FATAL EXCEPTION`, no `ANR in org.melodee`, no `Bearer ` string and no
+  fixture-token string in the captured logcat.
+- **Clean launch after installation:** `adb install -r app-debug.apk` succeeded; cold
+  launch reported `Status: ok`, `TotalTime: 758`, with
+  `org.melodee.android/.MainActivity` resumed. The visible screen was the signed-out
+  “Sign in to Melodee” gate with server-address input and browser-approval copy. This is
+  an application launch check, not a live-server sign-in.
+
+### 34.4 Not qualified
+
+| Item | Status |
+|---|---|
+| Live 1.20.2 server with a lowered page maximum | **NOT RUN** — no live deployment was exercised |
+| Live-account sign-in or streaming against the user's server | **NOT RUN** — no server credentials were provided |
+| Android Auto DHU or physical vehicle run for this change | **NOT RUN** |
+| Release publication or server production qualification | **NOT RUN / NOT CLAIMED** |
+
+The 44-test suite uses the deterministic fixture server. It is not live-server,
+head-unit or vehicle qualification.
