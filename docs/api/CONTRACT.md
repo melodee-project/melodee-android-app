@@ -1,9 +1,9 @@
 # Melodee native API v1 — Android implementation contract
 
-- **Status:** implemented against the released **1.20.2** contract; **not** a live-server,
+- **Status:** implemented against the released **1.21.0** contract; **not** a live-server,
   head-unit or vehicle qualification.
-- **OpenAPI input:** [openapi-v1.json](openapi-v1.json) (1.20.2, tag `v1.20.2`), provenance in
-  [README.md](README.md). Prior baselines: the 1.17.0 release, local 1.9.0 worktree artifact, 1.6.0 and 1.3.0.
+- **OpenAPI input:** [openapi-v1.json](openapi-v1.json) (1.21.0, tag `v1.21.0`), provenance in
+  [README.md](README.md). Prior baselines: 1.20.2, the 1.17.0 release, local 1.9.0 worktree artifact, 1.6.0 and 1.3.0.
 - **Per-feature detail:** [MIGRATION-MATRIX.md](MIGRATION-MATRIX.md).
 - **Client entry points:** `app/src/main/java/org/melodee/android/live/api/`,
   `live/auth/`, `live/cache/`, `live/catalog/`, `live/report/`, `artwork/`.

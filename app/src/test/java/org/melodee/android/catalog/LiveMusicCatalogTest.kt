@@ -115,6 +115,22 @@ class LiveMusicCatalogTest {
         assertEquals("/api/v1/artists/artist-1/relationships", server.takeRequest().path)
     }
 
+    @Test fun `account avatar encodes revision as a query parameter`() = runTest {
+        server.enqueue(
+            json(
+                """
+                {"id":"account-1","username":"listener","displayName":"Listener","avatarRevision":1}
+                """,
+            ),
+        )
+
+        val avatar = catalog.accountAvatar()
+
+        val request = server.takeRequest()
+        assertEquals("/api/v1/auth/principal", request.path)
+        assertEquals(Artwork.Remote("${origin.id}/api/v1/profile/avatar?revision=1"), avatar)
+    }
+
     @Test fun `random tracks request the eligible mix and map summaries`() = runTest {
         server.enqueue(
             json(

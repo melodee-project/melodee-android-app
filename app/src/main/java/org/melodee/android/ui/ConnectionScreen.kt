@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,13 +25,23 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.melodee.android.LOCAL_NETWORK_PERMISSION
+import org.melodee.android.findActivity
+import org.melodee.android.hasLocalNetworkAccess
 import org.melodee.android.ignoreFailure
 import org.melodee.android.live.auth.DeviceLoginPrompt
 import org.melodee.android.live.auth.LiveLoginResult
+import org.melodee.android.openAppPermissionSettings
 import org.melodee.android.playback.PlayerViewModel
+import org.melodee.android.requiresLocalNetworkPermission
+import org.melodee.android.shouldOpenSystemSettingsForPermission
 
 /**
  * Device-authorization sign-in.
@@ -42,6 +54,7 @@ import org.melodee.android.playback.PlayerViewModel
 @Composable
 fun ConnectionScreen(vm: PlayerViewModel, onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var origin by rememberSaveable { mutableStateOf("") }
@@ -50,6 +63,62 @@ fun ConnectionScreen(vm: PlayerViewModel, onBack: (() -> Unit)? = null) {
     var prompt by remember { mutableStateOf<DeviceLoginPrompt?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var localNetworkGranted by remember { mutableStateOf(hasLocalNetworkAccess(context)) }
+    var localNetworkPrompted by rememberSaveable { mutableStateOf(false) }
+    var localNetworkDeniedOnce by rememberSaveable { mutableStateOf(false) }
+    fun startSignIn() {
+        busy = true
+        error = null
+        notice = null
+        vm.beginSignIn(
+            origin = origin,
+            onPrompt = { issued ->
+                prompt = issued
+                notice = "Approve code ${issued.userCode} on your server to finish signing in."
+                openInBrowser(context, approvalUri(issued))
+            },
+            onResult = { result ->
+                busy = false
+                prompt = null
+                when (result) {
+                    is LiveLoginResult.Success -> notice =
+                        "Approved. Your Melodee catalog is ready."
+                    is LiveLoginResult.Failure -> {
+                        error = result.message
+                        notice = null
+                    }
+                    LiveLoginResult.Cancelled -> notice = "Sign-in cancelled."
+                }
+            },
+        )
+    }
+    val signInPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        localNetworkGranted = granted
+        if (!granted) localNetworkDeniedOnce = true
+        startSignIn()
+    }
+    val retryPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        localNetworkGranted = granted
+        if (granted) {
+            error = null
+            notice = "Local network access allowed. Try connecting again."
+        } else {
+            localNetworkDeniedOnce = true
+        }
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && requiresLocalNetworkPermission()) {
+                localNetworkGranted = hasLocalNetworkAccess(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(Unit) {
         if (!prefillAttempted) {
             val saved = vm.lastServerAddress()
@@ -79,6 +148,28 @@ fun ConnectionScreen(vm: PlayerViewModel, onBack: (() -> Unit)? = null) {
             ) {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(14.dp))
             }
+            if (requiresLocalNetworkPermission() && !localNetworkGranted) {
+                OutlinedButton(
+                    onClick = {
+                        val showRationale = context.findActivity()?.let { activity ->
+                            ActivityCompat.shouldShowRequestPermissionRationale(
+                                activity,
+                                LOCAL_NETWORK_PERMISSION,
+                            )
+                        } ?: false
+                        if (shouldOpenSystemSettingsForPermission(localNetworkDeniedOnce, showRationale)) {
+                            openAppPermissionSettings(context)
+                        } else {
+                            retryPermissionLauncher.launch(LOCAL_NETWORK_PERMISSION)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                ) {
+                    Icon(Icons.Rounded.Wifi, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Allow local network access")
+                }
+            }
         }
         notice?.let {
             Surface(color = Raised, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
@@ -88,30 +179,12 @@ fun ConnectionScreen(vm: PlayerViewModel, onBack: (() -> Unit)? = null) {
         if (prompt == null) {
             Button(
                 onClick = {
-                    busy = true
-                    error = null
-                    notice = null
-                    vm.beginSignIn(
-                        origin = origin,
-                        onPrompt = { issued ->
-                            prompt = issued
-                            notice = "Approve code ${issued.userCode} on your server to finish signing in."
-                            openInBrowser(context, approvalUri(issued))
-                        },
-                        onResult = { result ->
-                            busy = false
-                            prompt = null
-                            when (result) {
-                                is LiveLoginResult.Success -> notice =
-                                    "Approved. Your Melodee catalog is ready."
-                                is LiveLoginResult.Failure -> {
-                                    error = result.message
-                                    notice = null
-                                }
-                                LiveLoginResult.Cancelled -> notice = "Sign-in cancelled."
-                            }
-                        },
-                    )
+                    if (requiresLocalNetworkPermission() && !localNetworkGranted && !localNetworkPrompted) {
+                        localNetworkPrompted = true
+                        signInPermissionLauncher.launch(LOCAL_NETWORK_PERMISSION)
+                    } else {
+                        startSignIn()
+                    }
                 },
                 enabled = !busy && origin.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp),

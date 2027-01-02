@@ -1,6 +1,6 @@
 # Melodee Android — Implementation Plan and Status
 
-**Date:** 2026-12-26 • **App:** 2026.12.5 (targets API 1.20.2 per ADR-0020 with the capability and playback work from ADR-0018/ADR-0019)
+**Date:** 2027-01-01 • **App:** 2027.01.1 (targets API 1.21.0; adds Android 17 `ACCESS_LOCAL_NETWORK` support and avatar query fix on top of ADR-0018/ADR-0019/ADR-0020)
 **Read with:** [PRD.md](PRD.md), [SPEC.md](SPEC.md), [ADRs](docs/adr/README.md), [CODING_AGENT_PROMPT.md](CODING_AGENT_PROMPT.md)
 
 ## 1. What this repository delivers
@@ -473,6 +473,59 @@ the self avatar, community mix and release/artist dislike filters.
   [VALIDATION.md](VALIDATION.md): 44 device tests passed after a repeated-cursor duplicate
   found on device was fixed, and the debug build launched to the sign-in gate. A live
   account/server, head-unit or vehicle run remains unclaimed.
+
+## 12.4 Android 17 Local Network Protection (2027-01-01)
+
+- **Cause:** Because the app targets API 37 (`targetSdk = 37`), Android 17 blocks private
+  RFC1918 LAN connections by default unless `android.permission.ACCESS_LOCAL_NETWORK` is
+  declared and granted at runtime. Self-hosted Melodee servers reached over Wi-Fi (including
+  split-horizon DNS resolving a public hostname to a LAN IP) require this permission.
+- **Changes:**
+  - Declared `<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />` in
+    `app/src/main/AndroidManifest.xml`.
+  - Added `app/src/main/java/org/melodee/android/LocalNetworkAccess.kt` with API 37+ gating
+    (`Build.VERSION_CODES.CINNAMON_BUN`), permission checks, a settings-fallback helper for
+    permanently denied prompts, and `Activity` unwrapping.
+  - Integrated one-shot runtime permission prompting and `ON_RESUME` re-checking in
+    `AuthenticatedMelodeeApp`, `ConnectionScreen` (never blocking sign-in if denied, so
+    public-only servers still work), and `SettingsScreen` (API 37+ only).
+  - Added unit tests in `app/src/test/java/org/melodee/android/LocalNetworkAccessTest.kt`.
+- **Evidence:** targeted and full JVM unit tests, `:app:lintDebug`, and `:app:assembleDebug`
+  passed (see §35 of [VALIDATION.md](VALIDATION.md)). Live Android 17 Wi-Fi verification on
+  a Pixel 9 Pro XL (`45301FDAS000M0`) passed with authenticated catalog loading and avatar
+  retrieval returning HTTP `200`.
+
+## 12.5 Profile avatar URL query fix (2027-01-01)
+
+- **Cause:** `LiveMusicCatalog.accountAvatar()` passed `"api/v1/profile/avatar?revision=$revision"`
+  to `ServerOrigin.api(...)`, which feeds the string into `HttpUrl.Builder.addPathSegments(...)`.
+  That percent-encoded `?` as `%3F` (`/api/v1/profile/avatar%3Frevision=1`), which both missed
+  the route and skipped `ArtworkAuthInterceptor.isArtworkRequest()` (`encodedPath ==
+  "/api/v1/profile/avatar"`), omitting the `Authorization` header and returning `401`.
+- **Changes:**
+  - Updated `app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt` to append
+    `revision` via `.newBuilder().addQueryParameter("revision", revision.toString()).build()`.
+  - Added regression tests in `LiveMusicCatalogTest.kt` and `ArtworkAuthInterceptorTest.kt`.
+- **Evidence:** 235 app unit tests, `:app:lintDebug`, `:app:assembleDebug`, and live Pixel 9
+  Pro XL Wi-Fi verification against `music.shildreth.com` confirmed
+  `/api/v1/profile/avatar?revision=1` returning `200` (see §35–§36 of
+  [VALIDATION.md](VALIDATION.md)).
+
+## 12.6 Dependency check and API 1.21.0 contract refresh (2027-01-01)
+
+- **Dependencies:** Checked Gradle (`9.9.4`) and all 20 pinned dependencies in
+  `gradle/libs.versions.toml` against Maven Central, Google Maven, and Android Lint. Only
+  `org.robolectric:robolectric` had a newer stable release (`4.18.1` → `4.19`); updated it.
+- **API contract:** Vendored byte-identical OpenAPI **1.21.0** from local Melodee tag
+  `v1.21.0` (`fea717adb11f8af46415f2ffae0d747041bd1aca`, SHA-256
+  `53e3c0f518a3a12d312bcfffd3219ced971483e68ebb2edc1d7a44056f5d93b4`, 1,238,504 bytes;
+  320 paths / 390 operations / 528 schemas). Delta over 1.20.2 is +1 path, +3 admin-only
+  artist-alias operations, and +2 schemas, with 0 removed or modified; no consumer code
+  change required.
+- **Docs:** Updated `docs/api/README.md`, `docs/api/CONTRACT.md`,
+  `docs/api/MIGRATION-MATRIX.md`, and `README.md`.
+- **Evidence:** `:core:test` (96/96), `:app:testDebugUnitTest` (235/235), `:app:lintDebug`,
+  and `:app:assembleDebug` passed (see §37 of [VALIDATION.md](VALIDATION.md)).
 
 ## 13. Evidence format
 

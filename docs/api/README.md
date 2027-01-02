@@ -2,15 +2,15 @@
 
 This directory vendors the Melodee **native v1** OpenAPI document and records the
 provenance of the contract the Android client targets. The current file is the
-**published 1.20.2** artifact (tag `v1.20.2`). The previous target was an
-unreleased 1.17.0-based local candidate; the 1.17.0, 1.9.0, 1.6.0 and 1.3.0
-artifacts remain documented below as history.
+**published 1.21.0** artifact (tag `v1.21.0`). The previous target was the
+published 1.20.2 artifact; the unreleased 1.17.0-based local candidate and the
+1.17.0, 1.9.0, 1.6.0 and 1.3.0 artifacts remain documented below as history.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `openapi-v1.json` | Byte-identical copy of `api/openapi/v1/openapi.json` from Melodee tag `v1.20.2`. |
+| `openapi-v1.json` | Byte-identical copy of `api/openapi/v1/openapi.json` from Melodee tag `v1.21.0`. |
 | `MIGRATION-MATRIX.md` | Every Android request: old assumption, current Rust replacement, credential/scope, pagination/caching/error behaviour, status and test evidence. |
 | `CONTRACT.md` | Condensed implementation contract: transport rules, envelopes, auth lifecycle, streaming, artwork and the additive catalog fields. |
 | `fixtures/` | Sanitised request/response captures from the 1.6.0 baseline; later additive fields are documented in CONTRACT and covered by unit tests rather than captured as fixtures. |
@@ -22,21 +22,33 @@ artifacts remain documented below as history.
 |---|---|
 | Source repository | `melodee-project/melodee` (single consolidated repository) |
 | Source path | `api/openapi/v1/openapi.json` |
-| Source ref | Tag `v1.20.2` at commit `030dc9e0fb35dd7b9a38eac00339b22f6028d58a` |
-| Previous vendored target | Unreleased 1.17.0-based server worktree artifact (272 / 334 / 454, SHA-256 `0ec7f49d92f2f52a4ce72ee0995c5d1d0668ce1f3fbd6003fb642387dec58d04`) |
+| Source ref | Tag `v1.21.0` at commit `fea717adb11f8af46415f2ffae0d747041bd1aca` |
+| Previous vendored target | Published 1.20.2 (`v1.20.2`, commit `030dc9e0fb35dd7b9a38eac00339b22f6028d58a`, 319 / 387 / 526, SHA-256 `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead`) |
 | Prior released baselines | 1.17.0 at `4e6ed95737350e189bb847d1cafde475988019e4` (`62b9fa6e…`, 267 / 328 / 444); 1.6.0 at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`; 1.3.0 at `9495ab1a218eccb4416b7417503bf3099a3b9edd` |
 | OpenAPI version | **3.1.0** |
-| Contract `info.version` | **1.20.2** |
-| Paths / operations / schemas | 319 / 387 / 526 |
-| Vendored file SHA-256 | `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead` |
-| Vendored file size | 1,229,963 bytes |
-| Publication status | Published release contract (`v1.20.2`) |
+| Contract `info.version` | **1.21.0** |
+| Paths / operations / schemas | 320 / 390 / 528 |
+| Vendored file SHA-256 | `53e3c0f518a3a12d312bcfffd3219ced971483e68ebb2edc1d7a44056f5d93b4` |
+| Vendored file size | 1,238,504 bytes |
+| Publication status | Published release contract (`v1.21.0`) |
 | Production qualification | `not-qualified` by this Android repository |
 
 The copy is byte-for-byte identical to the release-tag artifact. The Android project
 does not add, remove or rewrite an operation. The server's own provenance marks the
 artifact as a release baseline while production qualification remains a separate
 server side concern.
+
+## Contract refresh — 1.21.0 (2027-01-01)
+
+The 1.21.0 release is purely additive over the 1.20.2 tag: **+1 path, +3 operations
+and +2 schemas**, with no removed or modified operations or schemas:
+
+- `GET /api/v1/admin/artists/{artist_id}/aliases`
+- `PATCH /api/v1/admin/artists/{artist_id}/aliases/{alias_id}`
+- `DELETE /api/v1/admin/artists/{artist_id}/aliases/{alias_id}`
+- Schemas: `AdminArtistAlias`, `AdminArtistAliasPage`
+
+All three operations are administrative and require no consumer Android runtime change.
 
 ## Contract refresh — 1.20.2 (2026-12-26)
 
