@@ -1,13 +1,13 @@
 # Android → native Melodee API v1 migration matrix
 
-- **Current target:** released Melodee API **1.20.2**, tag `v1.20.2` at
-  `030dc9e0fb35dd7b9a38eac00339b22f6028d58a`.
-- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.20.2**,
-  sha256 `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead`, 319 paths, 387 operations, 526 schemas.
-- **Previous target:** the unreleased 1.17.0-based worktree candidate (272 / 334 / 454,
-  sha256 `0ec7f49d…`); the released **1.17.0** baseline was 267 / 328 / 444.
+- **Current target:** released Melodee API **1.21.0**, tag `v1.21.0` at
+  `fea717adb11f8af46415f2ffae0d747041bd1aca`.
+- **Contract:** `melodee/api/openapi/v1/openapi.json`, OpenAPI **3.1.0**, `info.version` **1.21.0**,
+  sha256 `53e3c0f518a3a12d312bcfffd3219ced971483e68ebb2edc1d7a44056f5d93b4`, 320 paths, 390 operations, 528 schemas.
+- **Previous target:** published **1.20.2** (`v1.20.2`, commit `030dc9e0fb35dd7b9a38eac00339b22f6028d58a`,
+  319 / 387 / 526, sha256 `920caa9d4cabb3983df0f601c2219c18189cdc10d0d0adc4caa52c4629c49ead`).
 - **Vendored copy:** [`openapi-v1.json`](openapi-v1.json) — byte-identical to the
-  published 1.20.2 release-tag artifact.
+  published 1.21.0 release-tag artifact.
 - **Earlier baselines:** the local coordinated **1.9.0** worktree artifact at `d64a6fb`, **1.6.0**
   at `3929300fe8b95018d35ee0f2aaaf792f1cdfaf98`, and **1.3.0** at
   `9495ab1a218eccb4416b7417503bf3099a3b9edd`.
@@ -177,3 +177,12 @@ The client has no new consumer endpoint to call. The consumer-visible work is:
 Administrative Curation, MusicBrainz, storage, logs, reports and interactive profile
 editing remain unsupported controls. The 1.20.2 PATCH itself adds no consumer contract
 change. See [ADR-0020](../adr/0020-api-1-20-configurable-pagination.md).
+
+## 10. API 1.21.0 adoption (2027-01-01)
+
+The 1.21.0 contract is purely additive over 1.20.2: 320 paths / 390 operations /
+528 schemas versus 319 / 387 / 526, with zero removed or modified operations or
+schemas. The 3 added operations (`GET`, `PATCH`, `DELETE` under
+`/api/v1/admin/artists/{artist_id}/aliases`) and 2 added schemas
+(`AdminArtistAlias`, `AdminArtistAliasPage`) are administrative only and require no
+consumer Android runtime change.

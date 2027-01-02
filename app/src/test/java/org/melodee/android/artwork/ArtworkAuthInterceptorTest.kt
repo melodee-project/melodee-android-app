@@ -93,6 +93,27 @@ class ArtworkAuthInterceptorTest {
         assertEquals("Bearer art-token", captured.single().header("Authorization"))
     }
 
+    @Test fun `same-origin profile avatar with revision query receives the current credential`() = runTest {
+        val store = MemorySessionStore(
+            StoredCredential(
+                Credential(
+                    account = AccountScope("https://music.example", "account-1"),
+                    kind = CredentialKind.DEVICE,
+                    accessToken = "art-token",
+                    expiresAtMillis = 999_999,
+                ),
+            ),
+        )
+        val captured = mutableListOf<Request>()
+        val url = origin.api("api/v1/profile/avatar")
+            .newBuilder()
+            .addQueryParameter("revision", "1")
+            .build()
+            .toString()
+        execute(manager(this, store), url, captured)
+        assertEquals("Bearer art-token", captured.single().header("Authorization"))
+    }
+
     @Test fun `foreign hosts never receive the credential`() = runTest {
         val store = MemorySessionStore(
             StoredCredential(

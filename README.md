@@ -14,7 +14,7 @@
   <a href="app/build.gradle.kts"><img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%E2%80%9337)-3DDC84?logo=android&logoColor=white" alt="Android 10+ (API 29-37)"></a>
   <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Kotlin-2.5-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.5"></a>
   <a href="gradle/libs.versions.toml"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3"></a>
-  <a href="docs/api/README.md"><img src="https://img.shields.io/badge/Melodee%20API-v1%20(OpenAPI%201.20.2)-8B5CF6" alt="Melodee API v1 OpenAPI 1.20.2"></a>
+  <a href="docs/api/README.md"><img src="https://img.shields.io/badge/Melodee%20API-v1%20(OpenAPI%201.21.0)-8B5CF6" alt="Melodee API v1 OpenAPI 1.21.0"></a>
 </p>
 
 <p align="center">
@@ -37,10 +37,10 @@
 
 ## Status
 
-- **API contract:** Native Melodee API v1, targeting the released **OpenAPI 1.20.2** artifact (tag `v1.20.2`, commit `030dc9e`; 319 paths / 387 operations / 526 schemas). The previous client target was the 1.17.0 tag and then an unreleased 1.17.0-based candidate; the 1.9.0, 1.6.0 and 1.3.0 baselines remain in the contract history. Custom page limits are bounded by the server's advertised capabilities, and Android Auto composes server pages into full numeric pages.
+- **API contract:** Native Melodee API v1, targeting the released **OpenAPI 1.21.0** artifact (tag `v1.21.0`, commit `fea717a`; 320 paths / 390 operations / 528 schemas; additive admin-only artist-alias delta over 1.20.2). The previous client targets were 1.20.2, 1.17.0 and an unreleased 1.17.0-based candidate; the 1.9.0, 1.6.0 and 1.3.0 baselines remain in the contract history. Custom page limits are bounded by the server's advertised capabilities, and Android Auto composes server pages into full numeric pages.
 - **Verified:** Deterministic fixture tests, JVM unit tests (`:core:test` + `:app:testDebugUnitTest`), Android Lint, signed release APK verification, live dev-stack and live-account phone playback/play-reporting (Galaxy S22, 2026-12-13), Android Auto projection via DHU 2.0 (Android Auto 18.1), and direct `MEDIA_PLAY_FROM_SEARCH` phone voice dispatch on the attached Galaxy S22. The 1.17.0 catalog additions, the 1.18.0 released mix/count/presence capabilities, and the 1.20.2 configurable-pagination behavior are unit/MockWebServer tested. The final **44-test instrumentation suite passed over USB** on a Samsung SM-S901U1 (Galaxy S22), Android 16, and the installed debug build cold-launched to the signed-out sign-in screen.
 - **Not yet qualified:** Authorised production deployment, live-server qualification of the 1.17.0/1.18.0/1.20.2 changes (including a lowered page maximum and a live account), live 1,200-Track favorites paging, a release-mode large-queue frame-time benchmark, physical vehicle road testing, multi-hour soak/dead-zone endurance, Google Play Store publication, actual Assistant NLU routing, Gemini phone playback (known unsupported) and vehicle voice. See [VALIDATION.md](VALIDATION.md) for exact evidence and fixture/device boundaries.
-- **Release:** `2026.12.5` signed sideload APK, published from tag `v2026.12.5`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases). The 1.18.0 server capabilities are released, and this app release carries the 1.20.2 contract target and server-configured pagination support.
+- **Release:** `2027.01.1` signed sideload APK, published from tag `v2027.01.1`; see [GitHub Releases](https://github.com/melodee-project/melodee-android-app/releases). Carries Android 17 `ACCESS_LOCAL_NETWORK` support, the profile avatar query-parameter `401` fix, the `robolectric 4.19` test upgrade, and the OpenAPI 1.21.0 contract target.
 
 ## Features
 
@@ -177,7 +177,7 @@ app/                  Android app: Compose UI, Media3 service, Room/DataStore, l
 core/                 Pure-Kotlin auth coordinator, cursor pager, prefetch planner & stream policy
 gradle/               Gradle 9.9.4 wrapper and pinned version catalog (libs.versions.toml)
 docs/adr/             Architecture Decision Records (ADR-0001 through ADR-0019)
-docs/api/             Vendored OpenAPI 1.20.2 contract, contract summary, migration matrix & fixtures
+docs/api/             Vendored OpenAPI 1.21.0 contract, contract summary, migration matrix & fixtures
 docs/design/          Design system tokens and screen UX specifications
 design/               Official branding assets and reference notes
 scripts/              Read-only server smoke script and test audio fixture generator
@@ -188,7 +188,7 @@ scripts/              Read-only server smoke script and test audio fixture gener
 - [PlaybackService.kt](app/src/main/java/org/melodee/android/playback/PlaybackService.kt) — sole `ExoPlayer`/`MediaLibrarySession` owner, Android Auto browse/search, play sampling, and queue restoration.
 - [PlayerViewModel.kt](app/src/main/java/org/melodee/android/playback/PlayerViewModel.kt) — `MediaController` state, cursor-paged library, search, detail screens, and stats refresh.
 - [LiveMusicCatalog.kt](app/src/main/java/org/melodee/android/catalog/LiveMusicCatalog.kt) — authenticated catalog, bounded LRU caches, and Android Auto cursor→page bridge.
-- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (1.20.2 target with older-server fallbacks).
+- [MelodeeApi.kt](app/src/main/java/org/melodee/android/live/api/MelodeeApi.kt) — typed OkHttp client for native Melodee API v1 (1.21.0 target with older-server fallbacks).
 - [LiveSessionManager.kt](app/src/main/java/org/melodee/android/live/auth/LiveSessionManager.kt) & [KeystoreSessionStore.kt](app/src/main/java/org/melodee/android/live/auth/KeystoreSessionStore.kt) — device-authorization flow and encrypted atomic credential store.
 - [MelodeeStreamDataSource.kt](app/src/main/java/org/melodee/android/live/cache/MelodeeStreamDataSource.kt) & [AudioCache.kt](app/src/main/java/org/melodee/android/live/cache/AudioCache.kt) — per-connection credentialed streaming, `401`/`416` handling, and shared bounded cache.
 - [SessionCoordinator.kt](core/src/main/kotlin/org/melodee/core/auth/SessionCoordinator.kt) & [PrefetchPlanner.kt](core/src/main/kotlin/org/melodee/core/cache/PrefetchPlanner.kt) — Android-independent `:core` policy modules.
@@ -245,7 +245,7 @@ Exact pinned versions live in [gradle/libs.versions.toml](gradle/libs.versions.t
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) — Phased implementation status
 - [VALIDATION.md](VALIDATION.md) — Executed verification commands and evidence
 - [docs/RELEASING.md](docs/RELEASING.md) — Signed sideload release and verification guide
-- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.20.2 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
+- [docs/api/README.md](docs/api/README.md) — OpenAPI 1.21.0 provenance, [CONTRACT.md](docs/api/CONTRACT.md), and [MIGRATION-MATRIX.md](docs/api/MIGRATION-MATRIX.md)
 - [docs/adr/README.md](docs/adr/README.md) — Architecture Decision Records
 - [docs/design/DESIGN-SYSTEM.md](docs/design/DESIGN-SYSTEM.md) & [docs/design/UX-SPEC.md](docs/design/UX-SPEC.md) — Visual design tokens and UX behavior
 - [AGENTS.md](AGENTS.md) — Repository engineering and collaboration rules

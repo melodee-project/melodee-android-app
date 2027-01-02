@@ -1842,3 +1842,111 @@ The detailed record is
 
 The 44-test suite uses the deterministic fixture server. It is not live-server,
 head-unit or vehicle qualification.
+
+## 35. Android 17 `ACCESS_LOCAL_NETWORK` support (2027-01-01)
+
+### 35.1 Commands and results
+
+- `./gradlew :app:testDebugUnitTest --tests "org.melodee.android.LocalNetworkAccessTest" --console=plain`
+  — **BUILD SUCCESSFUL in 24s** (36 actionable tasks: 16 executed, 20 up-to-date).
+- `./gradlew testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain`
+  — **BUILD SUCCESSFUL in 51s** (62 actionable tasks: 12 executed, 50 up-to-date).
+  - App JVM unit tests: **233 total, 0 failed, 0 skipped**.
+  - Lint: passed with 0 errors (`abortOnError = true`); no lint findings on
+    `LocalNetworkAccess`, `ACCESS_LOCAL_NETWORK`, or `CINNAMON_BUN`.
+  - Debug APK assembled cleanly.
+
+### 35.2 On-device Android 17 verification (Pixel 9 Pro XL)
+
+- **Device:** Google Pixel 9 Pro XL (`komodo`), Android 17, API 37, serial `45301FDAS000M0`,
+  USB, Wi-Fi `wlan0` IP `192.168.8.13/16` (SSID `MilkyWay`, DNS `192.168.1.1`).
+- **Install:** Previously installed APK had a different signing cert, so uninstalled and
+  installed `app/build/outputs/apk/debug/app-debug.apk`:
+  - `adb -s 45301FDAS000M0 uninstall org.melodee.android` → `Success`
+  - `adb -s 45301FDAS000M0 install app/build/outputs/apk/debug/app-debug.apk` → `Success`
+  - `dumpsys package org.melodee.android` confirmed `android.permission.ACCESS_LOCAL_NETWORK`
+    declared and initially `granted=false`.
+- **Cold launch:** `am start -W -n org.melodee.android/.MainActivity` → `Status: ok`,
+  `LaunchState: COLD`, `TotalTime: 578` ms; displayed the **Sign in to Melodee** gate.
+- **Runtime permission + live Wi-Fi connectivity:**
+  - Entered `https://music.shildreth.com` and tapped **Continue with browser**.
+  - Android 17 `GrantPermissionsActivity` launched for `android.permission.ACCESS_LOCAL_NETWORK`
+    (`android.permission-group.NEARBY_DEVICES`, `targetSdk=37`).
+  - After user tapped Allow (`USER_SET`, `granted=true`, `result=4`), sign-in immediately
+    continued and reached Caddy over Wi-Fi (`192.168.8.13` in
+    `/var/log/caddy/music_access.log`):
+    - `/api/v1/auth/capabilities` → `200`
+    - `/api/v1/auth/device/code` → `200`
+    - `/api/v1/auth/device/token` → `400` (`authorization_pending` poll while awaiting
+      browser approval)
+    - Chrome opened `music.shildreth.com/auth/device?userCode=...` with a valid cert.
+- **Log scan:** `0` `FATAL EXCEPTION`, `0` `ANR in org.melodee`, `0` `Bearer ` entries.
+
+### 35.3 Not qualified
+
+| Item | Status |
+|---|---|
+| On-device Android 17 denial/settings-fallback UX flow | **NOT RUN** — user approved the first prompt |
+| Audio streaming playback end-to-end verification in this session | **NOT RUN** |
+| Android Auto DHU or physical vehicle run | **NOT RUN** |
+
+## 36. Profile avatar `401` fix (2027-01-01)
+
+### 36.1 Root cause and fix
+
+- `LiveMusicCatalog.accountAvatar()` passed `?revision=$revision` into
+  `ServerOrigin.api(...)` (`addPathSegments`), sending `/api/v1/profile/avatar%3Frevision=1`
+  without a matching `encodedPath` in `ArtworkAuthInterceptor`, which omitted the `Bearer`
+  header and produced HTTP `401`.
+- Changed `accountAvatar()` to use `.newBuilder().addQueryParameter("revision", revision.toString()).build()`.
+- Added regression tests in `LiveMusicCatalogTest` and `ArtworkAuthInterceptorTest`.
+
+### 36.2 Commands and results
+
+- `./gradlew :app:testDebugUnitTest --tests "org.melodee.android.catalog.LiveMusicCatalogTest" --tests "org.melodee.android.artwork.ArtworkAuthInterceptorTest" --console=plain`
+  — **BUILD SUCCESSFUL in 14s** (36 actionable tasks: 7 executed, 29 up-to-date).
+- `./gradlew testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain`
+  — **BUILD SUCCESSFUL in 35s** (62 actionable tasks: 12 executed, 50 up-to-date).
+  - App JVM unit tests: **235 total, 0 failed, 0 skipped**.
+  - Lint: passed with 0 errors (`abortOnError = true`).
+  - Debug APK assembled cleanly.
+
+### 36.3 On-device Android 17 verification (Pixel 9 Pro XL)
+
+- `adb -s 45301FDAS000M0 install -r app/build/outputs/apk/debug/app-debug.apk` → `Success`
+  (preserved sign-in and `ACCESS_LOCAL_NETWORK` grant).
+- Launched `org.melodee.android/.MainActivity` on Wi-Fi (`192.168.8.13`) and inspected
+  `/var/log/caddy/music_access.log` after line `31718`:
+  - All 23 requests from `192.168.8.13` returned HTTP **`200`**, including
+    `/api/v1/profile/avatar?revision=1` → **`200`**.
+  - Zero `%3F` requests and zero `401` responses.
+- Log scan: `FATAL/ANR: 0`, `BEARER: 0`.
+
+## 37. Dependency refresh and API 1.21.0 contract vendoring (2027-01-01)
+
+### 37.1 Changes
+
+- **Gradle / dependencies:** Checked Gradle `9.9.4` and all 20 pinned catalog versions in
+  `gradle/libs.versions.toml` against Google Maven, Maven Central, and
+  `services.gradle.org/versions/current`. Updated `robolectric` `4.18.1` → `4.19`; all other
+  19 dependencies and Gradle `9.9.4` were already at latest stable.
+- **OpenAPI v1.21.0:** Copied `melodee/api/openapi/v1/openapi.json` from tag `v1.21.0`
+  (`fea717adb11f8af46415f2ffae0d747041bd1aca`) byte-identically to
+  `docs/api/openapi-v1.json` (SHA-256
+  `53e3c0f518a3a12d312bcfffd3219ced971483e68ebb2edc1d7a44056f5d93b4`, 1,238,504 bytes;
+  320 paths / 390 operations / 528 schemas). Delta vs `1.20.2`: +3 admin artist-alias
+  operations and +2 schemas, 0 removed/changed.
+- Updated `docs/api/README.md`, `docs/api/CONTRACT.md`, `docs/api/MIGRATION-MATRIX.md`,
+  and `README.md`.
+
+### 37.2 Commands and results
+
+- `./gradlew :core:test testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain`
+  — **BUILD SUCCESSFUL in 14s** (64 actionable tasks: 7 executed, 57 up-to-date).
+  - `:core:test`: **96 total, 0 failed, 0 skipped**.
+  - `:app:testDebugUnitTest`: **235 total, 0 failed, 0 skipped** (including Robolectric
+    `4.19` tests and `ContractGuardTest` against OpenAPI `1.21.0`).
+  - `:app:lintDebug`: passed with 0 errors (`abortOnError = true`).
+  - `:app:assembleDebug`: succeeded (up-to-date; no main source changes since §36).
+  - Note: cached `lintAnalyzeDebug` reported the pre-edit `robolectric 4.18.1 → 4.19`
+    suggestion only; no other dependency version warnings were reported.

@@ -1,18 +1,28 @@
 package org.melodee.android.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import org.melodee.android.LOCAL_NETWORK_PERMISSION
+import org.melodee.android.hasLocalNetworkAccess
 import org.melodee.android.model.Track
+import org.melodee.android.requiresLocalNetworkPermission
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -58,6 +68,39 @@ fun MelodeeApp(vm: PlayerViewModel = viewModel()) {
 
 @Composable
 private fun AuthenticatedMelodeeApp(vm: PlayerViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var promptedLocalNetwork by rememberSaveable { mutableStateOf(false) }
+    var hadLocalNetworkAccess by remember { mutableStateOf(hasLocalNetworkAccess(context)) }
+    val localNetworkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            hadLocalNetworkAccess = true
+            vm.refresh()
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (requiresLocalNetworkPermission() && !hadLocalNetworkAccess && !promptedLocalNetwork) {
+            promptedLocalNetwork = true
+            localNetworkLauncher.launch(LOCAL_NETWORK_PERMISSION)
+        }
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && requiresLocalNetworkPermission()) {
+                val nowGranted = hasLocalNetworkAccess(context)
+                if (nowGranted && !hadLocalNetworkAccess) {
+                    hadLocalNetworkAccess = true
+                    vm.refresh()
+                } else {
+                    hadLocalNetworkAccess = nowGranted
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val nav = rememberNavController()
     // A destination listener is the single source for the selected tab. The
     // back-stack entry state can lag behind a pop/replace, which previously left

@@ -1,5 +1,7 @@
 package org.melodee.android.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -9,26 +11,65 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import org.melodee.android.BuildConfig
+import org.melodee.android.LOCAL_NETWORK_PERMISSION
 import org.melodee.android.R
 import org.melodee.android.data.UserSettings
+import org.melodee.android.findActivity
+import org.melodee.android.hasLocalNetworkAccess
+import org.melodee.android.openAppPermissionSettings
 import org.melodee.android.playback.LibraryUiState
 import org.melodee.android.playback.PlayerViewModel
+import org.melodee.android.requiresLocalNetworkPermission
+import org.melodee.android.shouldOpenSystemSettingsForPermission
 
 @Composable
 fun SettingsScreen(vm: PlayerViewModel, settings: UserSettings, library: LibraryUiState, onConnect: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showAuto by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showAccess by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var localNetworkGranted by remember { mutableStateOf(hasLocalNetworkAccess(context)) }
+    var localNetworkDeniedOnce by rememberSaveable { mutableStateOf(false) }
+    val localNetworkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        localNetworkGranted = granted
+        if (granted) {
+            if (library.signedIn) vm.refresh()
+        } else {
+            localNetworkDeniedOnce = true
+        }
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && requiresLocalNetworkPermission()) {
+                val nowGranted = hasLocalNetworkAccess(context)
+                if (nowGranted && !localNetworkGranted && library.signedIn) {
+                    vm.refresh()
+                }
+                localNetworkGranted = nowGranted
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { PageHeader("Settings", "Make yourself at home.") }
         item {
@@ -76,6 +117,43 @@ fun SettingsScreen(vm: PlayerViewModel, settings: UserSettings, library: Library
                     Icons.Rounded.Cloud, "Connect to Melodee",
                     "Sign in to stream your own library.", onConnect,
                     trailing = { Icon(Icons.Rounded.ChevronRight, null, tint = Muted) },
+                )
+            }
+        }
+        if (requiresLocalNetworkPermission()) {
+            item {
+                SettingRow(
+                    Icons.Rounded.Wifi,
+                    "Local network access",
+                    if (localNetworkGranted) {
+                        "Allowed for Melodee servers on your Wi-Fi."
+                    } else {
+                        "Allow access to reach Melodee servers on your Wi-Fi."
+                    },
+                    onClick = if (localNetworkGranted) {
+                        null
+                    } else {
+                        {
+                            val showRationale = context.findActivity()?.let { activity ->
+                                ActivityCompat.shouldShowRequestPermissionRationale(
+                                    activity,
+                                    LOCAL_NETWORK_PERMISSION,
+                                )
+                            } ?: false
+                            if (shouldOpenSystemSettingsForPermission(localNetworkDeniedOnce, showRationale)) {
+                                openAppPermissionSettings(context)
+                            } else {
+                                localNetworkLauncher.launch(LOCAL_NETWORK_PERMISSION)
+                            }
+                        }
+                    },
+                    trailing = {
+                        if (localNetworkGranted) {
+                            Icon(Icons.Rounded.Check, null, tint = Accent)
+                        } else {
+                            Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                        }
+                    },
                 )
             }
         }

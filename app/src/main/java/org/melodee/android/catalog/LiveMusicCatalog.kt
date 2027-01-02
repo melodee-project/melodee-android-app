@@ -1211,7 +1211,11 @@ class LiveMusicCatalog(
         val principal = session.authorized { _, token -> api.principal(ctx.origin, token) }
         val revision = principal.avatarRevision ?: return null
         return Artwork.Remote(
-            ctx.origin.api("api/v1/profile/avatar?revision=$revision").toString(),
+            ctx.origin.api("api/v1/profile/avatar")
+                .newBuilder()
+                .addQueryParameter("revision", revision.toString())
+                .build()
+                .toString(),
         )
     }
 

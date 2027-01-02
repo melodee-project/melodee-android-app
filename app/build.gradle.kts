@@ -27,8 +27,8 @@ android {
         applicationId = "org.melodee.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = melodeeVersionCode ?: 20261205
-        versionName = melodeeVersionName ?: "2026.12.5"
+        versionCode = melodeeVersionCode ?: 20270101
+        versionName = melodeeVersionName ?: "2027.01.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

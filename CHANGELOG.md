@@ -9,6 +9,18 @@ CalVer retain their original tags (`0.1.0`, `1.0.0`).
 
 ## [Unreleased]
 
+## [2027.01.1] - 2027-01-01
+
+### Added
+- Declared `android.permission.ACCESS_LOCAL_NETWORK` and added Android 17 (API 37) runtime permission support so self-hosted Melodee servers on LAN or split-horizon Wi-Fi remain reachable. Includes one-shot prompting in `AuthenticatedMelodeeApp` and `ConnectionScreen` (never blocking sign-in if denied), a **Local network access** row in Settings (API 37+), an **Allow local network access** recovery button on sign-in errors when denied, App Settings fallback after permanent denial, and `ON_RESUME` catalog refresh when newly granted (`LocalNetworkAccess.kt`, `LocalNetworkAccessTest.kt`).
+- Vendored the published Melodee API **1.21.0** contract (tag `v1.21.0`, commit `fea717a`, SHA-256 `53e3c0f5…`): 320 paths, 390 operations and 528 schemas. The delta over 1.20.2 is purely additive (+3 admin-only artist-alias operations and +2 schemas) and requires no consumer runtime change.
+
+### Fixed
+- `LiveMusicCatalog.accountAvatar()` now appends `revision` as a query parameter (`/api/v1/profile/avatar?revision=<n>`) instead of passing it through `addPathSegments(...)` (`/api/v1/profile/avatar%3Frevision=<n>`). This restores `ArtworkAuthInterceptor` bearer attachment and fixes HTTP `401` responses when fetching custom account avatars. Added regression tests in `LiveMusicCatalogTest` and `ArtworkAuthInterceptorTest`.
+
+### Changed
+- Updated `robolectric` from `4.18.1` to `4.19`. Gradle (`9.9.4`) and all other pinned catalog dependencies were verified to be at their latest stable releases.
+
 ## [2026.12.5] - 2026-12-26
 
 ### Added
